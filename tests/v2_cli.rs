@@ -2480,3 +2480,49 @@ fn forbidden_send_reports_current_grants_without_changing_machine_output() {
     let requests = server.requests();
     assert_eq!(requests[1].line.trim_end(), "GET /v2/me HTTP/1.1");
 }
+
+#[test]
+fn binary_choice_reply_deprecation_warns_without_changing_the_prepared_descriptor() {
+    let (server, identity) = SlowServer::mutual_tls("{}");
+    let fixture = CliFixture::new(&server, identity);
+    let choices_path = fixture.0.join("choices.json");
+    fs::write(&choices_path, r#"[{"id":"approve","label":"Ship it"}]"#).unwrap();
+    for choices in [
+        vec!["--choice", "Ship it"],
+        vec!["--choices-json", choices_path.to_str().unwrap()],
+        vec![],
+    ] {
+        let key = Uuid::new_v4().to_string();
+        let mut args = vec![
+            "send",
+            "--prepare",
+            "--op-id",
+            &key,
+            "--sender-id",
+            "app:test",
+            "--type",
+            "request",
+            "--title",
+            "Question",
+            "--reply",
+        ];
+        args.extend(&choices);
+        let output = fixture.run(&args);
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.contains("--reply with choices is deprecated and ignored"),
+            !choices.is_empty(),
+            "{stderr}"
+        );
+        let prepared: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let actions = prepared["prepared"]["message"]["answer_ui"]["actions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            actions[0]["kind"],
+            if choices.is_empty() { "text" } else { "value" }
+        );
+    }
+}

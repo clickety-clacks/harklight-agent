@@ -274,7 +274,7 @@ fn test_connection(client: &AgentClient, journal: &mut JournalStore, sender: &st
             if terminal["state"] != "answered" {
                 fail("The test question closed before it was answered.".into(), 2);
             }
-            break terminal["answer"].clone();
+            break terminal;
         }
     };
 
@@ -292,12 +292,7 @@ fn test_connection(client: &AgentClient, journal: &mut JournalStore, sender: &st
         },
     )
     .unwrap_or_else(|error| write_failure(error));
-    println!(
-        "Answer: {}",
-        answer
-            .as_str()
-            .map_or_else(|| answer.to_string(), str::to_owned)
-    );
+    println!("{}", format_test_answer(&answer));
     writes::control(
         client,
         journal,
@@ -309,4 +304,69 @@ fn test_connection(client: &AgentClient, journal: &mut JournalStore, sender: &st
     )
     .unwrap_or_else(|error| write_failure(error));
     println!("Connected.");
+}
+
+fn format_test_answer(terminal: &Value) -> String {
+    let outcome = &terminal["outcome"];
+    let answer = &terminal["answer"];
+    let label = if outcome["kind"] == "choice" {
+        outcome["label"].as_str()
+    } else {
+        None
+    };
+    let mut output = format!(
+        "Answer: {}",
+        label.map(str::to_owned).unwrap_or_else(|| {
+            answer
+                .as_str()
+                .map_or_else(|| answer.to_string(), str::to_owned)
+        })
+    );
+    if outcome["kind"] == "choice"
+        && let Some(note) = outcome["note"].as_str()
+        && !note.is_empty()
+    {
+        for line in note.lines() {
+            output.push_str("\n  ");
+            output.push_str(line);
+        }
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn setup_shows_choice_label_with_note_underneath() {
+        assert_eq!(
+            format_test_answer(&json!({
+                "answer":"approve", "outcome":{"kind":"choice","id":"approve",
+                "label":"Ship it", "note":"Looks good\nPlease proceed"}
+            })),
+            "Answer: Ship it\n  Looks good\n  Please proceed"
+        );
+        assert_eq!(
+            format_test_answer(&json!({
+                "answer":"approve", "outcome":{"kind":"choice","id":"approve","label":"Ship it"}
+            })),
+            "Answer: Ship it"
+        );
+    }
+
+    #[test]
+    fn setup_preserves_open_text_and_legacy_answers() {
+        assert_eq!(
+            format_test_answer(
+                &json!({"answer":"Connected", "outcome":{"kind":"reply","text":"Connected"}})
+            ),
+            "Answer: Connected"
+        );
+        assert_eq!(
+            format_test_answer(&json!({"answer":{"ok":true}})),
+            "Answer: {\"ok\":true}"
+        );
+    }
 }
