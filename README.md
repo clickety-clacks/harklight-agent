@@ -32,6 +32,10 @@ Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 `~/.claude` exists. In Claude Code, ask “Ask me through Harklight whether to proceed, then
 wait for my answer.” The default sender ID for Claude Code is `app:agent/claude-code`.
 
+Run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session so Claude can resume that session when the command completes, then rearm it if the returned event is something other than the answer.
+
+Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
+
 ### Optional waiting notices
 
 To have Claude Code send a Seen-only notice when you appear to be away, add this
@@ -65,6 +69,12 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
 Harklight whether to proceed, then wait for my answer.” The default sender ID for Codex is
 `app:agent/codex`. Codex has no matching event for the waiting-notice recipe.
+
+If the turn ends before the answer arrives, use `codex exec resume <thread-id>` to reopen the original thread and ask it to read the Harklight answer for its existing Harklight session.
+
+Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume. No automatic wake or interactive TUI resume was established.
+
+Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
 
 ## Install
 
