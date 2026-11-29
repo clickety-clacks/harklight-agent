@@ -3,17 +3,70 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["*"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+      os: ${{ steps.changes.outputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select checks
+        id: changes
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          ref = os.environ["GITHUB_REF"]
+          pr = event.get("pull_request")
+          tag = ref.startswith("refs/tags/")
+          if tag:
+              run = True
+          else:
+              base = pr["base"]["sha"] if pr else event["before"]
+              head = pr["head"]["sha"] if pr else event["after"]
+              if base == "0" * 40:
+                  command = ["git", "ls-tree", "-r", "--name-only", "-z", head]
+              else:
+                  revisions = [f"{base}...{head}"] if pr else [base, head]
+                  command = ["git", "diff", "--no-renames", "--name-only", "-z", *revisions, "--"]
+              paths = subprocess.check_output(command).decode("utf-8", errors="surrogateescape").split("\0")
+              # Vendored skills are packaged CLI inputs, so they still run checks.
+              docs = {"README.md", "CHANGELOG.md", "AGENTS.md", "LICENSE"}
+              run = any(path and path not in docs and not path.startswith("docs/") for path in paths)
+          labels = {label["name"] for label in pr.get("labels", [])} if pr else set()
+          macos = tag or ref == "refs/heads/main" or "run-macos-ci" in labels
+          platforms = ["ubuntu-latest", "macos-latest"] if macos else ["ubuntu-latest"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"run={str(run).lower()}\n")
+              output.write(f"os={json.dumps(platforms)}\n")
+          PYTHON
+
   test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
