@@ -89,7 +89,10 @@ enum Command {
             help = "Your importance estimate; Harklight decides the priority the recipient sees. Alarm places the message above ordinary activity without changing alerts. On Servers with quiet-by-default alerts, requests and high/now messages alert the phone. Other messages arrive quietly unless the recipient wants all alerts."
         )]
         importance: Option<String>,
-        #[arg(long, help = "Add a free-text Reply action to a request")]
+        #[arg(
+            long,
+            help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
+        )]
         reply: bool,
         #[arg(long = "supersedes", action = clap::ArgAction::Append, value_name = "MESSAGE_ID")]
         supersedes: Vec<String>,
@@ -117,7 +120,7 @@ enum Command {
         )]
         answer_ui_file: Option<PathBuf>,
         /// Read an array of choice IDs and labels from a JSON file.
-        #[arg(long, conflicts_with_all = ["choices", "answer_ui_file", "reply"])]
+        #[arg(long, conflicts_with_all = ["choices", "answer_ui_file"])]
         choices_json: Option<PathBuf>,
         #[arg(
             long,
@@ -383,7 +386,10 @@ enum Command {
             help = "Set the revised message kind"
         )]
         message_kind: Option<String>,
-        #[arg(long, help = "Add a free-text Reply action to a request")]
+        #[arg(
+            long,
+            help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
+        )]
         reply: bool,
         #[arg(
             long,
@@ -1530,6 +1536,32 @@ fn fail(message: String, exit_code: i32) -> ! {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn named_choices_accept_deprecated_reply_flag() {
+        let cli = Cli::try_parse_from([
+            "harklight-agent",
+            "send",
+            "--sender-id",
+            "app:example",
+            "--title",
+            "Question",
+            "--type",
+            "request",
+            "--choices-json",
+            "choices.json",
+            "--reply",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Send {
+                reply: true,
+                choices_json: Some(_),
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn listen_uses_an_explicit_caller_cursor_or_snapshot() {

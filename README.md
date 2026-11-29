@@ -163,7 +163,16 @@ supports shared messaging. To send one message to several people, repeat
 choose one of the returned organization IDs and submit a new send with
 `--organization ID`. The first answer settles a request unless you specify `--decider-id ID`. For choices with stable IDs and separate
 labels, pass `--choices-json PATH` with a JSON array of
-`{"id":"approve","label":"Ship it"}` objects.
+`{"id":"approve","label":"Ship it"}` objects. Harklight automatically adds
+Other for a written answer to requests with choices, including `--choices-json`.
+A person may add an optional note to any listed choice; read it from
+`terminal.outcome.note` (or each shared answer's `outcome.note`).
+`terminal.answer` remains the chosen raw value. Other answers arrive as text replies.
+Closing with No comment remains a separate act.
+
+With choices, `--reply` keeps sending a text action for compatibility with older
+Servers. When the Server advertises choice notes, the CLI prints that `--reply` is
+no longer needed because the Server adds Other automatically. For an open text question, omit choices and use `--type request --reply`.
 
 Use `message-get --shared --item-id ID` and
 `message-entries --shared --item-id ID` to read a shared conversation.

@@ -902,6 +902,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn read_and_listen_preserve_choice_notes_and_raw_answers() {
+        for mode in [Mode::Read, Mode::Next] {
+            let (_root, journal) = open();
+            let session = Uuid::new_v4();
+            let terminal = json!({"state":"answered","answer":"approve","outcome":{
+                "kind":"choice","id":"approve","label":"Ship it","note":"Looks good\nPlease proceed"
+            }});
+            let row = json!({"kind":"message","rev":9,"data":{
+                "item_id":"item","session":session,"rev":9,"revision":1,"terminal":terminal,
+                "answers":[{"answer_id":"answer-a","outcome":terminal["outcome"]}]
+            }});
+            let responses = match mode {
+                Mode::Read => vec![FixtureResponse::json(
+                    json!({"rev":9,"changes":[row],"more":false}),
+                )],
+                _ => vec![
+                    FixtureResponse::json(json!({"rev":8,"changes":[],"more":false})),
+                    FixtureResponse {
+                        status: "200 OK",
+                        headers: &[("Content-Type", "text/event-stream")],
+                        body: format!("id: 9\nevent: message\ndata: {}\n\n", row["data"]),
+                        truncate: false,
+                    },
+                ],
+            };
+            let server = SlowServer::sequence(responses);
+            let mut output = Vec::new();
+            run(
+                &client(&server),
+                &journal,
+                Some(session),
+                Start::After(7),
+                mode,
+                |value| {
+                    output.push(value.clone());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let message = output
+                .iter()
+                .find(|value| value["kind"] == "message")
+                .unwrap();
+            assert_eq!(message["data"]["terminal"], terminal);
+            assert_eq!(message["data"]["answers"], row["data"]["answers"]);
+            server.requests();
+        }
+    }
+
+    #[test]
     fn focus_retries_an_identity_refusal_during_reconnect() {
         let source = reqwest::blocking::Client::new()
             .get("not a URL")

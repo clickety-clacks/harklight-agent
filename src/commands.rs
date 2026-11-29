@@ -851,6 +851,20 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+pub(crate) fn reply_deprecation(
+    reply: bool,
+    answer_ui: &Value,
+    choice_notes: bool,
+) -> Option<&'static str> {
+    (choice_notes
+        && reply
+        && answer_ui["schema"] == ANSWER_UI_SCHEMA
+        && answer_ui["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|action| action["kind"] == "value")))
+    .then_some("--reply is no longer needed with choices; this Server adds Other automatically")
+}
+
 fn text_reply_action() -> Value {
     json!({"id":"reply","label":"Reply","kind":"text"})
 }
@@ -912,7 +926,14 @@ fn answer_ui_for_send(
         .as_ref()
         .or(fields.answer_ui.as_ref())
     {
-        return Ok(answer_ui.clone());
+        let mut descriptor = answer_ui.clone();
+        if fields.named_choices_ui.is_some() && fields.reply {
+            descriptor["actions"]
+                .as_array_mut()
+                .unwrap()
+                .push(text_reply_action());
+        }
+        return Ok(descriptor);
     }
     match message_type {
         Some(MessageType::Fyi) => Ok(seen_answer_ui()),
@@ -1242,6 +1263,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reply_with_choices_keeps_a_text_action_on_send_and_revise() {
+        let fields = MessageFieldOptions {
+            message_type: Some("request".into()),
+            reply: true,
+            ..MessageFieldOptions::default()
+        };
+        let content =
+            build_send_content("Question", None, &["Approve".into()], &fields, 1).unwrap();
+        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
+        let (updated, warnings) =
+            revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
+        assert_eq!(updated["answer_ui"], content["answer_ui"]);
+        assert!(warnings.is_empty());
+        assert!(reply_deprecation(true, &content["answer_ui"], true).is_some());
+        assert!(reply_deprecation(true, &content["answer_ui"], false).is_none());
+        let named = MessageFieldOptions {
+            named_choices_ui: Some(
+                json!({"schema":ANSWER_UI_SCHEMA,"actions":[{"id":"approve","label":"Ship it","kind":"value","value":"approve"}]}),
+            ),
+            ..fields
+        };
+        let content = build_send_content("Question", None, &[], &named, 1).unwrap();
+        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
+    }
+
+    #[test]
+    fn reply_without_choices_stays_an_open_question_without_warning() {
+        let fields = MessageFieldOptions {
+            message_type: Some("request".into()),
+            reply: true,
+            ..MessageFieldOptions::default()
+        };
+        let content = build_send_content("Question", None, &[], &fields, 1).unwrap();
+        assert_eq!(content["answer_ui"], text_reply_answer_ui());
+        assert!(reply_deprecation(true, &content["answer_ui"], true).is_none());
+        let (updated, warnings) =
+            revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
+        assert_eq!(updated["answer_ui"], text_reply_answer_ui());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
     fn choices_become_value_actions_in_the_order_given() {
         let choices = vec!["Approve".to_string(), "Hold".to_string()];
         assert_eq!(
@@ -1356,7 +1419,7 @@ mod tests {
             with_reply["answer_ui"]["actions"].as_array().unwrap().len(),
             2
         );
-        assert_eq!(with_reply["answer_ui"]["actions"][1]["id"], "reply");
+        assert_eq!(with_reply["answer_ui"]["actions"][1], text_reply_action());
 
         let replacement = revised_message_with_fields(
             &current,

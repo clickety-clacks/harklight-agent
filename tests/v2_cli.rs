@@ -2480,3 +2480,121 @@ fn forbidden_send_reports_current_grants_without_changing_machine_output() {
     let requests = server.requests();
     assert_eq!(requests[1].line.trim_end(), "GET /v2/me HTTP/1.1");
 }
+
+#[test]
+fn choice_reply_compatibility_and_single_warning_on_both_server_generations() {
+    use std::sync::{Arc, Mutex};
+    use test_tls::FixtureResponse;
+
+    for feature in [None, Some(false), Some(true)] {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let captured = sent.clone();
+        let (server, identity) = SlowServer::mutual_tls_respond_to(move |request| {
+            if request.line.starts_with("GET /v2/me ") {
+                let features = feature.map_or(json!({}), |value| json!({"choice_notes":value}));
+                return Some(FixtureResponse::json(json!({"features":features})));
+            }
+            let is_write = request.line.starts_with("POST ") || request.line.starts_with("PUT ");
+            let content = if is_write {
+                let content =
+                    serde_json::from_slice::<Value>(&request.body).unwrap()["message"].clone();
+                captured.lock().unwrap().push(content.clone());
+                content
+            } else {
+                assert!(request.line.starts_with("GET /v2/agent/messages/item "));
+                json!({"title":"Question","created_at":1,"message_type":"request","answer_ui":{
+                    "schema":"attention-client.actions/1","actions":[{"id":"choice-1","label":"Ship it","kind":"value","value":"Ship it"}]
+                }})
+            };
+            let revision = if request.line.starts_with("PUT ") {
+                2
+            } else {
+                1
+            };
+            Some(FixtureResponse::json(json!({"rev":revision,"message":{
+                "rev":revision,"item_id":"item","sender":"app:test","revision":revision,
+                "message":content,"seen":false,"files":[]
+            }})))
+        });
+        let fixture = CliFixture::new(&server, identity);
+        let choices_path = fixture.0.join("choices.json");
+        fs::write(&choices_path, r#"[{"id":"approve","label":"Ship it"}]"#).unwrap();
+        let warning =
+            "--reply is no longer needed with choices; this Server adds Other automatically";
+        for choices in [
+            vec!["--choice", "Ship it"],
+            vec!["--choices-json", choices_path.to_str().unwrap()],
+            vec![],
+        ] {
+            // A fresh send calls build_send_content twice; only one note may print.
+            let mut args = vec![
+                "send",
+                "--sender-id",
+                "app:test",
+                "--type",
+                "request",
+                "--title",
+                "Question",
+                "--reply",
+            ];
+            args.extend(&choices);
+            let output = fixture.run(&args);
+            assert!(output.status.success(), "{output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(
+                stderr.matches(warning).count(),
+                usize::from(feature == Some(true) && !choices.is_empty()),
+                "{stderr}"
+            );
+            let sent = sent.lock().unwrap();
+            let actions = sent.last().unwrap()["answer_ui"]["actions"]
+                .as_array()
+                .unwrap();
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|action| action["kind"] == "text")
+                    .count(),
+                1
+            );
+            assert_eq!(actions.last().unwrap()["label"], "Reply");
+        }
+        for replacement in [vec![], vec!["--choice", "Hold"]] {
+            let mut args = vec![
+                "revise",
+                "--item-id",
+                "item",
+                "--base-revision",
+                "1",
+                "--title",
+                "Retitled",
+                "--reply",
+            ];
+            args.extend(replacement);
+            let output = fixture.run(&args);
+            assert!(output.status.success(), "{output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(
+                stderr.matches(warning).count(),
+                usize::from(feature == Some(true)),
+                "{stderr}"
+            );
+            let sent = sent.lock().unwrap();
+            let actions = sent.last().unwrap()["answer_ui"]["actions"]
+                .as_array()
+                .unwrap();
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|action| action["kind"] == "text")
+                    .count(),
+                1
+            );
+            assert_eq!(actions.last().unwrap()["label"], "Reply");
+        }
+        let output = fixture.run(&["capabilities"]);
+        assert!(output.status.success(), "{output:?}");
+        let capabilities: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(capabilities["features"]["choice_notes"].as_bool(), feature);
+    }
+}

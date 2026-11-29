@@ -265,6 +265,7 @@ pub fn revise_interactive(
     for warning in warnings {
         eprintln!("{warning}");
     }
+    client.report_reply_deprecation(revision.fields.reply, &message["answer_ui"]);
     revise(
         client,
         journal,
