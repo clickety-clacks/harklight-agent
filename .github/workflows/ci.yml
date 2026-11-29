@@ -3,17 +3,52 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["*"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.changes.outputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select checks
+        id: changes
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          ref = os.environ["GITHUB_REF"]
+          pr = event.get("pull_request")
+          tag = ref.startswith("refs/tags/")
+          labels = {label["name"] for label in pr.get("labels", [])} if pr else set()
+          macos = tag or ref == "refs/heads/main" or "run-macos-ci" in labels
+          platforms = ["ubuntu-latest", "macos-latest"] if macos else ["ubuntu-latest"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"os={json.dumps(platforms)}\n")
+          PYTHON
+
   test:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
