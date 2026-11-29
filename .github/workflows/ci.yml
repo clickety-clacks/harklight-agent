@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HARKLIGHT_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","harklight-agent-linux"]') || 'ubuntu-latest' }}
     outputs:
       os: ${{ steps.changes.outputs.os }}
     steps:
@@ -49,7 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.HARKLIGHT_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","harklight-agent-linux"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Read Server skill pin
