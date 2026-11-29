@@ -851,12 +851,18 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-fn reply_deprecation(reply: bool, answer_ui: &Value) -> Option<&'static str> {
-    (reply && answer_ui["schema"] == ANSWER_UI_SCHEMA
-        && answer_ui["actions"].as_array().is_some_and(|actions| {
-            actions.iter().any(|action| action["kind"] == "value")
-        }))
-    .then_some("Warning: --reply with choices is deprecated and ignored; Harklight adds Other automatically.")
+pub(crate) fn reply_deprecation(
+    reply: bool,
+    answer_ui: &Value,
+    choice_notes: bool,
+) -> Option<&'static str> {
+    (choice_notes
+        && reply
+        && answer_ui["schema"] == ANSWER_UI_SCHEMA
+        && answer_ui["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|action| action["kind"] == "value")))
+    .then_some("--reply is no longer needed with choices; this Server adds Other automatically")
 }
 
 fn text_reply_action() -> Value {
@@ -900,7 +906,7 @@ fn choices_answer_ui_with_reply(
             "value": choice
         }));
     }
-    if include_reply && choices.is_empty() {
+    if include_reply {
         actions.push(text_reply_action());
     }
     Ok(json!({ "schema": ANSWER_UI_SCHEMA, "actions": actions }))
@@ -920,7 +926,14 @@ fn answer_ui_for_send(
         .as_ref()
         .or(fields.answer_ui.as_ref())
     {
-        return Ok(answer_ui.clone());
+        let mut descriptor = answer_ui.clone();
+        if fields.named_choices_ui.is_some() && fields.reply {
+            descriptor["actions"]
+                .as_array_mut()
+                .unwrap()
+                .push(text_reply_action());
+        }
+        return Ok(descriptor);
     }
     match message_type {
         Some(MessageType::Fyi) => Ok(seen_answer_ui()),
@@ -1030,10 +1043,7 @@ fn answer_ui_for_revision(
         }
 
         let mut actions = actions.clone();
-        if add_reply
-            && !actions.iter().any(|action| action["kind"] == "value")
-            && !actions.iter().any(|action| action["kind"] == "text")
-        {
+        if add_reply && !actions.iter().any(|action| action["kind"] == "text") {
             actions.push(text_reply_action());
         }
         return Ok(json!({"schema":ANSWER_UI_SCHEMA,"actions":actions}));
@@ -1119,9 +1129,6 @@ pub(crate) fn revised_message_with_fields(
 
     let mut options = fields.clone();
     let mut warnings = Vec::new();
-    if let Some(warning) = reply_deprecation(fields.reply, &message["answer_ui"]) {
-        warnings.push(warning.into());
-    }
     if options.clear_default && (options.default_choice.is_some() || options.default_at.is_some()) {
         warnings
             .push("--default conflicts with --clear-default; leaving the default cleared".into());
@@ -1224,9 +1231,6 @@ pub(crate) fn build_send_content(
 ) -> Result<Value, CommandError> {
     let (message_type, normalized) = validate_send_options(choices, fields, true)?;
     let answer_ui = answer_ui_for_send(choices, message_type, fields)?;
-    if let Some(warning) = reply_deprecation(fields.reply, &answer_ui) {
-        eprintln!("{warning}");
-    }
     let mut message = json!({
         "created_at": created_at,
         "title": title
@@ -1259,52 +1263,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_with_choices_is_ignored_and_deprecated_on_send_and_revise() {
-        let choices = vec!["Approve".into()];
-        let plain = MessageFieldOptions {
+    fn reply_with_choices_keeps_a_text_action_on_send_and_revise() {
+        let fields = MessageFieldOptions {
             message_type: Some("request".into()),
+            reply: true,
             ..MessageFieldOptions::default()
         };
-        let deprecated = MessageFieldOptions {
-            reply: true,
-            ..plain.clone()
-        };
-        let content = build_send_content("Question", None, &choices, &plain, 1).unwrap();
-        assert_eq!(
-            build_send_content("Question", None, &choices, &deprecated, 1).unwrap(),
-            content
-        );
-        assert!(
-            reply_deprecation(true, &content["answer_ui"])
-                .unwrap()
-                .contains("deprecated and ignored")
-        );
-        for replacement in [&[][..], &choices[..]] {
-            let (updated, warnings) = revised_message_with_fields(
-                &content,
-                "Question",
-                None,
-                replacement,
-                false,
-                &deprecated,
-            )
-            .unwrap();
-            let (expected, _) =
-                revised_message_with_fields(&content, "Question", None, replacement, false, &plain)
-                    .unwrap();
-            assert_eq!(updated, expected);
-            assert_eq!(warnings.len(), 1);
-            assert!(warnings[0].contains("deprecated and ignored"));
-        }
+        let content =
+            build_send_content("Question", None, &["Approve".into()], &fields, 1).unwrap();
+        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
+        let (updated, warnings) =
+            revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
+        assert_eq!(updated["answer_ui"], content["answer_ui"]);
+        assert!(warnings.is_empty());
+        assert!(reply_deprecation(true, &content["answer_ui"], true).is_some());
+        assert!(reply_deprecation(true, &content["answer_ui"], false).is_none());
         let named = MessageFieldOptions {
             named_choices_ui: Some(
-                serde_json::json!({"schema":ANSWER_UI_SCHEMA,"actions":[{"id":"approve","label":"Ship it","kind":"value","value":"approve"}]}),
+                json!({"schema":ANSWER_UI_SCHEMA,"actions":[{"id":"approve","label":"Ship it","kind":"value","value":"approve"}]}),
             ),
-            ..deprecated.clone()
+            ..fields
         };
         let content = build_send_content("Question", None, &[], &named, 1).unwrap();
-        assert_eq!(content["answer_ui"], named.named_choices_ui.unwrap());
-        assert!(reply_deprecation(true, &content["answer_ui"]).is_some());
+        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
     }
 
     #[test]
@@ -1316,14 +1297,10 @@ mod tests {
         };
         let content = build_send_content("Question", None, &[], &fields, 1).unwrap();
         assert_eq!(content["answer_ui"], text_reply_answer_ui());
-        assert!(reply_deprecation(true, &content["answer_ui"]).is_none());
+        assert!(reply_deprecation(true, &content["answer_ui"], true).is_none());
         let (updated, warnings) =
             revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
         assert_eq!(updated["answer_ui"], text_reply_answer_ui());
-        assert!(warnings.is_empty());
-        let (cleared, warnings) =
-            revised_message_with_fields(&content, "Question", None, &[], true, &fields).unwrap();
-        assert_eq!(cleared["answer_ui"], text_reply_answer_ui());
         assert!(warnings.is_empty());
     }
 
@@ -1336,7 +1313,8 @@ mod tests {
                 "schema":"attention-client.actions/1",
                 "actions":[
                     {"id":"choice-1","label":"Approve","kind":"value","value":"Approve"},
-                    {"id":"choice-2","label":"Hold","kind":"value","value":"Hold"}
+                    {"id":"choice-2","label":"Hold","kind":"value","value":"Hold"},
+                    {"id":"reply","label":"Reply","kind":"text"}
                 ]
             })
         );
@@ -1344,7 +1322,7 @@ mod tests {
         let action = &descriptor["actions"][0];
         assert_eq!(action["label"], action["value"]);
         assert_eq!(action.as_object().unwrap().len(), 4);
-        assert_eq!(descriptor["actions"].as_array().unwrap().len(), 1);
+        assert_eq!(descriptor["actions"][1], text_reply_action());
     }
 
     #[test]
@@ -1439,9 +1417,9 @@ mod tests {
         .0;
         assert_eq!(
             with_reply["answer_ui"]["actions"].as_array().unwrap().len(),
-            1
+            2
         );
-        assert_eq!(with_reply["answer_ui"], kept["answer_ui"]);
+        assert_eq!(with_reply["answer_ui"]["actions"][1], text_reply_action());
 
         let replacement = revised_message_with_fields(
             &current,

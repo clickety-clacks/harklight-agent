@@ -68,6 +68,7 @@ impl AgentClient {
         let me = self.read(&["me"], &[])?;
         let shared = me["features"]["shared_messages"] == true;
         let mut capabilities = serde_json::json!({
+            "features": me["features"].as_object().cloned().unwrap_or_default(),
             "server_id": me["server"]["id"],
             "shared_messages": shared,
             "groups": shared && me["features"]["groups"] == true,
@@ -76,6 +77,18 @@ impl AgentClient {
             capabilities["alarm"] = true.into();
         }
         Ok(capabilities)
+    }
+
+    pub(crate) fn report_reply_deprecation(&self, reply: bool, answer_ui: &Value) {
+        let Some(warning) = crate::commands::reply_deprecation(reply, answer_ui, true) else {
+            return;
+        };
+        if self
+            .capabilities()
+            .is_ok_and(|capabilities| capabilities["features"]["choice_notes"] == true)
+        {
+            eprintln!("{warning}");
+        }
     }
 
     pub(crate) fn server_binding(&self) -> &str {

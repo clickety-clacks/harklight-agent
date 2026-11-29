@@ -91,7 +91,7 @@ enum Command {
         importance: Option<String>,
         #[arg(
             long,
-            help = "Ask an open text question; deprecated and ignored with choices (Other is automatic)"
+            help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
         )]
         reply: bool,
         #[arg(long = "supersedes", action = clap::ArgAction::Append, value_name = "MESSAGE_ID")]
@@ -388,7 +388,7 @@ enum Command {
         message_kind: Option<String>,
         #[arg(
             long,
-            help = "Ask an open text question; deprecated and ignored with choices (Other is automatic)"
+            help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
         )]
         reply: bool,
         #[arg(

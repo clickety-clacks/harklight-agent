@@ -150,6 +150,7 @@ pub fn send(
     };
     let content = build_send_content(input.title, input.body, input.choices, &fields, now_ms())
         .map_err(|error| WriteFailure::local(error.message))?;
+    client.report_reply_deprecation(fields.reply, &content["answer_ui"]);
     let mut body = json!({"sender":input.sender,"message":content});
     if !session.is_nil() {
         body["session"] = session.to_string().into();

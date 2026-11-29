@@ -170,8 +170,9 @@ A person may add an optional note to any listed choice; read it from
 `terminal.answer` remains the chosen raw value. Other answers arrive as text replies.
 Closing with No comment remains a separate act.
 
-With choices, `--reply` is accepted for compatibility but ignored with a deprecation
-warning. For an open text question, omit choices and use `--type request --reply`.
+With choices, `--reply` keeps sending a text action for compatibility with older
+Servers. When the Server advertises choice notes, the CLI prints that `--reply` is
+no longer needed because the Server adds Other automatically. For an open text question, omit choices and use `--type request --reply`.
 
 Use `message-get --shared --item-id ID` and
 `message-entries --shared --item-id ID` to read a shared conversation.
