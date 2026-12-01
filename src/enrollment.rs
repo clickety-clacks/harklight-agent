@@ -146,6 +146,15 @@ enum RequestFailure {
 
 trait EnrollmentTransport {
     fn post(&self, path: &str, payload: &Value) -> Result<HttpResponse, RequestFailure>;
+
+    fn supports_enrollment_kind(&self) -> bool;
+
+    fn submit(&self, mut payload: Value) -> Result<HttpResponse, RequestFailure> {
+        if self.supports_enrollment_kind() {
+            payload["enrollment_kind"] = "agent".into();
+        }
+        self.post("/enroll", &payload)
+    }
 }
 
 struct HttpsTransport {
@@ -181,6 +190,28 @@ impl HttpsTransport {
 }
 
 impl EnrollmentTransport for HttpsTransport {
+    fn supports_enrollment_kind(&self) -> bool {
+        let Ok(url) = self.endpoint.url("/enroll") else {
+            return false;
+        };
+        // Discovery is best effort. Enrollment POSTs keep their existing timeout.
+        let Ok(response) = self
+            .client
+            .get(url)
+            .header(CONNECTION, "close")
+            .timeout(std::time::Duration::from_secs(2))
+            .send()
+        else {
+            return false;
+        };
+        response.status() == reqwest::StatusCode::OK
+            && response.json::<Value>().is_ok_and(|body| {
+                body["capabilities"].as_array().is_some_and(|capabilities| {
+                    capabilities.iter().any(|value| value == "enrollment_kind")
+                })
+            })
+    }
+
     fn post(&self, path: &str, payload: &Value) -> Result<HttpResponse, RequestFailure> {
         let body = serde_json::to_vec(payload)
             .map_err(|error| RequestFailure::Local(format!("could not encode request: {error}")))?;
@@ -522,10 +553,7 @@ fn submit_existing(
         EnrollmentError::local(format!("could not read identity certificate: {error}"))
     })?;
     let response = transport
-        .post(
-            "/enroll",
-            &json!({"public_certificate": certificate, "label": label}),
-        )
+        .submit(json!({"public_certificate": certificate, "label": label}))
         .map_err(|error| request_error(error, endpoint))?;
     let value = parse_response(response, endpoint)?;
     if let Some(error) = refusal_response(&value, endpoint)? {
@@ -1043,16 +1071,6 @@ mod tests {
         }
     }
 
-    impl EnrollmentTransport for FakeTransport {
-        fn post(
-            &self,
-            _path: &str,
-            _payload: &serde_json::Value,
-        ) -> Result<HttpResponse, RequestFailure> {
-            unreachable!("mutable fake is used by post_mut")
-        }
-    }
-
     impl FakeTransport {
         fn post_mut(
             &mut self,
@@ -1069,6 +1087,10 @@ mod tests {
     struct FakeTransportRef<'a>(&'a std::cell::RefCell<FakeTransport>);
 
     impl EnrollmentTransport for FakeTransportRef<'_> {
+        fn supports_enrollment_kind(&self) -> bool {
+            false
+        }
+
         fn post(
             &self,
             path: &str,
