@@ -1166,6 +1166,14 @@ fn enroll_accepts_v2_invitation_and_saves_its_device_endpoint() {
     assert_eq!(unavailable.status.code(), Some(7), "{unavailable:?}");
     let retry = enroll_invitation_cli(&identity, &["retry"]);
     assert!(retry.status.success(), "{retry:?}");
+    let guidance = String::from_utf8(retry.stderr).unwrap();
+    assert!(guidance.contains("namespace:name format, such as app:my-agent"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&retry.stdout).unwrap(),
+        json!({"state":"pending","approval_code":"ABCDEFG234"})
+    );
+    assert!(guidance.contains("app:agent/, matches every sender ID that starts with that prefix"));
+    assert!(guidance.contains("Then run `harklight-agent enroll status`"));
     let saved: Value =
         serde_json::from_slice(&fs::read(identity.join("server.json")).unwrap()).unwrap();
     assert_eq!(saved["port"], server.port);
