@@ -1117,18 +1117,21 @@ fn enroll_accepts_v2_invitation_and_saves_its_device_endpoint() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use test_tls::FixtureResponse;
     let server = SlowServer::sequence(vec![
+        enrollment_capability(),
         FixtureResponse {
             status: "200 OK",
             headers: &[],
             body: String::new(),
             truncate: true,
         },
+        enrollment_capability(),
         FixtureResponse {
             status: "503 Service Unavailable",
             headers: &[],
             body: r#"{"error":"capacity"}"#.into(),
             truncate: false,
         },
+        enrollment_capability(),
         FixtureResponse::json(json!({"state":"pending","approval_code":"ABCDEFG234"})),
         FixtureResponse::json(
             json!({"state":"approved","person_id":"person","device_id":"device"}),
@@ -1187,9 +1190,14 @@ fn enroll_accepts_v2_invitation_and_saves_its_device_endpoint() {
         format!("https://localhost:{device_port}/v2/me")
     );
     let requests = server.requests();
-    assert_eq!(requests[0].line.trim_end(), "POST /enroll HTTP/1.1");
-    let first: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    for index in [0, 2, 4] {
+        assert_eq!(requests[index].line.trim_end(), "GET /enroll HTTP/1.1");
+        assert!(requests[index].body.is_empty());
+    }
+    assert_eq!(requests[1].line.trim_end(), "POST /enroll HTTP/1.1");
+    let first: Value = serde_json::from_slice(&requests[1].body).unwrap();
     assert_eq!(first["invite_token"], "synthetic-invite");
+    assert_eq!(first["enrollment_kind"], "agent");
     assert!(
         first["public_certificate"]
             .as_str()
@@ -1197,15 +1205,89 @@ fn enroll_accepts_v2_invitation_and_saves_its_device_endpoint() {
             .contains("BEGIN CERTIFICATE")
     );
     assert_eq!(first["status_secret"].as_str().unwrap().len(), 64);
-    assert_eq!(requests[0].line, requests[1].line);
-    assert_eq!(requests[0].body, requests[1].body);
-    assert_eq!(requests[0].line, requests[2].line);
-    assert_eq!(requests[0].body, requests[2].body);
-    assert_eq!(requests[3].line.trim_end(), "POST /enroll/status HTTP/1.1");
+    for index in [3, 5] {
+        assert_eq!(requests[1].line, requests[index].line);
+        assert_eq!(requests[1].body, requests[index].body);
+    }
+    assert_eq!(requests[6].line.trim_end(), "POST /enroll/status HTTP/1.1");
     assert_eq!(
-        serde_json::from_slice::<Value>(&requests[3].body).unwrap(),
+        serde_json::from_slice::<Value>(&requests[6].body).unwrap(),
         json!({"status_secret":first["status_secret"]})
     );
+}
+
+fn enrollment_capability() -> test_tls::FixtureResponse {
+    test_tls::FixtureResponse::json(json!({"capabilities":["enrollment_kind"]}))
+}
+
+#[test]
+fn direct_enrollment_and_retry_send_agent_intent_when_advertised() {
+    use test_tls::FixtureResponse;
+
+    let pending = || {
+        FixtureResponse::json(json!({
+            "approval_code":"ABCDEFG234",
+            "status_secret":"a".repeat(64)
+        }))
+    };
+    let server = SlowServer::sequence(vec![
+        enrollment_capability(),
+        pending(),
+        FixtureResponse {
+            status: "404 Not Found",
+            headers: &[],
+            body: r#"{"error":"not_found"}"#.into(),
+            truncate: false,
+        },
+        enrollment_capability(),
+        pending(),
+    ]);
+    let root = std::env::temp_dir().join(format!("agent-direct-{}", Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let fixture = CliFixture(root);
+    let ca = fixture.0.join("ca.pem");
+    fs::write(&ca, &server.ca_pem).unwrap();
+    let identity = fixture.0.join("identity");
+    let port = server.port.to_string();
+    for action in ["start", "retry"] {
+        let output = enroll_invitation_cli(
+            &identity,
+            &[
+                action,
+                "--connect",
+                "127.0.0.1",
+                "--name",
+                "localhost",
+                "--port",
+                &port,
+                "--device-port",
+                &port,
+                "--ca-file",
+                ca.to_str().unwrap(),
+                "--label",
+                "Work computer",
+            ],
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[2].line.trim_end(), "POST /enroll/status HTTP/1.1");
+    for [probe, submission] in [[0, 1], [3, 4]] {
+        assert_eq!(requests[probe].line.trim_end(), "GET /enroll HTTP/1.1");
+        assert_eq!(
+            requests[submission].line.trim_end(),
+            "POST /enroll HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&requests[submission].body).unwrap(),
+            json!({
+                "public_certificate":fs::read_to_string(identity.join("identity.pem")).unwrap(),
+                "label":"Work computer",
+                "enrollment_kind":"agent"
+            })
+        );
+    }
 }
 
 #[test]
@@ -1255,12 +1337,18 @@ fn enroll_removes_unaccepted_identity_after_definite_invitation_refusal() {
         ("409 Conflict", "used", "invitation already used"),
         ("404 Not Found", "refused", "ask for a new one"),
     ] {
-        let server = SlowServer::sequence(vec![FixtureResponse {
-            status,
-            headers: &[],
-            body: json!({"error": error}).to_string(),
-            truncate: false,
-        }]);
+        let server = SlowServer::sequence(vec![
+            FixtureResponse {
+                status: "404 Not Found",
+                ..enrollment_capability()
+            },
+            FixtureResponse {
+                status,
+                headers: &[],
+                body: json!({"error": error}).to_string(),
+                truncate: false,
+            },
+        ]);
         let mut invitation = join_fixture(server.port, 2, "https://localhost:24680");
         invitation["ca_pem"] = server.ca_pem.clone().into();
         invitation["ca_sha256"] =
@@ -1277,7 +1365,10 @@ fn enroll_removes_unaccepted_identity_after_definite_invitation_refusal() {
             "{result:?}"
         );
         assert!(!identity.exists());
-        assert_eq!(server.requests().len(), 1);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        let enrollment: Value = serde_json::from_slice(&requests[1].body).unwrap();
+        assert!(enrollment.get("enrollment_kind").is_none());
     }
 }
 
@@ -1582,7 +1673,11 @@ fn setup_resumes_approval_and_records_the_test_answer() {
         let mut message = message.lock().unwrap();
         let body = || serde_json::from_slice::<Value>(&request.body).unwrap();
         let response = match path {
-            "/enroll" => json!({"state":"pending","approval_code":"ABCDEFG234"}),
+            "/enroll" if request.line.starts_with("GET ") => return Some(enrollment_capability()),
+            "/enroll" => {
+                assert_eq!(body()["enrollment_kind"], "agent");
+                json!({"state":"pending","approval_code":"ABCDEFG234"})
+            }
             "/enroll/status" => {
                 assert!(body()["status_secret"].is_string());
                 json!({"state":"approved","person_id":"person","device_id":"device"})
@@ -1682,7 +1777,7 @@ fn setup_resumes_approval_and_records_the_test_answer() {
         .get(format!("https://localhost:{}/stop-test", server.port))
         .send();
     let requests = server.requests();
-    assert_eq!(requests.len(), 8);
+    assert_eq!(requests.len(), 9);
 }
 
 #[test]
@@ -1690,6 +1785,7 @@ fn setup_explains_short_links_and_sets_aside_an_identity_without_grants() {
     use test_tls::FixtureResponse;
 
     let server = SlowServer::sequence(vec![
+        FixtureResponse::json(json!({"capabilities":["future_enrollment_kind"]})),
         FixtureResponse::json(json!({
             "state":"approved","person_id":"person","device_id":"device"
         })),
@@ -1721,8 +1817,11 @@ fn setup_explains_short_links_and_sets_aside_an_identity_without_grants() {
             && entry.path().join("enrollment.json").is_file()
     }));
     let requests = server.requests();
-    let enrollment: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(requests[0].line.trim_end(), "GET /enroll HTTP/1.1");
+    assert_eq!(requests[1].line.trim_end(), "POST /enroll HTTP/1.1");
+    let enrollment: Value = serde_json::from_slice(&requests[1].body).unwrap();
     assert_eq!(enrollment["label"], "Work computer");
+    assert!(enrollment.get("enrollment_kind").is_none());
 }
 
 fn setup_fixture(server: &SlowServer) -> (CliFixture, String) {
