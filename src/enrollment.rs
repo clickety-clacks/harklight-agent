@@ -710,7 +710,10 @@ fn print_pending(pending: &PendingFile) -> Result<(), EnrollmentError> {
 
 fn print_approval_guidance() {
     eprintln!(
-        "Approve this code in your Harklight dashboard and enter the sender ID this agent will use, then run `harklight-agent enroll status`."
+        "Approve this code in Devices in your Harklight dashboard.\n\
+         Enter a sender ID in namespace:name format, such as app:my-agent. A prefix ending in /, \
+         such as app:agent/, matches every sender ID that starts with that prefix.\n\
+         Then run `harklight-agent enroll status`."
     );
 }
 
