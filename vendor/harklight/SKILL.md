@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.29"
+version: "0.2.38"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -23,8 +23,9 @@ Use a sender ID this computer is granted. The setup default grant `app:agent/`
 covers any ID that begins with it, such as `app:agent/claude-code` or
 `app:agent/codex`. `--display-name` sets the name the person sees.
 
-<!-- Claude Code waiting instructions: pending interactive testing of listen --next. -->
-<!-- Codex waiting instructions: pending interactive testing of how to read the answer. -->
+**Claude Code:** Run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session so Claude can resume that session when the command completes, then rearm it if the returned event is something other than the answer.
+
+**Codex:** If the turn ends before the answer arrives, use `codex exec resume <thread-id>` to reopen the original thread and ask it to read the Harklight answer for its existing Harklight session.
 
 # Harklight conversation core
 
@@ -128,38 +129,58 @@ not evidence that a particular app version or notification displayed the name.
 
 ## Send the right message
 
-Choose controls that fit the task. An open question offers text Reply; a
-decision offers meaningful choices plus text Reply; an informational notice
-offers only Seen. Opening a message is never Seen or an answer. Do not replace
-structured choices with numbered options that the person must type.
+- **Progress:** An ongoing activity with in-place updates. Progress is its own
+  message kind; use it to report how work is advancing.
+- **FYI (`--type fyi`):** Information only, with nothing for the person to
+  decide. Seen acknowledges it.
+- **Request with choices (`--type request` with `--choice` or `--choices-json`):**
+  Whenever you offer options, including yes/no or approve/defer, list every
+  option as a choice. Never write the options only in the body text; keep the
+  body for context and your recommendation.
+- **Open question (`--type request --reply`, no choices):** Use only when the
+  answer genuinely cannot be a set of options.
 
-For ongoing work, send a Progress message as its own kind:
+Create Progress with the currently supported creation syntax:
 
 ```sh
 harklight-agent send --session new --sender-id app:example \
   --title "Preparing the report" --progress 10 --progress-stage "Gathering data"
 ```
 
-Update that same message with `harklight-agent progress --session UUID
---request ITEM --percent 50 --stage "Writing"` and an optional `--note`.
-Progress needs a percent and stage. The example uses the currently supported
-legacy creation syntax; `send --type fyi --progress ...` is also accepted
-as legacy syntax. These are compatibility inputs for Progress.
+Save the returned session UUID and item ID, then update that same item:
 
-For a decision:
+```sh
+harklight-agent progress --session "$HARKLIGHT_SESSION_UUID" \
+  --request "$HARKLIGHT_ITEM_ID" --percent 50 --stage "Writing"
+```
+
+Use optional `--note` on the progress update for accompanying text. The current
+`send --progress` creation syntax is retained for compatibility; the CLI handles
+the legacy transport representation. Describe the activity as Progress, and
+revise it in place rather than sending a new message for every update.
+
+Harklight adds Other automatically on Servers that support it. On an older
+Server, add `--reply` if a free-text answer is useful. The CLI keeps sending
+`--reply` and only warns on Servers that add Other.
+
+Opening a message is never Seen or an answer. For example, offer a decision
+with choices:
 
 ```sh
 harklight-agent send --session new --sender-id app:example --type request \
-  --title "Choose the next step" --body "Select an option or write a note." \
-  --choice "Proceed" --choice "Defer" --reply
+  --title "Choose the next step" --body "The checks passed; I recommend proceeding." \
+  --choice "Proceed" --choice "Defer"
 ```
 
-Omit `--choice` and keep `--reply` for an open question; `--type request`
-needs at least one `--choice` or `--reply`. Use `--type fyi` for a Seen-only
-notice; it cannot be combined with `--choice` or `--reply`. Repeated choices
-submit their exact label as a JSON string. Every send carries a valid
+The answer is the chosen choice, with an optional note in
+`terminal.outcome.note`, or Other's written text as a `reply` on a Server
+that supports Other. A request needs choices (`--choice` or `--choices-json`)
+or `--reply`; either is enough. An FYI cannot be combined with choices or
+`--reply`. Repeated `--choice` options submit their exact label as a JSON string.
+Every send carries a valid
 `attention-client.actions/1` descriptor: text actions return the entered JSON
-string; value actions return their exact JSON value. The Seen action is:
+string; value actions return their exact JSON value, and a note never changes
+that value. The Seen action is:
 
 ```json
 {"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}
@@ -384,9 +405,9 @@ harklight-agent retract --item-id "$HARKLIGHT_ITEM"
 
 Use the current base revision and stop acting on a stale draft after revision;
 the CLI refuses a stale base revision before sending ("base revision does not
-match the current message", exit 2). `--choice` replaces the whole action set,
-including a text Reply; pass `--reply` again to keep it. `--clear-choices`
-removes the choices; with `--reply` it leaves only the text Reply.
+match the current message", exit 2). `--choice` replaces the whole set of
+choices; Harklight adds Other again automatically. `--clear-choices` removes
+the choices; with `--reply` it leaves only the text Reply of an open question.
 Retraction deliberately withdraws an open request by its item ID; it is not a
 person answer and does not erase history. Its optional
 `--in-reply-to ENTRY_ID` form also records that person entry as acted on.
@@ -490,7 +511,8 @@ reads the person's item by `--item-id`, or the item an exact `--sender` and
 Each prints the server's JSON body. Reading needs no read grant. To answer an
 open message, use the item's `request_revision` from the same get/search item
 and a file containing one AnswerBody object: at most one of `choice` (an action
-`id`), `comment` or `result`, or `{}` to answer with no comment. Set
+`id`), `comment` or `result`, or `{}` to answer with no comment. A `choice`
+may also carry `comment` as that choice's note. Set
 `REQUEST_REVISION` from that returned field:
 
 ```sh
