@@ -51,7 +51,7 @@ pub struct MessageFieldOptions {
     /// An exact sender-provided UI/1 document accepted only by send.
     pub answer_ui: Option<Value>,
     pub named_choices_ui: Option<Value>,
-    /// Makes a send a Progress FYI carrying this first report.
+    /// First report for a Progress message.
     pub progress: Option<ProgressReport>,
 }
 
@@ -435,10 +435,31 @@ fn parse_message_type(value: &str) -> Result<MessageType, CommandError> {
 }
 
 fn send_message_type(fields: &MessageFieldOptions) -> Result<MessageType, CommandError> {
+    // Progress is a distinct CLI kind. Until canonical-kind negotiation is
+    // enabled, encode it using the legacy transport understood by older Servers.
+    if fields.progress.is_some() || fields.message_kind.as_deref() == Some("progress") {
+        if fields.progress.is_none() {
+            return Err(CommandError::new(
+                "--kind progress requires --progress PERCENT and --progress-stage STAGE",
+                EXIT_REFUSED,
+            ));
+        }
+        if fields
+            .message_type
+            .as_deref()
+            .is_some_and(|kind| kind != "fyi")
+        {
+            return Err(CommandError::new(
+                "Progress cannot be combined with --type request; use --kind progress without --type",
+                EXIT_REFUSED,
+            ));
+        }
+        return Ok(MessageType::Fyi);
+    }
     match fields.message_type.as_deref() {
         Some(message_type) => parse_message_type(message_type),
         None => Err(CommandError::new(
-            "send requires --type fyi or --type request",
+            "send requires --kind progress, --type fyi or --type request",
             EXIT_REFUSED,
         )),
     }
@@ -463,10 +484,10 @@ fn revise_message_type(
 
 fn validate_message_kind(fields: &MessageFieldOptions) -> Result<(), CommandError> {
     if let Some(kind) = fields.message_kind.as_deref()
-        && !matches!(kind, "blocker" | "success")
+        && !matches!(kind, "progress" | "blocker" | "success")
     {
         return Err(CommandError::new(
-            format!("--kind must be blocker or success, or left out; got {kind:?}"),
+            format!("--kind must be progress, blocker or success, or left out; got {kind:?}"),
             EXIT_REFUSED,
         ));
     }
@@ -593,16 +614,25 @@ fn validate_send_options(
     fields: &MessageFieldOptions,
     include_thread: bool,
 ) -> Result<(Option<MessageType>, NormalizedMessageFields), CommandError> {
+    if fields.progress.is_some() {
+        let has_answer_controls = !choices.is_empty()
+            || fields.reply
+            || fields.default_choice.is_some()
+            || fields.default_at.is_some()
+            || !fields.choice_styles.is_empty()
+            || fields.answer_ui.is_some()
+            || fields.named_choices_ui.is_some();
+        if has_answer_controls {
+            return Err(CommandError::new(
+                "Progress does not take answer controls; remove choices, reply, defaults and answer UI",
+                EXIT_REFUSED,
+            ));
+        }
+    }
     validate_answer_ui_inputs(choices, fields)?;
     let message_type = Some(send_message_type(fields)?);
     if let Some(report) = &fields.progress {
         report.validate()?;
-    }
-    if fields.progress.is_some() && message_type != Some(MessageType::Fyi) {
-        return Err(CommandError::new(
-            "a Progress message is an FYI: use --progress with --type fyi or leave --type out",
-            EXIT_REFUSED,
-        ));
     }
     validate_message_kind(fields)?;
     if let Some(descriptor) = &fields.named_choices_ui {
@@ -1070,6 +1100,12 @@ pub(crate) fn revised_message_with_fields(
             EXIT_REFUSED,
         ));
     }
+    if fields.message_kind.as_deref() == Some("progress") {
+        return Err(CommandError::new(
+            "use the progress command with --percent and --stage to update a Progress message",
+            EXIT_REFUSED,
+        ));
+    }
     let message_type = revise_message_type(current, fields)?;
     validate_message_kind(fields)?;
     validate_revision_controls(message_type, choices, clear_choices, fields)?;
@@ -1191,7 +1227,7 @@ pub(crate) fn progress_content(
     report.validate()?;
     if current["message_type"] != "fyi" || current.get("progress").is_none() {
         return Err(CommandError::new(
-            "only a Progress FYI can be updated",
+            "only a Progress message can be updated",
             EXIT_REFUSED,
         ));
     }
@@ -1244,7 +1280,11 @@ pub(crate) fn build_send_content(
     if let Some(message_type) = message_type {
         message["message_type"] = Value::String(message_type.as_str().to_owned());
     }
-    if let Some(message_kind) = fields.message_kind.as_deref() {
+    if let Some(message_kind) = fields
+        .message_kind
+        .as_deref()
+        .filter(|kind| *kind != "progress")
+    {
         message["message_kind"] = Value::String(message_kind.to_owned());
     }
     message["answer_ui"] = answer_ui;
@@ -1476,5 +1516,67 @@ mod tests {
         assert_eq!(back_to_request["message_type"], "request");
         assert_eq!(back_to_request["message_kind"], "blocker");
         assert_eq!(back_to_request["answer_ui"], text_reply_answer_ui());
+    }
+    #[test]
+    fn progress_kind_uses_compatible_wire_and_preserves_legacy_sends() {
+        for (message_type, message_kind) in [
+            (None, Some("progress")),
+            (None, None),
+            (Some("fyi"), None),
+            (Some("fyi"), Some("blocker")),
+        ] {
+            let fields = MessageFieldOptions {
+                message_type: message_type.map(str::to_owned),
+                message_kind: message_kind.map(str::to_owned),
+                progress: Some(ProgressReport {
+                    percent: 10,
+                    stage: "Build".into(),
+                    note: None,
+                }),
+                ..Default::default()
+            };
+            let message = build_send_content("Work", None, &[], &fields, 1000).unwrap();
+            assert_eq!(message["message_type"], "fyi"); // Legacy transport only.
+            assert_eq!(message["progress"]["percent"], 10);
+            assert_eq!(message["answer_ui"], seen_answer_ui());
+            assert_ne!(message["message_kind"], "progress");
+            if message_kind == Some("blocker") {
+                assert_eq!(message["message_kind"], "blocker");
+            }
+        }
+    }
+
+    #[test]
+    fn progress_kind_requires_report_and_rejects_answer_controls() {
+        let mut fields = MessageFieldOptions {
+            message_kind: Some("progress".into()),
+            ..Default::default()
+        };
+        assert!(
+            build_send_content("Work", None, &[], &fields, 1)
+                .unwrap_err()
+                .message
+                .contains("requires --progress")
+        );
+        fields.progress = Some(ProgressReport {
+            percent: 10,
+            stage: "Build".into(),
+            note: None,
+        });
+        fields.message_type = Some("request".into());
+        assert!(
+            build_send_content("Work", None, &[], &fields, 1)
+                .unwrap_err()
+                .message
+                .contains("cannot be combined")
+        );
+        fields.message_type = None;
+        fields.reply = true;
+        assert!(
+            build_send_content("Work", None, &[], &fields, 1)
+                .unwrap_err()
+                .message
+                .contains("Progress does not take answer controls")
+        );
     }
 }

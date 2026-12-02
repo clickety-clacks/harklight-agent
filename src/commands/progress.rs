@@ -1,4 +1,4 @@
-//! Build and validate the ordered segments of a Progress FYI.
+//! Build and validate the ordered segments of a Progress message.
 use super::{CommandError, EXIT_REFUSED};
 use serde_json::{Value, json};
 

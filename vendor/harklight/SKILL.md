@@ -133,6 +133,19 @@ decision offers meaningful choices plus text Reply; an informational notice
 offers only Seen. Opening a message is never Seen or an answer. Do not replace
 structured choices with numbered options that the person must type.
 
+For ongoing work, send a Progress message as its own kind:
+
+```sh
+harklight-agent send --session new --sender-id app:example --kind progress \
+  --title "Preparing the report" --progress 10 --progress-stage "Gathering data"
+```
+
+Update that same message with `harklight-agent progress --session UUID
+--request ITEM --percent 50 --stage "Writing"` and an optional `--note`.
+Progress needs a percent and stage; omit `--type`. The legacy send forms
+`send --progress ...` and `send --type fyi --progress ...` remain accepted
+for compatibility only. The CLI handles older Server wire compatibility.
+
 For a decision:
 
 ```sh
