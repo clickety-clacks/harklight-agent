@@ -73,15 +73,15 @@ enum Command {
         choices: Vec<String>,
         #[arg(
             long = "type",
-            value_name = "fyi|request",
-            required_unless_present_any = ["execute", "progress"],
-            help = "Choose FYI or Request; ongoing work uses Progress with --progress"
+            value_name = "progress|fyi|request",
+            required_unless_present_any = ["execute", "progress", "message_kind"],
+            help = "Choose Progress, FYI or Request; Progress needs --progress and --progress-stage"
         )]
         message_type: Option<String>,
         #[arg(
             long = "kind",
-            value_name = "blocker|success",
-            help = "Label this message as a blocker or success"
+            value_name = "progress|blocker|success",
+            help = "Send Progress with --progress and --progress-stage, or label a message blocker or success"
         )]
         message_kind: Option<String>,
         #[arg(
@@ -127,7 +127,7 @@ enum Command {
             value_name = "PERCENT",
             value_parser = clap::value_parser!(u8).range(0..=100),
             requires = "progress_stage",
-            help = "Create a Progress message at this percent (0-100); legacy send syntax, update it later with `progress`"
+            help = "Percent (0-100) for --kind progress; update it later with `progress`"
         )]
         progress: Option<u8>,
         #[arg(
@@ -214,7 +214,11 @@ enum Command {
         revision: Option<u64>,
     },
     /// Discover the Server identity and shared messaging capabilities.
-    Capabilities,
+    Capabilities {
+        /// Report CLI support without connecting to a Server or opening a journal.
+        #[arg(long)]
+        local: bool,
+    },
     /// List groups the authenticated person has joined.
     Groups,
     /// List sent messages, newest first.
@@ -724,7 +728,13 @@ fn main() {
             },
         ),
         Command::Focus { follow: true } => run_device_feed(&cli, None, feed::Mode::Focus),
-        Command::Capabilities
+        Command::Capabilities { local: true } => println!(
+            "{}",
+            serde_json::json!({
+                "cli_features": {"progress_kind": true}, "progress_wire": "legacy"
+            })
+        ),
+        Command::Capabilities { local: false }
         | Command::Groups
         | Command::MessageGet { .. }
         | Command::Messages { .. }
@@ -905,7 +915,7 @@ fn run_device_read(cli: &Cli) {
         _ => client,
     };
     let (operation, result) = match &cli.command {
-        Command::Capabilities => ("capabilities", client.capabilities()),
+        Command::Capabilities { .. } => ("capabilities", client.capabilities()),
         Command::Groups => ("groups", client.read(&["agent", "groups"], &[])),
         Command::MessageGet {
             item_id: Some(id),
@@ -1167,9 +1177,7 @@ fn run_device_write(cli: &Cli) {
                     note: progress_note.clone(),
                 });
             let fields = MessageFieldOptions {
-                message_type: message_type
-                    .clone()
-                    .or_else(|| progress.as_ref().map(|_| "fyi".into())),
+                message_type: message_type.clone(),
                 message_kind: message_kind.clone(),
                 reply: *reply,
                 importance: importance.clone(),
@@ -2296,6 +2304,27 @@ mod tests {
                 "--used",
             ])
             .is_ok()
+        );
+    }
+    #[test]
+    fn send_accepts_progress_as_its_own_kind_without_type() {
+        let cli = Cli::try_parse_from([
+            "harklight-agent",
+            "send",
+            "--sender-id",
+            "app:test",
+            "--title",
+            "Work",
+            "--kind",
+            "progress",
+            "--progress",
+            "10",
+            "--progress-stage",
+            "Build",
+        ])
+        .unwrap();
+        assert!(
+            matches!(cli.command, Command::Send { message_kind: Some(kind), message_type: None, progress: Some(10), .. } if kind == "progress")
         );
     }
 }
