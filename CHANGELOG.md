@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.2.13
+
+- Progress is its own message kind. Create it with `send --type progress
+  --progress PERCENT --progress-stage STAGE`; `--kind progress` is also
+  accepted. Existing creation forms and the `progress` update command keep
+  working. Help and setup-installed guidance describe Progress independently.
+  `capabilities --local` reports CLI support without contacting a Server.
+- Requests with choices support automatic Other for a written answer and
+  optional notes on listed choices. Read the note from `terminal.outcome.note`
+  or each shared answer's `outcome.note`; the chosen raw answer is unchanged.
+  Setup displays the chosen label with its note, and read/listen preserve notes.
+
+Compatibility: protocol 0.2. Progress keeps the existing wire representation,
+so it works with every currently supported Server without a new Server feature.
+Automatic Other and choice notes require a Server advertising
+`features.choice_notes`. On older Servers, keep `--reply` with choices to offer
+written answers; it continues sending a text action on both send and revise.
+Only a Server advertising choice notes triggers the notice that `--reply` is
+no longer needed with choices. Open text questions still use `--reply`.
+
 ## 0.2.12
 
 - Use `--importance alarm` on individual send or revise to place a message above ordinary
