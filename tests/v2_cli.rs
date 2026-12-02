@@ -2602,13 +2602,9 @@ fn choice_reply_compatibility_and_single_warning_on_both_server_generations() {
 #[test]
 fn progress_send_kind_and_legacy_forms_work_without_capability_discovery() {
     for kind_args in [&["--kind", "progress"][..], &[][..], &["--type", "fyi"][..]] {
-        let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
-            let sent: Value = serde_json::from_slice(&request.body).unwrap();
-            Some(test_tls::FixtureResponse::json(json!({"rev":1,"message":{
-                "rev":1,"item_id":"item","revision":1,"sender":sent["sender"],
-                "message":sent["message"],"seen":false,"files":[]
-            }})))
-        });
+        let (server, identity) = SlowServer::mutual_tls(
+            r#"{"rev":1,"message":{"rev":1,"item_id":"item","revision":1,"sender":"app:test","message":{},"seen":false,"files":[]}}"#,
+        );
         let fixture = CliFixture::new(&server, identity);
         let key = Uuid::new_v4().to_string();
         let mut args = vec![
