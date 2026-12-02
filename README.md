@@ -231,16 +231,18 @@ operation journal.
   revision. Use `--title` and content options for an interactive revision.
   An omitted file list keeps the current attachments. `--clear-files` clears
   the list and `--file-id` or `--file` supplies a replacement set.
-- Progress is its own message kind for ongoing work, with a percent and stage.
-  Create a Progress message with the currently supported legacy syntax:
-  `send --progress PERCENT --progress-stage STAGE`, plus the usual
-  `--sender-id` and `--title`. The explicit `send --type fyi --progress ...`
-  spelling is also accepted as legacy syntax. These are compatibility inputs
-  for Progress.
+- `send --type progress --progress PERCENT --progress-stage STAGE` creates a
+  Progress message. Supply the usual `--sender-id` and `--title`. Progress is
+  its own message kind. `--kind blocker` and `--kind success` remain optional
+  modifiers; `--kind progress` is an alias for creation without a modifier.
   Use `progress --session UUID --request ITEM --percent PERCENT --stage STAGE`
-  to revise the same message conditionally. The CLI reads its current content
-  and revision together and keeps existing attachments. Retry a lost outcome
-  with the original operation key.
+  to revise it conditionally. The CLI reads the current content and revision
+  together and keeps its existing attachments. Retry a lost outcome with
+  the original operation key.
+  The legacy `send --progress ...` and `send --type fyi --progress ...`
+  invocations remain accepted. For compatibility with older Servers, this
+  version still sends the legacy wire encoding; it does not rely on a
+  `/v2/me` feature advertisement or send an unadvertised new wire kind.
 - `retract --item-id ID` or `retract --message-id ID` retracts an open account
   message. If the message ID matches several items, use the intended item ID.
 - `lifecycle --item-id ID --action ACTION`,
@@ -378,3 +380,36 @@ advisory delivery.
 | 7 | Write outcome unknown or retryable |
 
 [Release packaging and fleet delivery](docs/fleet-delivery.md)
+
+## Progress integration and compatibility
+
+Before preparing a send, run `harklight-agent capabilities --local`. This
+reads no identity, contacts no Server and opens no journal. A supporting CLI
+prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy"}`.
+An older CLI rejects `--local`; treat that as an unavailable local feature
+and use the legacy `send --progress ...` argv before preparing anything.
+The default `capabilities` command still queries the Server.
+
+The preferred creation argv is `send --prepare --op-id ID --type progress
+--progress N --progress-stage STAGE`, plus the usual session, sender, title
+and optional `--kind blocker|success`. Omit `--reply`. Execute with
+`send --execute --op-id ID`, and resolve uncertain outcomes with
+`retry --op-id ID`. Updates continue to use `progress --session UUID
+--request ITEM --percent N --stage STAGE`.
+
+This CLI always uses the legacy Progress wire encoding and does not send
+`Harklight-Features: progress_kind` or query `/v2/me` for Progress. Older
+Servers work unchanged; supporting Servers normalize the message internally.
+No send-and-fallback sequence or second operation is needed. New and legacy
+argv normalize to identical saved request content, so repeating prepare with
+the original operation ID preserves the session and prepared metadata.
+
+JSON output keeps the existing envelopes: `kind` is `prepared`, `committed`,
+or `outcome_unknown`; `op_id` identifies the operation. Prepared and committed
+sends retain `request_id`, `session_handle` when present, and `prepared`
+metadata; committed sends retain `item_id` and the Server `response`, including
+its opaque item ID and revision. Progress remains the semantic kind even
+though raw message content uses `message_type: "fyi"` plus `progress` for
+transport compatibility. Integrations should preserve those raw values when
+checking prepared metadata or replaying requests and classify Progress from
+the progress member. Chat continues through the ordinary reply command.

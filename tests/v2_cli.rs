@@ -2598,3 +2598,103 @@ fn choice_reply_compatibility_and_single_warning_on_both_server_generations() {
         assert_eq!(capabilities["features"]["choice_notes"].as_bool(), feature);
     }
 }
+
+#[test]
+fn progress_send_kind_and_legacy_forms_work_without_capability_discovery() {
+    for kind_args in [&["--kind", "progress"][..], &[][..], &["--type", "fyi"][..]] {
+        let (server, identity) = SlowServer::mutual_tls_respond_once(|request| {
+            let sent: Value = serde_json::from_slice(&request.body).unwrap();
+            Some(test_tls::FixtureResponse::json(json!({"rev":1,"message":{
+                "rev":1,"item_id":"item","revision":1,"sender":sent["sender"],
+                "session":sent["session"], "message":sent["message"],"seen":false,"files":[]
+            }})))
+        });
+        let fixture = CliFixture::new(&server, identity);
+        let key = Uuid::new_v4().to_string();
+        let mut args = vec![
+            "send",
+            "--sender-id",
+            "app:test",
+            "--title",
+            "Work",
+            "--progress",
+            "10",
+            "--progress-stage",
+            "Build",
+            "--op-id",
+            &key,
+        ];
+        args.extend_from_slice(kind_args);
+        let result = fixture.run(&args);
+        assert!(result.status.success(), "{result:?}");
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].line.trim_end(),
+            "POST /v2/agent/messages HTTP/1.1"
+        );
+        assert!(
+            !requests[0]
+                .headers
+                .iter()
+                .any(|(name, _)| name == "harklight-features")
+        );
+        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(body["message"]["message_type"], "fyi"); // Legacy wire compatibility.
+        assert!(body["message"].get("message_kind").is_none());
+        assert_eq!(body["message"]["progress"]["percent"], 10);
+    }
+}
+
+#[test]
+fn local_capabilities_needs_no_identity_or_server() {
+    let root = std::env::temp_dir().join(format!("harklight-local-probe-{}", Uuid::new_v4()));
+    let result = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .arg("--identity-dir")
+        .arg(&root)
+        .args(["capabilities", "--local"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value["cli_features"]["progress_kind"], true);
+    assert_eq!(value["progress_wire"], "legacy");
+    assert!(!root.exists());
+}
+
+#[test]
+fn progress_prepare_preserves_metadata_across_legacy_argv_with_same_operation() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![]);
+    let fixture = CliFixture::new(&server, identity);
+    let key = Uuid::new_v4().to_string();
+    let mut outputs = Vec::new();
+    for kind in ["progress", "fyi"] {
+        let result = fixture.run(&[
+            "send",
+            "--prepare",
+            "--op-id",
+            &key,
+            "--session",
+            "new",
+            "--sender-id",
+            "app:test",
+            "--title",
+            "Work",
+            "--type",
+            kind,
+            "--kind",
+            "blocker",
+            "--progress",
+            "10",
+            "--progress-stage",
+            "Build",
+        ]);
+        assert!(result.status.success(), "{result:?}");
+        outputs.push(serde_json::from_slice::<Value>(&result.stdout).unwrap());
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0]["kind"], "prepared");
+    assert_eq!(outputs[0]["prepared"]["message"]["message_kind"], "blocker");
+    assert!(!outputs[0]["session_handle"].is_null());
+    assert!(server.requests().is_empty());
+}

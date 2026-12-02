@@ -168,6 +168,15 @@ impl SlowServer {
     }
 
     #[allow(dead_code)]
+    #[allow(dead_code)]
+    pub fn mutual_tls_respond_once(
+        respond: impl FnOnce(&RecordedRequest) -> Option<FixtureResponse> + Send + 'static,
+    ) -> (Self, TestIdentity) {
+        let (server, identity) =
+            Self::serve_requests(Duration::ZERO, std::iter::once(respond), true);
+        (server, identity.unwrap())
+    }
+
     pub fn mutual_tls_respond_to(
         respond: impl Fn(&RecordedRequest) -> Option<FixtureResponse> + Send + Sync + 'static,
     ) -> (Self, TestIdentity) {
