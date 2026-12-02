@@ -136,15 +136,15 @@ structured choices with numbered options that the person must type.
 For ongoing work, send a Progress message as its own kind:
 
 ```sh
-harklight-agent send --session new --sender-id app:example --kind progress \
+harklight-agent send --session new --sender-id app:example \
   --title "Preparing the report" --progress 10 --progress-stage "Gathering data"
 ```
 
 Update that same message with `harklight-agent progress --session UUID
 --request ITEM --percent 50 --stage "Writing"` and an optional `--note`.
-Progress needs a percent and stage; omit `--type`. The legacy send forms
-`send --progress ...` and `send --type fyi --progress ...` remain accepted
-for compatibility only. The CLI handles older Server wire compatibility.
+Progress needs a percent and stage. The example uses the currently supported
+legacy creation syntax; `send --type fyi --progress ...` is also accepted
+as legacy syntax. These are compatibility inputs for Progress.
 
 For a decision:
 

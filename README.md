@@ -231,17 +231,16 @@ operation journal.
   revision. Use `--title` and content options for an interactive revision.
   An omitted file list keeps the current attachments. `--clear-files` clears
   the list and `--file-id` or `--file` supplies a replacement set.
-- `send --kind progress --progress PERCENT --progress-stage STAGE` creates a
-  Progress message. Supply the usual `--sender-id` and `--title`; no `--type`
-  is needed. Progress is its own message kind.
+- Progress is its own message kind for ongoing work, with a percent and stage.
+  Create a Progress message with the currently supported legacy syntax:
+  `send --progress PERCENT --progress-stage STAGE`, plus the usual
+  `--sender-id` and `--title`. The explicit `send --type fyi --progress ...`
+  spelling is also accepted as legacy syntax. These are compatibility inputs
+  for Progress.
   Use `progress --session UUID --request ITEM --percent PERCENT --stage STAGE`
-  to revise it conditionally. The CLI reads the current content and revision
-  together and keeps its existing attachments. Retry a lost outcome with
-  the original operation key.
-  The legacy `send --progress ...` and `send --type fyi --progress ...`
-  invocations remain accepted. For compatibility with older Servers, this
-  version still sends the legacy wire encoding; it does not rely on a
-  `/v2/me` feature advertisement or send an unadvertised new wire kind.
+  to revise the same message conditionally. The CLI reads its current content
+  and revision together and keeps existing attachments. Retry a lost outcome
+  with the original operation key.
 - `retract --item-id ID` or `retract --message-id ID` retracts an open account
   message. If the message ID matches several items, use the intended item ID.
 - `lifecycle --item-id ID --action ACTION`,
