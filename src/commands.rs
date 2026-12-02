@@ -51,7 +51,7 @@ pub struct MessageFieldOptions {
     /// An exact sender-provided UI/1 document accepted only by send.
     pub answer_ui: Option<Value>,
     pub named_choices_ui: Option<Value>,
-    /// Makes a send a Progress FYI carrying this first report.
+    /// First report for a Progress message.
     pub progress: Option<ProgressReport>,
 }
 
@@ -600,7 +600,7 @@ fn validate_send_options(
     }
     if fields.progress.is_some() && message_type != Some(MessageType::Fyi) {
         return Err(CommandError::new(
-            "a Progress message is an FYI: use --progress with --type fyi or leave --type out",
+            "Progress cannot use --type request; use the legacy --progress send syntax without --type",
             EXIT_REFUSED,
         ));
     }
@@ -1191,7 +1191,7 @@ pub(crate) fn progress_content(
     report.validate()?;
     if current["message_type"] != "fyi" || current.get("progress").is_none() {
         return Err(CommandError::new(
-            "only a Progress FYI can be updated",
+            "only a Progress message can be updated",
             EXIT_REFUSED,
         ));
     }

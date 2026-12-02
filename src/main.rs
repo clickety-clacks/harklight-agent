@@ -75,7 +75,7 @@ enum Command {
             long = "type",
             value_name = "fyi|request",
             required_unless_present_any = ["execute", "progress"],
-            help = "Choose an FYI or a request that needs an answer"
+            help = "Choose FYI or Request; ongoing work uses Progress with --progress"
         )]
         message_type: Option<String>,
         #[arg(
@@ -127,7 +127,7 @@ enum Command {
             value_name = "PERCENT",
             value_parser = clap::value_parser!(u8).range(0..=100),
             requires = "progress_stage",
-            help = "Send a Progress FYI at this percent (0-100); update it later with `progress`"
+            help = "Create a Progress message at this percent (0-100); legacy send syntax, update it later with `progress`"
         )]
         progress: Option<u8>,
         #[arg(
