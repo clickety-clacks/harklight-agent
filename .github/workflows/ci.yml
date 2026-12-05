@@ -33,11 +33,12 @@ jobs:
           from pathlib import Path
 
           event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-          ref = os.environ["GITHUB_REF"]
           pr = event.get("pull_request")
-          tag = ref.startswith("refs/tags/")
           labels = {label["name"] for label in pr.get("labels", [])} if pr else set()
-          macos = tag or ref == "refs/heads/main" or "run-macos-ci" in labels
+          # macOS runners cost far more than Linux. The tagged Release workflow
+          # already tests and builds both macOS targets, so CI runs macOS only
+          # when a pull request carries the run-macos-ci label.
+          macos = "run-macos-ci" in labels
           platforms = ["ubuntu-latest", "macos-latest"] if macos else ["ubuntu-latest"]
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"os={json.dumps(platforms)}\n")
