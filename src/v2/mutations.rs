@@ -359,6 +359,8 @@ fn read_failure(operation: &str, error: super::V2Error) -> WriteFailure {
             field,
             reason,
             message,
+            sender_id,
+            granted_senders,
             ..
         } if (400..500).contains(&status) => {
             let mut output = json!({
@@ -375,6 +377,12 @@ fn read_failure(operation: &str, error: super::V2Error) -> WriteFailure {
             }
             if let Some(message) = message {
                 output["message"] = message.into();
+            }
+            if let Some(sender_id) = sender_id {
+                output["sender_id"] = sender_id.into();
+            }
+            if let Some(granted) = granted_senders {
+                output["granted_senders"] = granted;
             }
             WriteFailure::from_saved_refusal(output)
         }
