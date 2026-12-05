@@ -1011,6 +1011,8 @@ fn fail_read(operation: &str, error: V2Error, report_read_failure: bool) -> ! {
             request_id,
             reason,
             message,
+            sender_id,
+            granted_senders,
             ..
         } => {
             output["status"] = (*status).into();
@@ -1023,6 +1025,12 @@ fn fail_read(operation: &str, error: V2Error, report_read_failure: bool) -> ! {
             }
             if let Some(message) = message {
                 output["message"] = message.as_str().into();
+            }
+            if let Some(sender_id) = sender_id {
+                output["sender_id"] = sender_id.as_str().into();
+            }
+            if let Some(granted) = granted_senders {
+                output["granted_senders"] = granted.clone();
             }
             if let Some(request_id) = request_id {
                 output["request_id"] = request_id.as_str().into();

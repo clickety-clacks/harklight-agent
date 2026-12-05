@@ -224,27 +224,26 @@ impl AgentClient {
         {
             return Err(V2Error::UnexpectedClientError { status, request_id });
         }
-        let (token, field, recipients, organization_ids, reason, message) = body
-            .and_then(|body| {
-                body.error
-                    .filter(|token| error_status(token).is_some())
-                    .map(|token| {
-                        (
-                            token,
-                            body.field,
-                            body.recipients,
-                            body.organization_ids,
-                            body.reason,
-                            body.message,
-                        )
-                    })
-            })
-            .map_or(
-                (None, None, None, None, None, None),
-                |(token, field, recipients, organization_ids, reason, message)| {
-                    (Some(token), field, recipients, organization_ids, reason, message)
-                },
-            );
+        let refusal = body.and_then(|mut body| {
+            body.error
+                .take()
+                .filter(|token| error_status(token).is_some())
+                .map(|token| (token, body))
+        });
+        let (token, field, recipients, organization_ids, reason, message, sender_id, granted_senders) =
+            match refusal {
+                Some((token, body)) => (
+                    Some(token),
+                    body.field,
+                    body.recipients,
+                    body.organization_ids,
+                    body.reason,
+                    body.message,
+                    body.sender_id,
+                    body.granted_senders,
+                ),
+                None => (None, None, None, None, None, None, None, None),
+            };
         Err(V2Error::Http {
             status,
             request_id,
@@ -255,6 +254,8 @@ impl AgentClient {
             organization_ids,
             reason,
             message,
+            sender_id,
+            granted_senders,
         })
     }
 
@@ -336,6 +337,8 @@ struct ErrorBody {
     organization_ids: Option<Value>,
     reason: Option<String>,
     message: Option<String>,
+    sender_id: Option<String>,
+    granted_senders: Option<Value>,
 }
 
 fn error_status(token: &str) -> Option<u16> {
@@ -419,6 +422,8 @@ pub enum V2Error {
         organization_ids: Option<Value>,
         reason: Option<String>,
         message: Option<String>,
+        sender_id: Option<String>,
+        granted_senders: Option<Value>,
     },
 }
 
@@ -619,8 +624,10 @@ mod tests {
         assert!(shown.contains("not granted sender ID"), "{shown}");
         assert!(matches!(
             error,
-            V2Error::Http { status: 403, token: Some(token), reason: Some(reason), message: Some(_), .. }
-                if token == "forbidden" && reason == "sender_not_granted"
+            V2Error::Http { status: 403, token: Some(token), reason: Some(reason), message: Some(_),
+                sender_id: Some(sender), granted_senders: Some(granted), .. }
+                if token == "forbidden" && reason == "sender_not_granted" && sender == "app:other"
+                    && granted == serde_json::json!(["app:agent/"])
         ));
         refused.request();
     }

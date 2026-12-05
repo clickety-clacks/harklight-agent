@@ -616,6 +616,8 @@ fn deliver_operation(
                         organization_ids: None,
                         reason: None,
                         message: None,
+                        sender_id: None,
+                        granted_senders: None,
                     },
                 )?);
             }
@@ -975,6 +977,8 @@ pub(super) fn record_failure(
         ref organization_ids,
         ref reason,
         ref message,
+        ref sender_id,
+        ref granted_senders,
     } = error
     {
         if (400..500).contains(&status) {
@@ -990,6 +994,12 @@ pub(super) fn record_failure(
             }
             if let Some(message) = message {
                 output["message"] = message.as_str().into();
+            }
+            if let Some(sender_id) = sender_id {
+                output["sender_id"] = sender_id.as_str().into();
+            }
+            if let Some(granted) = granted_senders {
+                output["granted_senders"] = granted.clone();
             }
             if let Some(id) = request_id {
                 output["request_id"] = id.as_str().into();

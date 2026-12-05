@@ -99,6 +99,8 @@ impl AgentClient {
             organization_ids: None,
             reason: None,
             message: None,
+            sender_id: None,
+            granted_senders: None,
         })
     }
 
