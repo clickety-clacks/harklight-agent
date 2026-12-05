@@ -97,6 +97,8 @@ impl AgentClient {
             retry_after: None,
             recipients: None,
             organization_ids: None,
+            reason: None,
+            message: None,
         })
     }
 

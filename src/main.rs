@@ -1009,12 +1009,20 @@ fn fail_read(operation: &str, error: V2Error, report_read_failure: bool) -> ! {
             token,
             field,
             request_id,
+            reason,
+            message,
             ..
         } => {
             output["status"] = (*status).into();
             output["error"] = serde_json::json!(token);
             if let Some(field) = field {
                 output["field"] = field.as_str().into();
+            }
+            if let Some(reason) = reason {
+                output["reason"] = reason.as_str().into();
+            }
+            if let Some(message) = message {
+                output["message"] = message.as_str().into();
             }
             if let Some(request_id) = request_id {
                 output["request_id"] = request_id.as_str().into();

@@ -357,6 +357,8 @@ fn read_failure(operation: &str, error: super::V2Error) -> WriteFailure {
             token,
             request_id,
             field,
+            reason,
+            message,
             ..
         } if (400..500).contains(&status) => {
             let mut output = json!({
@@ -367,6 +369,12 @@ fn read_failure(operation: &str, error: super::V2Error) -> WriteFailure {
             }
             if let Some(field) = field {
                 output["field"] = field.into();
+            }
+            if let Some(reason) = reason {
+                output["reason"] = reason.into();
+            }
+            if let Some(message) = message {
+                output["message"] = message.into();
             }
             WriteFailure::from_saved_refusal(output)
         }
