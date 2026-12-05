@@ -224,16 +224,25 @@ impl AgentClient {
         {
             return Err(V2Error::UnexpectedClientError { status, request_id });
         }
-        let (token, field, recipients, organization_ids) = body
+        let (token, field, recipients, organization_ids, reason, message) = body
             .and_then(|body| {
                 body.error
                     .filter(|token| error_status(token).is_some())
-                    .map(|token| (token, body.field, body.recipients, body.organization_ids))
+                    .map(|token| {
+                        (
+                            token,
+                            body.field,
+                            body.recipients,
+                            body.organization_ids,
+                            body.reason,
+                            body.message,
+                        )
+                    })
             })
             .map_or(
-                (None, None, None, None),
-                |(token, field, recipients, organization_ids)| {
-                    (Some(token), field, recipients, organization_ids)
+                (None, None, None, None, None, None),
+                |(token, field, recipients, organization_ids, reason, message)| {
+                    (Some(token), field, recipients, organization_ids, reason, message)
                 },
             );
         Err(V2Error::Http {
@@ -244,6 +253,8 @@ impl AgentClient {
             retry_after,
             recipients,
             organization_ids,
+            reason,
+            message,
         })
     }
 
@@ -323,6 +334,8 @@ struct ErrorBody {
     field: Option<String>,
     recipients: Option<Value>,
     organization_ids: Option<Value>,
+    reason: Option<String>,
+    message: Option<String>,
 }
 
 fn error_status(token: &str) -> Option<u16> {
@@ -346,6 +359,16 @@ fn error_status(token: &str) -> Option<u16> {
         "retry_later" | "storage_unavailable" => 503,
         _ => return None,
     })
+}
+
+/// A refusal's specific reason and plain message, when the Server supplies them.
+fn refusal_detail(reason: &Option<String>, message: &Option<String>) -> String {
+    match (reason, message) {
+        (Some(reason), Some(message)) => format!(" ({reason}: {message})"),
+        (Some(reason), None) => format!(" ({reason})"),
+        (None, Some(message)) => format!(" ({message})"),
+        (None, None) => String::new(),
+    }
 }
 
 #[derive(Debug, Error)]
@@ -385,7 +408,7 @@ pub enum V2Error {
         #[source]
         source: reqwest::Error,
     },
-    #[error("server returned HTTP {status}: {token:?} (request ID {request_id:?})")]
+    #[error("server returned HTTP {status}: {token:?}{} (request ID {request_id:?})", refusal_detail(reason, message))]
     Http {
         status: u16,
         token: Option<String>,
@@ -394,6 +417,8 @@ pub enum V2Error {
         retry_after: Option<u64>,
         recipients: Option<Value>,
         organization_ids: Option<Value>,
+        reason: Option<String>,
+        message: Option<String>,
     },
 }
 
@@ -578,6 +603,26 @@ mod tests {
             } if id == "header-id"
         ));
         server.request();
+    }
+
+    #[test]
+    fn refusal_reason_and_message_are_kept_and_shown() {
+        let refused = SlowServer::respond(
+            Duration::ZERO,
+            "403 Forbidden",
+            &[("Request-Id", "refusal-id")],
+            r#"{"error":"forbidden","retryable":false,"request_id":"refusal-id","field":"sender_id","reason":"sender_not_granted","message":"This connection is not granted sender ID \"app:other\".","sender_id":"app:other","granted_senders":["app:agent/"]}"#,
+        );
+        let error = client_for(&refused).read(&["me"], &[]).unwrap_err();
+        let shown = error.to_string();
+        assert!(shown.contains("sender_not_granted"), "{shown}");
+        assert!(shown.contains("not granted sender ID"), "{shown}");
+        assert!(matches!(
+            error,
+            V2Error::Http { status: 403, token: Some(token), reason: Some(reason), message: Some(_), .. }
+                if token == "forbidden" && reason == "sender_not_granted"
+        ));
+        refused.request();
     }
 
     #[test]

@@ -614,6 +614,8 @@ fn deliver_operation(
                         retry_after: None,
                         recipients: None,
                         organization_ids: None,
+                        reason: None,
+                        message: None,
                     },
                 )?);
             }
@@ -971,6 +973,8 @@ pub(super) fn record_failure(
         retry_after,
         ref recipients,
         ref organization_ids,
+        ref reason,
+        ref message,
     } = error
     {
         if (400..500).contains(&status) {
@@ -980,6 +984,12 @@ pub(super) fn record_failure(
             });
             if let Some(field) = field {
                 output["field"] = field.as_str().into();
+            }
+            if let Some(reason) = reason {
+                output["reason"] = reason.as_str().into();
+            }
+            if let Some(message) = message {
+                output["message"] = message.as_str().into();
             }
             if let Some(id) = request_id {
                 output["request_id"] = id.as_str().into();
