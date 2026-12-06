@@ -108,7 +108,7 @@ pub fn run(
                 emit_value(
                     &mut output,
                     json!({
-                        "kind":change.kind,"rev":change.rev,"data":change.data,"pending":false,
+                        "kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone()),"pending":false,
                     }),
                 )?;
             } else {

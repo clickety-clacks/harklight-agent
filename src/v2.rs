@@ -12,6 +12,34 @@ use uuid::Uuid;
 
 use crate::config::{ConfigError, EnrolledIdentity};
 
+/// Adds the plain-words `notice` beside a Chat entry's `chat_window`: the
+/// person wrote it after the message closed, and Chat closes soon after.
+pub fn with_chat_notice(mut entry: Value) -> Value {
+    if let Some(minutes) = entry
+        .get("chat_window")
+        .and_then(|window| window.get("minutes_left"))
+        .and_then(Value::as_u64)
+    {
+        let unit = if minutes == 1 { "minute" } else { "minutes" };
+        entry["notice"] = format!(
+            "This chat was sent after the message closed. Chat closes in {minutes} {unit}; \
+             to continue after that, send a new Harklight."
+        )
+        .into();
+    }
+    entry
+}
+
+/// Adds the Chat notice to every entry of an entries page.
+pub fn with_chat_notices(mut page: Value) -> Value {
+    if let Some(entries) = page.get_mut("entries").and_then(Value::as_array_mut) {
+        for entry in entries.iter_mut() {
+            *entry = with_chat_notice(entry.take());
+        }
+    }
+    page
+}
+
 #[derive(Clone)]
 pub struct AgentClient {
     client: Client,
@@ -459,6 +487,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn chat_notice_renders_minutes_left_and_leaves_other_entries_alone() {
+        let entry = with_chat_notice(json!({
+            "text":"Late","chat_window":{"closes_at_ms":600_000,"minutes_left":1}
+        }));
+        assert_eq!(
+            entry["notice"],
+            "This chat was sent after the message closed. Chat closes in 1 minute; \
+             to continue after that, send a new Harklight."
+        );
+        assert_eq!(entry["chat_window"]["minutes_left"], 1);
+        assert_eq!(with_chat_notice(json!({"text":"Open"})), json!({"text":"Open"}));
+
+        let page = with_chat_notices(json!({"entries":[
+            {"text":"Open"},
+            {"text":"Late","chat_window":{"closes_at_ms":600_000,"minutes_left":0}}
+        ]}));
+        assert!(page["entries"][0].get("notice").is_none());
+        assert_eq!(
+            page["entries"][1]["notice"],
+            "This chat was sent after the message closed. Chat closes in 0 minutes; \
+             to continue after that, send a new Harklight."
+        );
+    }
     use crate::test_tls::{SlowServer, TLS_NAME};
 
     #[test]

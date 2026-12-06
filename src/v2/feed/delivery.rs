@@ -113,7 +113,7 @@ pub(super) fn delivery_baseline(
                     emit_value(
                         output,
                         json!({
-                            "kind":change.kind,"rev":change.rev,"data":change.data,"pending":false,
+                            "kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone()),"pending":false,
                         }),
                     )?;
                 } else {

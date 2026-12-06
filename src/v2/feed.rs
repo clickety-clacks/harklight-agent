@@ -633,7 +633,7 @@ fn emit_change(
 ) -> Result<(), FeedError> {
     emit_value(
         output,
-        json!({"kind":change.kind,"rev":change.rev,"data":change.data}),
+        json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())}),
     )
 }
 
@@ -956,6 +956,56 @@ mod tests {
                 .unwrap();
             assert_eq!(message["data"]["terminal"], terminal);
             assert_eq!(message["data"]["answers"], row["data"]["answers"]);
+            server.requests();
+        }
+    }
+
+    #[test]
+    fn read_and_listen_add_the_chat_notice_beside_chat_window() {
+        for mode in [Mode::Read, Mode::Next] {
+            let (_root, journal) = open();
+            let session = Uuid::new_v4();
+            let window = json!({"closes_at_ms":1_800_000_600_000_u64,"minutes_left":4});
+            let row = json!({"kind":"entry","rev":9,"data":{
+                "entry_id":"e1","item_id":"item","rev":9,"position":1,"kind":"reply",
+                "author":"person","request_revision":1,"text":"One more thing",
+                "chat_window":window
+            }});
+            let responses = match mode {
+                Mode::Read => vec![FixtureResponse::json(
+                    json!({"rev":9,"changes":[row],"more":false}),
+                )],
+                _ => vec![
+                    FixtureResponse::json(json!({"rev":8,"changes":[],"more":false})),
+                    FixtureResponse {
+                        status: "200 OK",
+                        headers: &[("Content-Type", "text/event-stream")],
+                        body: format!("id: 9\nevent: entry\ndata: {}\n\n", row["data"]),
+                        truncate: false,
+                    },
+                ],
+            };
+            let server = SlowServer::sequence(responses);
+            let mut output = Vec::new();
+            run(
+                &client(&server),
+                &journal,
+                Some(session),
+                Start::After(7),
+                mode,
+                |value| {
+                    output.push(value.clone());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let entry = output.iter().find(|value| value["kind"] == "entry").unwrap();
+            assert_eq!(entry["data"]["chat_window"], window);
+            assert_eq!(
+                entry["data"]["notice"],
+                "This chat was sent after the message closed. Chat closes in 4 minutes; \
+                 to continue after that, send a new Harklight."
+            );
             server.requests();
         }
     }
