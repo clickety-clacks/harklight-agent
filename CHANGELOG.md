@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.2.17
+
+- The person's side of Harklight, from the CLI and the local MCP: `inbox`,
+  `answer` (a choice with an optional note, a comment, a result with
+  selections, or no comment), `seen`, `bulk-seen`, `dismiss` for Progress,
+  `person-reply`, and `item-get` (an item with its entries, by item ID or by
+  sender and message ID). Matching MCP tools: inbox, answer, seen, bulk_seen,
+  dismiss, person_reply and item_get, from the tool definitions shared with
+  Hosted's MCP.
+  `search` covers the person's whole account. This replaces the Server's bundled
+  `harklight agent` commands: `search`, `get` is now `item-get`, and
+  `answer`/`respond` is now `answer`.
+- When a person's Chat reaches the agent after the message closed, `listen`,
+  `read`, `message-entries` and the MCP tools say so, and say how many minutes
+  were left before Chat closes when the person wrote. JSON output carries `chat_window` and `notice`.
+- The installed Harklight skill explains how to wake Claude Code, Codex and
+  Antigravity when a reply arrives.
+
+Compatibility: protocol 0.2. Works with every supported Server. Selections and
+the Chat-window notice appear with Servers that provide them.
+
 ## 0.2.16
 
 - `harklight-agent mcp` runs a local MCP server over stdio, so desktop agents
