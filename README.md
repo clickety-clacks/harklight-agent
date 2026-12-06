@@ -111,7 +111,7 @@ up with `harklight-agent read --session <session>` when its work resumes. For a 
 run, or a thread that isn't open anywhere, the loop can call
 `codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
 
-Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume. That run did not cover the wake loop above, which has not yet been run end to end.
+Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume.
 
 Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
 
