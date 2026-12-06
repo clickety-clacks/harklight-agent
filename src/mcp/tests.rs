@@ -46,7 +46,16 @@ impl Runner for Fake {
                 continue;
             };
             recorded.extend([flag.to_owned(), value.to_owned()]);
-            if ["--file", "--answer-ui", "--choices-json", "--message-json"].contains(&flag) {
+            if [
+                "--file",
+                "--answer-ui",
+                "--choices-json",
+                "--message-json",
+                "--result-json",
+                "--selections-json",
+            ]
+            .contains(&flag)
+            {
                 let content = std::fs::read_to_string(value).unwrap_or_default();
                 recorded.push(format!("<content:{content}>"));
             }
@@ -122,6 +131,12 @@ fn tool_list_is_the_vendored_shared_definitions() {
             "focus",
             "show",
             "advisory_ack",
+            "inbox",
+            "answer",
+            "seen",
+            "bulk_seen",
+            "dismiss",
+            "person_reply",
         ]
     );
 }
@@ -525,6 +540,36 @@ fn writes_map_to_their_cli_commands() {
             "advisory_ack",
             json!({"item_id":"i","advisory_id":"a"}),
             "advisory-ack --item-id i --advisory-id a",
+        ),
+        (
+            "seen",
+            json!({"item_id":"i","shared":true,"op_id":OP}),
+            "seen --item-id i --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
+        ),
+        (
+            "dismiss",
+            json!({"item_id":"i","request_revision":4}),
+            "dismiss --item-id i --request-revision 4",
+        ),
+        (
+            "bulk_seen",
+            json!({"items":[{"item_id":"a:b","request_revision":2},{"item_id":"c","request_revision":1}],"groups":true}),
+            "bulk-seen --item a:b:2 --item c:1 --groups",
+        ),
+        (
+            "answer",
+            json!({"item_id":"i","request_revision":3,"choice":"yes","comment":"note"}),
+            "answer --item-id i --request-revision 3 --choice yes --comment note",
+        ),
+        (
+            "answer",
+            json!({"item_id":"i","request_revision":3}),
+            "answer --item-id i --request-revision 3",
+        ),
+        (
+            "person_reply",
+            json!({"item_id":"i","body":"b","file_ids":["f"],"op_id":OP}),
+            "person-reply --item-id i --body b --file-id f --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
         (
             "revise",
@@ -1042,4 +1087,45 @@ fn the_default_sender_is_the_connection_name_read_once() {
         ["Claude Desktop", "Work laptop", "Work laptop", "Coder"]
     );
     assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn answer_sends_a_null_result_and_its_selections_as_files() {
+    let server = Server::new(
+        Fake::with(vec![committed("answer", json!({"rev":2}))]),
+        unnamed(),
+    );
+    let result = call(
+        &server,
+        "answer",
+        json!({"item_id":"i","request_revision":1,"result":null,"selections":[{"input":"x","text":"t"}]}),
+    );
+    assert_eq!(result.get("isError"), None, "{result}");
+    let argv = server.runner.argv()[0].join(" ");
+    assert!(
+        argv.contains("--result-json") && argv.contains("<content:null>"),
+        "{argv}"
+    );
+    assert!(
+        argv.contains(r#"<content:[{"input":"x","text":"t"}]>"#),
+        "{argv}"
+    );
+}
+
+#[test]
+fn inbox_passes_the_page_through() {
+    let server = Server::new(
+        Fake::with(vec![ok(vec![json!({"rev":3,"items":[],"counts":{}})])]),
+        unnamed(),
+    );
+    let result = call(
+        &server,
+        "inbox",
+        json!({"limit":10,"page":"p","shared":true}),
+    );
+    assert_eq!(result["structuredContent"]["rev"], 3, "{result}");
+    assert_eq!(
+        server.runner.argv()[0].join(" "),
+        "inbox --limit 10 --page p --shared"
+    );
 }

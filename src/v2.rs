@@ -789,4 +789,6 @@ pub mod sends;
 
 pub mod mutations;
 
+pub mod person;
+
 pub mod feed;

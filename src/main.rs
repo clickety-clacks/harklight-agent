@@ -8,7 +8,7 @@ use harklight_agent::{
     config::{EnrolledIdentity, default_identity_dir, default_state_root},
     enrollment,
     journal::JournalStore,
-    v2::{AgentClient, V2Error, feed, mutations, sends, writes},
+    v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
 };
 
 mod setup;
@@ -308,6 +308,116 @@ enum Command {
         item_id: String,
         #[arg(long)]
         advisory_id: String,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
+    /// List the person's inbox: every item they can see, in rank order.
+    Inbox {
+        /// Include shared conversations.
+        #[arg(long)]
+        shared: bool,
+        /// Include group conversations.
+        #[arg(long)]
+        groups: bool,
+        /// Largest number of items on a page (the Server's default is 50).
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+        /// The next_page token from the previous page.
+        #[arg(long)]
+        page: Option<String>,
+    },
+    /// Answer an item as the person: a choice (with an optional note), a
+    /// written answer, a UI/1 result, or no comment.
+    #[command(
+        after_help = "With none of --choice, --comment and --result-json the answer is \"no comment\". --comment alone is a written answer; with --choice it is that choice's note. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`."
+    )]
+    Answer {
+        /// Answer a shared item.
+        #[arg(long)]
+        shared: bool,
+        /// Answer a group item.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+        /// The request revision the person is answering.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        request_revision: u64,
+        /// The id of one choice in the item's answer UI.
+        #[arg(long)]
+        choice: Option<String>,
+        /// A written answer, or with --choice that choice's note.
+        #[arg(long)]
+        comment: Option<String>,
+        /// A file holding the UI/1 result: any JSON value, null included.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["choice", "comment"])]
+        result_json: Option<PathBuf>,
+        /// A file holding the UI/1 selections array (features.ui1_selections).
+        #[arg(long, value_name = "PATH", requires = "result_json")]
+        selections_json: Option<PathBuf>,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
+    /// Mark an item Seen as the person.
+    Seen {
+        /// Mark a shared item.
+        #[arg(long)]
+        shared: bool,
+        /// Mark a group item.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
+    /// Mark an exact snapshot of FYIs Seen in one request (features.bulk_seen).
+    BulkSeen {
+        /// The snapshot includes shared items.
+        #[arg(long)]
+        shared: bool,
+        /// The snapshot includes group items.
+        #[arg(long)]
+        groups: bool,
+        /// An FYI and the request revision displayed for it; repeat for each.
+        #[arg(long = "item", value_name = "ITEM_ID:REVISION", required = true, value_parser = parse_snapshot_item)]
+        items: Vec<(String, u64)>,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
+    /// Dismiss a Progress item as the person (features.progress_dismissal).
+    Dismiss {
+        /// Dismiss a shared item.
+        #[arg(long)]
+        shared: bool,
+        /// Dismiss a group item.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+        /// The displayed Progress item's request revision.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        request_revision: u64,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
+    /// Write a Chat reply as the person, on an item the person received.
+    PersonReply {
+        /// Reply on a shared item.
+        #[arg(long)]
+        shared: bool,
+        /// Reply on a group item.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+        #[arg(long)]
+        body: String,
+        /// Attach an upload from `file-upload`; may be repeated.
+        #[arg(long = "file-id")]
+        file_ids: Vec<String>,
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -779,6 +889,7 @@ fn main() {
         | Command::MessageGet { .. }
         | Command::Messages { .. }
         | Command::Search { .. }
+        | Command::Inbox { .. }
         | Command::MessageEntries { .. }
         | Command::FileGet { .. }
         | Command::Focus { follow: false } => run_device_read(&cli),
@@ -1008,10 +1119,14 @@ fn run_device_read(cli: &Cli) {
         Command::FileGet { shared, groups, .. } if *shared || *groups => {
             shared_client(client, "file-get", *groups)
         }
+        Command::Inbox { shared, groups, .. } if *shared || *groups => {
+            shared_client(client, "inbox", *groups)
+        }
         Command::Groups => client.with_groups(),
         _ => client,
     };
     let (operation, result) = match &cli.command {
+        Command::Inbox { limit, page, .. } => ("inbox", client.inbox(*limit, page.as_deref())),
         Command::Capabilities { .. } => ("capabilities", client.capabilities()),
         Command::Groups => ("groups", client.read(&["agent", "groups"], &[])),
         Command::MessageGet {
@@ -1253,7 +1368,17 @@ fn run_device_write(cli: &Cli) {
         | Command::ChatClose { groups: true, .. }
         | Command::Reply { groups: true, .. }
         | Command::Revise { groups: true, .. }
-        | Command::Receipt { groups: true, .. } => client.with_groups(),
+        | Command::Receipt { groups: true, .. }
+        | Command::Answer { groups: true, .. }
+        | Command::Seen { groups: true, .. }
+        | Command::BulkSeen { groups: true, .. }
+        | Command::Dismiss { groups: true, .. }
+        | Command::PersonReply { groups: true, .. } => client.with_groups(),
+        Command::Answer { shared: true, .. }
+        | Command::Seen { shared: true, .. }
+        | Command::BulkSeen { shared: true, .. }
+        | Command::Dismiss { shared: true, .. }
+        | Command::PersonReply { shared: true, .. } => client.with_shared(),
         Command::Retract { shared: true, .. } | Command::ChatClose { .. } => client.with_shared(),
         Command::Reply { shared: true, .. } => client.with_shared(),
         Command::Revise { shared: true, .. } => client.with_shared(),
@@ -1557,6 +1682,60 @@ fn run_device_write(cli: &Cli) {
             &["agent", "messages", item_id, "advisories", "ack"],
             serde_json::json!({"advisory_id":advisory_id}),
         ),
+        Command::Answer {
+            item_id,
+            request_revision,
+            choice,
+            comment,
+            result_json,
+            selections_json,
+            op_id,
+            ..
+        } => person::answer(
+            &client,
+            &mut journal,
+            person::Answer {
+                item_id,
+                request_revision: *request_revision,
+                choice: choice.as_deref(),
+                comment: comment.as_deref(),
+                result: result_json
+                    .as_deref()
+                    .map(|path| read_json_file(path, "result")),
+                selections: selections_json
+                    .as_deref()
+                    .map(|path| read_json_file(path, "selections")),
+            },
+            *op_id,
+        ),
+        Command::Seen { item_id, op_id, .. } => {
+            person::seen(&client, &mut journal, item_id, *op_id)
+        }
+        Command::BulkSeen { items, op_id, .. } => {
+            person::bulk_seen(&client, &mut journal, items, *op_id)
+        }
+        Command::Dismiss {
+            item_id,
+            request_revision,
+            op_id,
+            ..
+        } => person::dismiss(&client, &mut journal, item_id, *request_revision, *op_id),
+        Command::PersonReply {
+            item_id,
+            body,
+            file_ids,
+            files,
+            op_id,
+            ..
+        } => person::person_reply(
+            &client,
+            &mut journal,
+            item_id,
+            body,
+            file_ids,
+            files,
+            *op_id,
+        ),
         Command::Result {
             item_id,
             status,
@@ -1668,6 +1847,29 @@ fn run_device_write(cli: &Cli) {
         }
         Err(error) => write_failure(error),
     }
+}
+
+/// `ITEM_ID:REVISION`, split at the last colon (item IDs are opaque).
+fn parse_snapshot_item(value: &str) -> Result<(String, u64), String> {
+    let (item_id, revision) = value.rsplit_once(':').ok_or("expected ITEM_ID:REVISION")?;
+    let revision = revision
+        .parse::<u64>()
+        .ok()
+        .filter(|revision| *revision > 0)
+        .ok_or("the request revision must be a positive integer")?;
+    if item_id.is_empty() {
+        return Err("expected ITEM_ID:REVISION".into());
+    }
+    Ok((item_id.to_owned(), revision))
+}
+
+fn read_json_file(path: &std::path::Path, name: &str) -> serde_json::Value {
+    std::fs::read(path)
+        .map_err(|error| format!("could not read {name} JSON: {error}"))
+        .and_then(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|error| format!("invalid {name} JSON: {error}"))
+        })
+        .unwrap_or_else(|error| fail(error, commands::EXIT_REFUSED))
 }
 
 fn write_failure(error: writes::WriteFailure) -> ! {

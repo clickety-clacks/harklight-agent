@@ -314,6 +314,33 @@ operation journal.
 bytes before creating the destination. `discard-uploads --file-id HANDLE`
 discards an unattached upload.
 
+## The person's inbox
+
+These commands act as the person who owns the connection, on items they
+received, through the client API's person routes. Writes take `--op-id` and
+retry like the other writes. Add `--shared` or `--groups` for shared or group
+items.
+
+- `inbox [--limit N] [--page TOKEN]` lists every item the person can see, in
+  rank order. Repeat with the returned `next_page` token.
+- `answer --item-id ID --request-revision N` answers an item. Add
+  `--choice ID` for a choice (with `--comment TEXT` as its note), `--comment
+  TEXT` alone for a written answer, or `--result-json PATH` for a UI/1 result
+  (any JSON value, `null` included) with optional `--selections-json PATH`.
+  With none of them the answer is "no comment". Selections need the Server's
+  `ui1_selections` feature.
+- `seen --item-id ID` marks an item Seen.
+- `bulk-seen --item ID:REVISION [--item ...]` marks an exact snapshot of FYIs
+  Seen in one request and returns each row's outcome. Needs `bulk_seen`.
+- `dismiss --item-id ID --request-revision N` dismisses a Progress item.
+  Needs `progress_dismissal`.
+- `person-reply --item-id ID --body TEXT` writes a Chat reply as the person.
+  `reply` stays the agent's reply on its own message.
+
+A Server without a needed feature refuses with `unsupported` (exit 5) before
+any write. The MCP tools `inbox`, `answer`, `seen`, `bulk_seen`, `dismiss` and
+`person_reply` run these commands.
+
 ## Change feed
 
 `read --session UUID` catches up once for one session.

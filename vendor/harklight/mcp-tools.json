@@ -1144,6 +1144,266 @@
         ]
       },
       "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "inbox",
+      "description": "List the person's inbox, like `harklight-agent inbox`: every item they can see, in rank order, a page at a time.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Items per page (the Server's default is 50, at most 200)."
+          },
+          "page": {
+            "type": "string",
+            "minLength": 1,
+            "description": "next_page from the previous page."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's InboxPage unchanged: {rev, items, counts, next_page?}."
+    },
+    {
+      "name": "answer",
+      "description": "Answer an item as the person, like `harklight-agent answer`: a choice (with an optional note in comment), a written answer (comment), a UI/1 result (with optional selections), or no comment (none of them).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The item ID from inbox."
+          },
+          "request_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The request revision the person is acting on, from the item."
+          },
+          "choice": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The id of one choice in the item's answer UI."
+          },
+          "comment": {
+            "type": "string",
+            "description": "Alone: a written answer. With choice: that choice's note."
+          },
+          "result": {
+            "description": "A UI/1 answer's result: any JSON value, null included. Present selects a structured answer."
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "With result: what the person chose on the UI/1 screen (features.ui1_selections)."
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id",
+          "request_revision"
+        ]
+      },
+      "result": "The Server's write response for the route ({rev, item}; person_reply {rev, entry}), plus op_id (the operation ID used)."
+    },
+    {
+      "name": "seen",
+      "description": "Mark an item Seen as the person, like `harklight-agent seen`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The item ID from inbox."
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "result": "The Server's write response for the route ({rev, item}; person_reply {rev, entry}), plus op_id (the operation ID used)."
+    },
+    {
+      "name": "bulk_seen",
+      "description": "Mark an exact snapshot of FYIs Seen in one request, like `harklight-agent bulk-seen` (features.bulk_seen).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Each FYI and the request revision shown for it, in order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "item_id",
+                "request_revision"
+              ],
+              "properties": {
+                "item_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "request_revision": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "result": "The Server's response unchanged, {results: [{item_id, request_revision, outcome}]} with outcome marked, already_seen, stale, ineligible or retryable, plus op_id."
+    },
+    {
+      "name": "dismiss",
+      "description": "Dismiss a Progress item as the person, like `harklight-agent dismiss` (features.progress_dismissal).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The item ID from inbox."
+          },
+          "request_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The request revision the person is acting on, from the item."
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id",
+          "request_revision"
+        ]
+      },
+      "result": "The Server's write response for the route ({rev, item}; person_reply {rev, entry}), plus op_id (the operation ID used)."
+    },
+    {
+      "name": "person_reply",
+      "description": "Write a Chat reply as the person on an item they received, like `harklight-agent person-reply`. Distinct from reply, the agent's reply on its own message.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The item ID from inbox."
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Upload handles from file_upload."
+          },
+          "files": {
+            "type": "array",
+            "description": "Files to attach, uploaded inline.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content_base64"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_base64": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id",
+          "body"
+        ]
+      },
+      "result": "The Server's write response for the route ({rev, item}; person_reply {rev, entry}), plus op_id (the operation ID used)."
     }
   ]
 }
