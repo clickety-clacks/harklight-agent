@@ -3298,7 +3298,9 @@ fn item_get_reads_the_person_view_with_entries() {
 #[test]
 fn answer_and_seen_resolve_a_sender_and_message_and_carry_a_revision() {
     let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        account_search_response(json!({"rev":2,"items":[{"item_id":"found"}]})),
+        account_search_response(json!({"rev":2,"items":[{
+            "item_id":"found","rev":2,"sender":"Coder","message":{"message_id":"m1"}
+        }]})),
         test_tls::FixtureResponse::json(json!({"rev":4,"item":{"item_id":"found"}})),
     ]);
     let fixture = CliFixture::new(&server, identity);
