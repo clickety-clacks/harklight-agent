@@ -148,6 +148,26 @@ trait EnrollmentTransport {
     fn post(&self, path: &str, payload: &Value) -> Result<HttpResponse, RequestFailure>;
 }
 
+/// Posts an enrollment request that says it is an agent connection. A Server
+/// older than 0.2.38 refuses the extra `enrollment_kind` member as malformed
+/// before using the request, so the same request is sent again without it.
+fn post_agent_enrollment(
+    transport: &impl EnrollmentTransport,
+    payload: &Value,
+) -> Result<HttpResponse, RequestFailure> {
+    let mut typed = payload.clone();
+    typed["enrollment_kind"] = "agent".into();
+    let response = transport.post("/enroll", &typed)?;
+    let malformed = response.status == 400
+        && serde_json::from_slice::<Value>(&response.body)
+            .is_ok_and(|body| body["error"] == "invalid_request");
+    if malformed {
+        transport.post("/enroll", payload)
+    } else {
+        Ok(response)
+    }
+}
+
 struct HttpsTransport {
     client: Client,
     endpoint: Endpoint,
@@ -521,12 +541,11 @@ fn submit_existing(
     let certificate = fs::read_to_string(&certificate_path).map_err(|error| {
         EnrollmentError::local(format!("could not read identity certificate: {error}"))
     })?;
-    let response = transport
-        .post(
-            "/enroll",
-            &json!({"public_certificate": certificate, "label": label}),
-        )
-        .map_err(|error| request_error(error, endpoint))?;
+    let response = post_agent_enrollment(
+        transport,
+        &json!({"public_certificate": certificate, "label": label}),
+    )
+    .map_err(|error| request_error(error, endpoint))?;
     let value = parse_response(response, endpoint)?;
     if let Some(error) = refusal_response(&value, endpoint)? {
         return Err(error);
@@ -1085,6 +1104,39 @@ mod tests {
         })
     }
 
+    #[test]
+    fn enrollment_says_agent_and_falls_back_on_an_older_server() {
+        let payload = json!({"public_certificate":"pem","label":"Build box"});
+
+        let current = std::cell::RefCell::new(FakeTransport::with([waiting(
+            "ABCDEFG234",
+            &"b".repeat(64),
+        )]));
+        super::post_agent_enrollment(&FakeTransportRef(&current), &payload).unwrap();
+        let calls = &current.borrow().calls;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1["enrollment_kind"], "agent");
+        assert_eq!(calls[0].1["label"], "Build box");
+
+        let older = std::cell::RefCell::new(FakeTransport::with([
+            reply(400, json!({"error":"invalid_request"})),
+            waiting("ABCDEFG234", &"b".repeat(64)),
+        ]));
+        let response = super::post_agent_enrollment(&FakeTransportRef(&older), &payload).unwrap();
+        assert_eq!(response.status, 200);
+        let calls = &older.borrow().calls;
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1, payload);
+
+        let refused = std::cell::RefCell::new(FakeTransport::with([reply(
+            409,
+            json!({"error":"key_in_use"}),
+        )]));
+        let response = super::post_agent_enrollment(&FakeTransportRef(&refused), &payload).unwrap();
+        assert_eq!(response.status, 409);
+        assert_eq!(refused.borrow().calls.len(), 1);
+    }
+
     fn pending(code: &str) -> PendingFile {
         PendingFile {
             approval_code: code.to_owned(),
@@ -1180,7 +1232,10 @@ mod tests {
             assert_eq!(call.0, "/enroll");
             assert_eq!(
                 call.1,
-                json!({"public_certificate":"certificate pem\n","label":"Work laptop"})
+                json!({
+                    "public_certificate":"certificate pem\n","label":"Work laptop",
+                    "enrollment_kind":"agent"
+                })
             );
         }
     }
