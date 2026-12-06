@@ -15,7 +15,7 @@ use harklight_agent::{
     journal::JournalStore,
     v2::{
         AgentClient, feed, sends,
-        writes::{self, ControlWrite},
+        writes::{self, ControlWrite, WriteFailure},
     },
 };
 use serde_json::Value;
@@ -23,16 +23,17 @@ use uuid::Uuid;
 
 use crate::{Cli, device_identity, device_journal, fail, identity_dir, write_failure};
 
-const SETUP_SENDER: &str = "app:agent/setup";
+/// The friendly sender label on setup's test question. The Server accepts any
+/// label; it never reads `/v2/me` `sender_names`.
+const SETUP_SENDER: &str = "Harklight Agent setup";
 
 pub(super) fn run(cli: &Cli, invitation: Option<&OsStr>, label: Option<&str>) {
     let directory = identity_dir(cli);
     let mut show_code = true;
     let mut waiting = |code: &str| {
         if show_code {
-            println!("Approve this computer in Devices:");
+            println!("Approve this connection in Devices:");
             println!("  Code on device:  {code}");
-            println!("  Sender IDs:      app:agent/");
             println!("Waiting for approval…");
             io::stdout()
                 .flush()
@@ -95,42 +96,15 @@ pub(super) fn run(cli: &Cli, invitation: Option<&OsStr>, label: Option<&str>) {
     let identity = device_identity(cli);
     let client =
         AgentClient::new(identity.clone()).unwrap_or_else(|error| fail(error.to_string(), 1));
-    let grants = client
-        .sender_grants()
-        .unwrap_or_else(|error| fail(error.to_string(), 1));
-    let Some(sender) = setup_sender(&grants) else {
-        let mut name = directory.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".no-sender-grant-{}", Uuid::new_v4()));
-        let backup = directory.with_file_name(name);
-        let recovery = "This computer was approved without any Sender IDs. Remove it in Devices, create a new invitation and run setup again. Enter app:agent/ when approving.";
-        match fs::rename(&directory, &backup) {
-            Ok(()) => fail(
-                format!(
-                    "{recovery}\nSaved the old identity at {}.",
-                    backup.display()
-                ),
-                2,
-            ),
-            Err(error) => fail(
-                format!(
-                    "{recovery}\nCould not move the old identity at {}: {error}",
-                    directory.display()
-                ),
-                2,
-            ),
-        }
-    };
-
     println!("Server: {}:{}", identity.name, identity.port);
     if let Some(person_id) = identity.person_id {
         println!("Account: {person_id}");
     }
     println!("Device: {}", identity.device_id);
-    println!("Sender IDs: {}", grants.join(", "));
     install_skill();
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
-        test_connection(&client.with_ack2(true), &mut journal, &sender);
+        test_connection(&client.with_ack2(true), &mut journal);
     }
 }
 
@@ -145,21 +119,20 @@ fn host_name() -> Option<String> {
     (output.status.success() && !name.is_empty()).then(|| name.to_owned())
 }
 
-fn setup_sender(grants: &[String]) -> Option<String> {
-    let covers_setup = grants.iter().any(|grant| {
-        grant == SETUP_SENDER || (grant.ends_with('/') && SETUP_SENDER.starts_with(grant))
-    });
-    if covers_setup {
-        Some(SETUP_SENDER.into())
-    } else {
-        grants.first().map(|grant| {
-            if grant.ends_with('/') {
-                format!("{grant}setup")
-            } else {
-                grant.clone()
-            }
-        })
+/// A Server released before sender names became free labels refuses the
+/// test question's label with `sender_not_granted` and lists the granted
+/// sender IDs. Pick one of those, so setup still works there.
+fn granted_sender(refusal: Option<&Value>) -> Option<String> {
+    let refusal = refusal?;
+    if refusal["reason"] != "sender_not_granted" {
+        return None;
     }
+    let grant = refusal["granted_senders"].as_array()?.first()?.as_str()?;
+    Some(if grant.ends_with('/') {
+        format!("{grant}setup")
+    } else {
+        grant.to_owned()
+    })
 }
 
 fn install_skill() {
@@ -212,32 +185,13 @@ fn install_skill() {
     }
 }
 
-fn test_connection(client: &AgentClient, journal: &mut JournalStore, sender: &str) {
-    let output = sends::send(
-        client,
-        journal,
-        &sends::SendInput {
-            session: Some("new"),
-            sender,
-            title: "Harklight is connected",
-            body: Some("Reply to confirm that this computer can receive your answer."),
-            choices: &[],
-            supersedes: &[],
-            supersedes_local: &[],
-            files: &[],
-            fields: &MessageFieldOptions {
-                message_type: Some("request".into()),
-                reply: true,
-                ..MessageFieldOptions::default()
-            },
-            answer_ui: None,
-            choices_json: None,
-            shared: None,
-        },
-        None,
-        false,
-    )
-    .unwrap_or_else(|error| write_failure(error));
+fn test_connection(client: &AgentClient, journal: &mut JournalStore) {
+    let output = send_test_question(client, journal, SETUP_SENDER)
+        .or_else(|error| match granted_sender(error.output.as_ref()) {
+            Some(sender) => send_test_question(client, journal, &sender),
+            None => Err(error),
+        })
+        .unwrap_or_else(|error| write_failure(error));
     let item_id = output["item_id"]
         .as_str()
         .expect("committed send has an item ID");
@@ -304,6 +258,37 @@ fn test_connection(client: &AgentClient, journal: &mut JournalStore, sender: &st
     )
     .unwrap_or_else(|error| write_failure(error));
     println!("Connected.");
+}
+
+fn send_test_question(
+    client: &AgentClient,
+    journal: &mut JournalStore,
+    sender: &str,
+) -> Result<Value, WriteFailure> {
+    sends::send(
+        client,
+        journal,
+        &sends::SendInput {
+            session: Some("new"),
+            sender,
+            title: "Harklight is connected",
+            body: Some("Reply to confirm that this computer can receive your answer."),
+            choices: &[],
+            supersedes: &[],
+            supersedes_local: &[],
+            files: &[],
+            fields: &MessageFieldOptions {
+                message_type: Some("request".into()),
+                reply: true,
+                ..MessageFieldOptions::default()
+            },
+            answer_ui: None,
+            choices_json: None,
+            shared: None,
+        },
+        None,
+        false,
+    )
 }
 
 fn format_test_answer(terminal: &Value) -> String {

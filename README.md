@@ -15,22 +15,27 @@ brew install clickety-clacks/tap/harklight-agent
 harklight-agent setup 'harklight://join#…'
 ```
 
-In **Devices**, choose **Review exact request**, match the displayed code and enter
-`app:agent/` in **Sender IDs** before approving. This prefix lets the tools on this
-computer share the enrollment. Answer the test question on your phone to finish.
+In **Devices**, choose **Review exact request**, match the displayed code, check the
+**Connection name** and approve the connection. The connection name names this computer's
+agent tool, which several agents can share; each agent picks its own sender name on its
+messages. Answer the test question on your phone to finish.
 
 If you interrupt the approval wait, run `harklight-agent setup` to resume with the same code.
-Once connected, the same command shows the Server, account, device and sender grants and
-refreshes the installed skill. Run setup yourself when you want to install or refresh the
+Once connected, the same command shows the Server, account and device and refreshes the
+installed skill. Run setup yourself when you want to install or refresh the
 skill. Setup also accepts an invitation file and an optional
-`--label "Name in Devices"`. If you approved without granting any sender IDs, remove that
-device in **Devices**, create a fresh invitation and run setup again.
+`--label "Connection name"`, which prefills the name shown when you approve.
+
+The sender name (`--sender-id`) is a friendly label the person sees next to the
+connection, such as `Claude Code`. Any non-blank text works. A Server released before
+sender names became free labels still accepts only the sender IDs granted when the
+connection was approved.
 
 ## Claude Code
 
 Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 `~/.claude` exists. In Claude Code, ask “Ask me through Harklight whether to proceed, then
-wait for my answer.” The default sender ID for Claude Code is `app:agent/claude-code`.
+wait for my answer.” Claude Code sends as `Claude Code`.
 
 Run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session so Claude can resume that session when the command completes, then rearm it if the returned event is something other than the answer.
 
@@ -53,7 +58,7 @@ question and is idle waiting for your answer. Remove the entry to turn off notic
         "hooks": [
           {
             "type": "command",
-            "command": "harklight-agent send --sender-id app:agent/claude-code --type fyi --title 'Claude Code is waiting' >/dev/null",
+            "command": "harklight-agent send --sender-id 'Claude Code' --type fyi --title 'Claude Code is waiting' >/dev/null",
             "async": true
           }
         ]
@@ -67,8 +72,7 @@ question and is idle waiting for your answer. Remove the entry to turn off notic
 
 Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
-Harklight whether to proceed, then wait for my answer.” The default sender ID for Codex is
-`app:agent/codex`. Codex has no matching event for the waiting-notice recipe.
+Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
 If the turn ends before the answer arrives, use `codex exec resume <thread-id>` to reopen the original thread and ask it to read the Harklight answer for its existing Harklight session.
 

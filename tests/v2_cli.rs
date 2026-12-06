@@ -1587,10 +1587,9 @@ fn setup_resumes_approval_and_records_the_test_answer() {
                 assert!(body()["status_secret"].is_string());
                 json!({"state":"approved","person_id":"person","device_id":"device"})
             }
-            "/v2/me" => json!({"sender_names":["app:agent/"]}),
             "/v2/agent/messages" => {
                 let sent = body();
-                assert_eq!(sent["sender"], "app:agent/setup");
+                assert_eq!(sent["sender"], "Harklight Agent setup");
                 assert_eq!(sent["message"]["title"], "Harklight is connected");
                 assert_eq!(sent["message"]["answer_ui"]["actions"][0]["id"], "reply");
                 *message = json!({
@@ -1656,7 +1655,7 @@ fn setup_resumes_approval_and_records_the_test_answer() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("ABCDEFG234"), "{stdout}");
-    assert!(stdout.contains("Sender IDs:      app:agent/"), "{stdout}");
+    assert!(!stdout.contains("Sender IDs"), "{stdout}");
     assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
 
     let vendored = include_str!("../vendor/harklight/SKILL.md");
@@ -1682,18 +1681,28 @@ fn setup_resumes_approval_and_records_the_test_answer() {
         .get(format!("https://localhost:{}/stop-test", server.port))
         .send();
     let requests = server.requests();
-    assert_eq!(requests.len(), 8);
+    assert_eq!(requests.len(), 6);
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.line.contains("/v2/me"))
+    );
 }
 
 #[test]
-fn setup_explains_short_links_and_sets_aside_an_identity_without_grants() {
+fn setup_explains_short_links_and_sends_the_connection_label() {
     use test_tls::FixtureResponse;
 
     let server = SlowServer::sequence(vec![
         FixtureResponse::json(json!({
             "state":"approved","person_id":"person","device_id":"device"
         })),
-        FixtureResponse::json(json!({"sender_names":[]})),
+        FixtureResponse {
+            status: "403 Forbidden",
+            headers: &[],
+            body: r#"{"error":"forbidden","retryable":false,"request_id":"send"}"#.into(),
+            truncate: false,
+        },
     ]);
     let (fixture, link) = setup_fixture(&server);
     let short = setup_cli(&fixture)
@@ -1705,24 +1714,49 @@ fn setup_explains_short_links_and_sets_aside_an_identity_without_grants() {
     let identity = fixture.0.join("identity");
     assert!(!identity.exists());
 
-    let declined = setup_cli(&fixture)
+    let refused = setup_cli(&fixture)
         .args([link.as_str(), "--label", "Work computer"])
         .output()
         .unwrap();
-    assert_eq!(declined.status.code(), Some(2), "{declined:?}");
-    assert!(String::from_utf8_lossy(&declined.stderr).contains("Remove it in Devices"));
-    assert!(!identity.exists());
-    assert!(fs::read_dir(&fixture.0).unwrap().any(|entry| {
-        let entry = entry.unwrap();
-        entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("identity.no-sender-grant-")
-            && entry.path().join("enrollment.json").is_file()
-    }));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(identity.join("enrollment.json").is_file());
     let requests = server.requests();
     let enrollment: Value = serde_json::from_slice(&requests[0].body).unwrap();
     assert_eq!(enrollment["label"], "Work computer");
+    let sent: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(sent["sender"], "Harklight Agent setup");
+}
+
+#[test]
+fn setup_uses_a_granted_sender_on_a_server_that_still_checks_grants() {
+    use test_tls::FixtureResponse;
+
+    let server = SlowServer::sequence(vec![
+        FixtureResponse::json(json!({
+            "state":"approved","person_id":"person","device_id":"device"
+        })),
+        FixtureResponse {
+            status: "403 Forbidden",
+            headers: &[],
+            body: r#"{"error":"forbidden","retryable":false,"request_id":"send","field":"sender_id","reason":"sender_not_granted","sender_id":"Harklight Agent setup","granted_senders":["app:agent/"]}"#.into(),
+            truncate: false,
+        },
+        FixtureResponse {
+            status: "403 Forbidden",
+            headers: &[],
+            body: r#"{"error":"forbidden","retryable":false,"request_id":"retry"}"#.into(),
+            truncate: false,
+        },
+    ]);
+    let (fixture, link) = setup_fixture(&server);
+    let refused = setup_cli(&fixture).arg(&link).output().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    let first: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    let retry: Value = serde_json::from_slice(&requests[2].body).unwrap();
+    assert_eq!(first["sender"], "Harklight Agent setup");
+    assert_eq!(retry["sender"], "app:agent/setup");
 }
 
 fn setup_fixture(server: &SlowServer) -> (CliFixture, String) {
@@ -1759,13 +1793,7 @@ fn setup_cli(fixture: &CliFixture) -> Command {
 
 #[test]
 fn identity_defaults_yield_to_the_existing_environment_and_flag() {
-    use test_tls::FixtureResponse;
-
-    let (server, identity) = SlowServer::mutual_tls_sequence(
-        (0..3)
-            .map(|_| FixtureResponse::json(json!({"sender_names":["app:agent/"]})))
-            .collect(),
-    );
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
     let fixture = CliFixture::new(&server, identity);
     let explicit = fixture.0.join("explicit");
     let env = fixture.0.join("identity");
@@ -1819,7 +1847,7 @@ fn identity_defaults_yield_to_the_existing_environment_and_flag() {
     }
     assert!(!fixture.0.join(".claude").exists());
     assert!(!fixture.0.join(".agents").exists());
-    assert_eq!(server.requests().len(), 3);
+    assert!(server.requests().is_empty());
 }
 
 #[test]
@@ -2445,18 +2473,15 @@ fn unresolved_send_replay_reports_current_recipient_reach() {
 }
 
 #[test]
-fn forbidden_send_reports_current_grants_without_changing_machine_output() {
+fn forbidden_send_reports_the_refusal_without_reading_sender_names() {
     use test_tls::FixtureResponse;
 
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        FixtureResponse {
-            status: "403 Forbidden",
-            headers: &[],
-            body: r#"{"error":"forbidden","retryable":false,"request_id":"send"}"#.into(),
-            truncate: false,
-        },
-        FixtureResponse::json(json!({"sender_names":["app:agent/","app:build"]})),
-    ]);
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![FixtureResponse {
+        status: "403 Forbidden",
+        headers: &[],
+        body: r#"{"error":"forbidden","retryable":false,"request_id":"send"}"#.into(),
+        truncate: false,
+    }]);
     let fixture = CliFixture::new(&server, identity);
     let refused = fixture.run(&[
         "send",
@@ -2469,16 +2494,14 @@ fn forbidden_send_reports_current_grants_without_changing_machine_output() {
     ]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let stderr = String::from_utf8(refused.stderr).unwrap();
-    assert!(stderr.contains("app:other"), "{stderr}");
     assert!(
-        stderr.contains("Granted sender IDs: app:agent/, app:build"),
+        stderr.contains("the server refused this operation"),
         "{stderr}"
     );
+    assert!(!stderr.contains("Granted sender IDs"), "{stderr}");
     let output: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(output["error"], "forbidden");
-    assert!(output.get("sender_names").is_none());
-    let requests = server.requests();
-    assert_eq!(requests[1].line.trim_end(), "GET /v2/me HTTP/1.1");
+    assert_eq!(server.requests().len(), 1);
 }
 
 #[test]
