@@ -42,6 +42,13 @@ answer, even if the session was idle. Claude handles it, records the handoff and
 and arms the command again if it still expects a reply. The session must stay open: an
 interactive terminal or a `claude --bg` session.
 
+For a short wait, Claude can instead stream `harklight-agent listen --follow --session
+<session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
+continue a session that isn't open anywhere, run
+`claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
+research preview, can push events into a running session, but Harklight has no channel
+server.
+
 Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
 
 ### Optional waiting notices
@@ -100,8 +107,9 @@ turn at once. If it is busy, it runs when the current turn ends. If it isn't ope
   or enable network access for the session.
 
 Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
-up with `harklight-agent read --session <session>` when its work resumes, and
-`codex exec resume <thread-id>` reopens a thread that isn't open anywhere.
+up with `harklight-agent read --session <session>` when its work resumes. For a headless
+run, or a thread that isn't open anywhere, the loop can call
+`codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
 
 Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume. That run did not cover the wake loop above, which has not yet been run end to end.
 
@@ -156,6 +164,9 @@ Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. If setup use
 non-default identity or state directory, add them to the entry with `env`, for example
 `"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
 Restart the desktop app after changing its configuration.
+
+Desktop agents aren't woken when a reply arrives. While the agent is running, it waits by
+calling `listen` again.
 
 Shared and group activity starts from a pending baseline on the first `read` or
 `listen`; pass the returned `rev` as `after` with its `continuation` on later reads.
