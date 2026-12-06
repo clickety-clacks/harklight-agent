@@ -326,11 +326,37 @@ enum Command {
         #[arg(long)]
         page: Option<String>,
     },
+    /// Read an item in the person's view, by item ID or by an exact sender and message ID.
+    #[command(group(ArgGroup::new("item-target").required(true).args(["item_id", "message_id"])))]
+    ItemGet {
+        /// Include shared conversations.
+        #[arg(long)]
+        shared: bool,
+        /// Include group conversations.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: Option<String>,
+        #[arg(long, requires = "sender_id")]
+        message_id: Option<String>,
+        #[arg(long, requires = "message_id")]
+        sender_id: Option<String>,
+        /// Also read the item's entries page.
+        #[arg(long)]
+        entries: bool,
+        /// Entries before this entry ID.
+        #[arg(long, requires = "entries")]
+        before: Option<String>,
+        /// Entries per page.
+        #[arg(long, requires = "entries", value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
     /// Answer an item as the person: a choice (with an optional note), a
     /// written answer, a UI/1 result, or no comment.
     #[command(
         after_help = "With none of --choice, --comment and --result-json the answer is \"no comment\". --comment alone is a written answer; with --choice it is that choice's note. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`."
     )]
+    #[command(group(ArgGroup::new("answer-target").required(true).args(["item_id", "message_id"])))]
     Answer {
         /// Answer a shared item.
         #[arg(long)]
@@ -339,7 +365,12 @@ enum Command {
         #[arg(long)]
         groups: bool,
         #[arg(long)]
-        item_id: String,
+        item_id: Option<String>,
+        /// With --sender-id: the item an exact sender and message ID name.
+        #[arg(long, requires = "sender_id")]
+        message_id: Option<String>,
+        #[arg(long, requires = "message_id")]
+        sender_id: Option<String>,
         /// The request revision the person is answering.
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         request_revision: u64,
@@ -368,6 +399,9 @@ enum Command {
         groups: bool,
         #[arg(long)]
         item_id: String,
+        /// The item's request revision; the Server requires it for shared items.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        request_revision: Option<u64>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -412,7 +446,7 @@ enum Command {
         #[arg(long)]
         item_id: String,
         #[arg(long)]
-        body: String,
+        text: String,
         /// Attach an upload from `file-upload`; may be repeated.
         #[arg(long = "file-id")]
         file_ids: Vec<String>,
@@ -890,6 +924,7 @@ fn main() {
         | Command::Messages { .. }
         | Command::Search { .. }
         | Command::Inbox { .. }
+        | Command::ItemGet { .. }
         | Command::MessageEntries { .. }
         | Command::FileGet { .. }
         | Command::Focus { follow: false } => run_device_read(&cli),
@@ -1122,11 +1157,28 @@ fn run_device_read(cli: &Cli) {
         Command::Inbox { shared, groups, .. } if *shared || *groups => {
             shared_client(client, "inbox", *groups)
         }
+        Command::ItemGet { shared, groups, .. } if *shared || *groups => {
+            shared_client(client, "item-get", *groups)
+        }
         Command::Groups => client.with_groups(),
         _ => client,
     };
     let (operation, result) = match &cli.command {
         Command::Inbox { limit, page, .. } => ("inbox", client.inbox(*limit, page.as_deref())),
+        Command::ItemGet {
+            item_id,
+            message_id,
+            sender_id,
+            entries,
+            before,
+            limit,
+            ..
+        } => (
+            "item-get",
+            person_item_id(&client, item_id, message_id, sender_id).and_then(|id| {
+                client.person_item(&id, entries.then_some((before.as_deref(), *limit)))
+            }),
+        ),
         Command::Capabilities { .. } => ("capabilities", client.capabilities()),
         Command::Groups => ("groups", client.read(&["agent", "groups"], &[])),
         Command::MessageGet {
@@ -1684,6 +1736,8 @@ fn run_device_write(cli: &Cli) {
         ),
         Command::Answer {
             item_id,
+            message_id,
+            sender_id,
             request_revision,
             choice,
             comment,
@@ -1695,7 +1749,8 @@ fn run_device_write(cli: &Cli) {
             &client,
             &mut journal,
             person::Answer {
-                item_id,
+                item_id: &person_item_id(&client, item_id, message_id, sender_id)
+                    .unwrap_or_else(|error| fail_read("answer", error, true)),
                 request_revision: *request_revision,
                 choice: choice.as_deref(),
                 comment: comment.as_deref(),
@@ -1708,9 +1763,12 @@ fn run_device_write(cli: &Cli) {
             },
             *op_id,
         ),
-        Command::Seen { item_id, op_id, .. } => {
-            person::seen(&client, &mut journal, item_id, *op_id)
-        }
+        Command::Seen {
+            item_id,
+            request_revision,
+            op_id,
+            ..
+        } => person::seen(&client, &mut journal, item_id, *request_revision, *op_id),
         Command::BulkSeen { items, op_id, .. } => {
             person::bulk_seen(&client, &mut journal, items, *op_id)
         }
@@ -1722,7 +1780,7 @@ fn run_device_write(cli: &Cli) {
         } => person::dismiss(&client, &mut journal, item_id, *request_revision, *op_id),
         Command::PersonReply {
             item_id,
-            body,
+            text,
             file_ids,
             files,
             op_id,
@@ -1731,7 +1789,7 @@ fn run_device_write(cli: &Cli) {
             &client,
             &mut journal,
             item_id,
-            body,
+            text,
             file_ids,
             files,
             *op_id,
@@ -1846,6 +1904,20 @@ fn run_device_write(cli: &Cli) {
             println!("{output}");
         }
         Err(error) => write_failure(error),
+    }
+}
+
+/// The item ID given, or the one an exact sender and message ID name.
+fn person_item_id(
+    client: &AgentClient,
+    item_id: &Option<String>,
+    message_id: &Option<String>,
+    sender_id: &Option<String>,
+) -> Result<String, V2Error> {
+    match (item_id, message_id) {
+        (Some(id), _) => Ok(id.clone()),
+        (None, Some(message_id)) => client.account_item_id(message_id, sender_id.as_deref()),
+        (None, None) => unreachable!("clap requires an item ID or a message ID"),
     }
 }
 

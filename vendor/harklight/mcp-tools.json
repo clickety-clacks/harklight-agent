@@ -1238,6 +1238,11 @@
             "type": "string",
             "description": "The item ID from inbox."
           },
+          "request_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The item's request revision. Required for shared items; omit it for ordinary items."
+          },
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
@@ -1349,7 +1354,7 @@
             "type": "string",
             "description": "The item ID from inbox."
           },
-          "body": {
+          "text": {
             "type": "string",
             "minLength": 1
           },
@@ -1360,30 +1365,6 @@
               "minLength": 1
             },
             "description": "Upload handles from file_upload."
-          },
-          "files": {
-            "type": "array",
-            "description": "Files to attach, uploaded inline.",
-            "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "content_base64"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "content_type": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "content_base64": {
-                  "type": "string"
-                }
-              }
-            }
           },
           "op_id": {
             "type": "string",
@@ -1400,10 +1381,56 @@
         },
         "required": [
           "item_id",
-          "body"
+          "text"
         ]
       },
       "result": "The Server's write response for the route ({rev, item}; person_reply {rev, entry}), plus op_id (the operation ID used)."
+    },
+    {
+      "name": "item_get",
+      "description": "Read an item in the person's view, like `harklight-agent item-get`: by item_id, or by an exact sender and message_id. With entries, also its Chat entries page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The item ID from inbox or search."
+          },
+          "sender": {
+            "type": "string",
+            "minLength": 1,
+            "description": "With message_id: the exact sender label."
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entries": {
+            "type": "boolean",
+            "description": "Also read the item's entries page."
+          },
+          "before": {
+            "type": "string",
+            "minLength": 1,
+            "description": "With entries: read entries before this entry_id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With entries: entries per page."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's ItemResponse {rev, item} unchanged; with entries, {item: ItemResponse, entries: EntriesPage}."
     }
   ]
 }

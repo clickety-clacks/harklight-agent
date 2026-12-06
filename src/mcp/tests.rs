@@ -137,6 +137,7 @@ fn tool_list_is_the_vendored_shared_definitions() {
             "bulk_seen",
             "dismiss",
             "person_reply",
+            "item_get",
         ]
     );
 }
@@ -543,8 +544,8 @@ fn writes_map_to_their_cli_commands() {
         ),
         (
             "seen",
-            json!({"item_id":"i","shared":true,"op_id":OP}),
-            "seen --item-id i --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
+            json!({"item_id":"shared_i","request_revision":2,"shared":true,"op_id":OP}),
+            "seen --item-id shared_i --request-revision 2 --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
         (
             "dismiss",
@@ -568,8 +569,8 @@ fn writes_map_to_their_cli_commands() {
         ),
         (
             "person_reply",
-            json!({"item_id":"i","body":"b","file_ids":["f"],"op_id":OP}),
-            "person-reply --item-id i --body b --file-id f --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
+            json!({"item_id":"i","text":"b","file_ids":["f"],"op_id":OP}),
+            "person-reply --item-id i --text b --file-id f --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
         (
             "revise",
@@ -1127,5 +1128,28 @@ fn inbox_passes_the_page_through() {
     assert_eq!(
         server.runner.argv()[0].join(" "),
         "inbox --limit 10 --page p --shared"
+    );
+}
+
+#[test]
+fn item_get_reads_by_item_or_sender_and_message() {
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![json!({"rev":1,"item":{"item_id":"i"}})]),
+            ok(vec![json!({"item":{},"entries":{}})]),
+        ]),
+        unnamed(),
+    );
+    call(&server, "item_get", json!({"item_id":"i"}));
+    call(
+        &server,
+        "item_get",
+        json!({"message_id":"m","sender":"Coder","entries":true,"before":"e","limit":5}),
+    );
+    let argv = server.runner.argv();
+    assert_eq!(argv[0].join(" "), "item-get --item-id i");
+    assert_eq!(
+        argv[1].join(" "),
+        "item-get --message-id m --sender-id Coder --entries --before e --limit 5"
     );
 }

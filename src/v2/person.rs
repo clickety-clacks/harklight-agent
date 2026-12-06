@@ -24,6 +24,26 @@ impl AgentClient {
             .collect();
         self.read(&["inbox"], &query)
     }
+
+    /// `GET /v2/items/{id}`; with `entries`, also its entries page as
+    /// `{item, entries}`.
+    pub fn person_item(
+        &self,
+        item_id: &str,
+        entries: Option<(Option<&str>, Option<u64>)>,
+    ) -> Result<Value, V2Error> {
+        let item = self.read(&["items", item_id], &[])?;
+        let Some((before, limit)) = entries else {
+            return Ok(item);
+        };
+        let limit = limit.map(|limit| limit.to_string());
+        let query: Vec<_> = [("before", before), ("limit", limit.as_deref())]
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect();
+        let entries = self.read(&["items", item_id, "entries"], &query)?;
+        Ok(json!({"item":item,"entries":entries}))
+    }
 }
 
 /// What a person answers. At most one of `choice`, `comment` and `result`,
@@ -123,8 +143,13 @@ pub fn seen(
     client: &AgentClient,
     journal: &mut JournalStore,
     item_id: &str,
+    request_revision: Option<u64>,
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
+    let body = request_revision.map_or_else(
+        || json!({}),
+        |revision| json!({"request_revision":revision}),
+    );
     writes::post(
         client,
         journal,
@@ -132,7 +157,7 @@ pub fn seen(
         None,
         op_id,
         &["items", item_id, "seen"],
-        json!({}),
+        body,
     )
 }
 

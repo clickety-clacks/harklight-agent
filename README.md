@@ -323,23 +323,33 @@ items.
 
 - `inbox [--limit N] [--page TOKEN]` lists every item the person can see, in
   rank order. Repeat with the returned `next_page` token.
-- `answer --item-id ID --request-revision N` answers an item. Add
+- `item-get --item-id ID` reads an item in the person's view; `--entries`
+  adds its entries page (`--before`, `--limit`). `search` already searches
+  the person's items across the account.
+- `answer --item-id ID --request-revision N` answers an item. Instead of
+  `--item-id`, `--sender-id NAME --message-id ID` names the item exactly. Add
   `--choice ID` for a choice (with `--comment TEXT` as its note), `--comment
   TEXT` alone for a written answer, or `--result-json PATH` for a UI/1 result
   (any JSON value, `null` included) with optional `--selections-json PATH`.
   With none of them the answer is "no comment". Selections need the Server's
   `ui1_selections` feature.
-- `seen --item-id ID` marks an item Seen.
+- `seen --item-id ID` marks an item Seen. Add `--request-revision N` for a
+  shared item.
 - `bulk-seen --item ID:REVISION [--item ...]` marks an exact snapshot of FYIs
   Seen in one request and returns each row's outcome. Needs `bulk_seen`.
 - `dismiss --item-id ID --request-revision N` dismisses a Progress item.
   Needs `progress_dismissal`.
-- `person-reply --item-id ID --body TEXT` writes a Chat reply as the person.
+- `person-reply --item-id ID --text TEXT` writes a Chat reply as the person.
   `reply` stays the agent's reply on its own message.
 
 A Server without a needed feature refuses with `unsupported` (exit 5) before
-any write. The MCP tools `inbox`, `answer`, `seen`, `bulk_seen`, `dismiss` and
-`person_reply` run these commands.
+any write. The MCP tools `inbox`, `item_get`, `answer`, `seen`, `bulk_seen`,
+`dismiss` and `person_reply` run these commands.
+
+The Server-bundled `harklight agent` commands map as follows: `search` is
+`search` (`--message` is `--message-id`), `get` is `item-get`, `answer` and
+`respond` are `answer` (the answer file's members are its options), and
+`keygen` is `setup`.
 
 ## Change feed
 

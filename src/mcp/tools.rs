@@ -738,7 +738,10 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         "seen" => {
             let a = &call.args;
             let mut argv = Argv::new(&["seen"]);
-            argv.field(a, "item_id", "--item-id").scope(a).op_id(a);
+            argv.field(a, "item_id", "--item-id")
+                .field(a, "request_revision", "--request-revision")
+                .scope(a)
+                .op_id(a);
             call.write(&argv)?.into()
         }
         "bulk_seen" => {
@@ -771,17 +774,28 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
             call.write(&argv)?.into()
         }
         "person_reply" => {
-            let op_id = call_op_id(&call.args)?;
-            let uploaded = upload_inline(call, "files", op_id)?;
             let a = &call.args;
             let mut argv = Argv::new(&["person-reply"]);
             argv.field(a, "item_id", "--item-id")
-                .field(a, "body", "--body")
+                .field(a, "text", "--text")
                 .each("--file-id", a.strings("file_ids")?)
-                .each("--file-id", uploaded)
                 .scope(a)
-                .opt("--op-id", Some(op_id.to_string()));
+                .op_id(a);
             call.write(&argv)?.into()
+        }
+        "item_get" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["item-get"]);
+            argv.field(a, "item_id", "--item-id");
+            if !a.given("item_id") {
+                argv.field(a, "message_id", "--message-id")
+                    .field(a, "sender", "--sender-id");
+            }
+            argv.flag("--entries", a.flag("entries"))
+                .field(a, "before", "--before")
+                .field(a, "limit", "--limit")
+                .scope(a);
+            call.read(&argv)?.into()
         }
         _ => unreachable!("every listed tool has a handler"),
     })
