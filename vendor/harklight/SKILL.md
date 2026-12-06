@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.38"
+version: "0.2.42"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -14,14 +14,15 @@ Harklight is an attention-based UI that shows this agent's questions and notices
 in the person's attention list (iPhone app or web) and returns their answers.
 The person connects this computer with `harklight-agent setup` and uses the
 same command to refresh the skill. After setup, the `harklight-agent` command needs no connection options.
-If you need to check which Server, account or sender IDs this computer can
-use, ask the person to run `harklight-agent setup` with no arguments and share
+If you need to check which Server and account this computer uses, ask the person to run `harklight-agent setup` with no arguments and share
 the status it prints. Connecting a disconnected computer requires their
 invitation and approval.
 
-Use a sender ID this computer is granted. The setup default grant `app:agent/`
-covers any ID that begins with it, such as `app:agent/claude-code` or
-`app:agent/codex`. `--display-name` sets the name the person sees.
+`--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
+or `Codex`. Several agents can share this computer's connection; each picks
+its own name. The person sees it next to the connection's name, for example
+`Claude Code · via Build box tool`. `--display-name` sets the name the person
+sees on notifications.
 
 **Claude Code:** Run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session so Claude can resume that session when the command completes, then rearm it if the returned event is something other than the answer.
 
@@ -37,34 +38,39 @@ routes of protocol 0.2. Check the installed version and command help before
 using a capability; a published client or this document does not establish a
 deployed endpoint or same-session delivery integration.
 
-## Identities and sender grants
+## Identities, connections and sender names
 
-An enrolled **device identity** sends under its sender grants and reads the
-agent change feed (`/v2/agent`) for messages sent by that enrolled key. It can
-also read the person's attention list through the separate device interface.
-Enrollment does not grant ownership or every sender ID. The **sender ID**
-identifies the source of a message; a message's identity is its server-issued
-`item_id`. A sender ID plus message ID only looks up a message accepted before
-the cutover to protocol 0.2. Neither a self-stated source label nor a session
+An enrolled **device identity** is a connection: the device or agent tool the
+account owner approved, named with a **connection name** at approval. Several
+agents can share one connection. It sends messages and reads the agent change
+feed (`/v2/agent`) for messages sent through that enrolled key. It can also
+read the person's attention list through the separate device interface.
+Enrollment does not grant ownership. A message's identity is its
+server-issued `item_id`. A sender plus message ID only looks up a message
+accepted before the cutover to protocol 0.2.
+
+The **sender name** (`--sender-id` on send) is a friendly label each agent
+picks for itself, such as `Claude Code` or `Harklight exec`. Any non-blank
+text without control characters is accepted, including older
+`namespace:name` values. The Server never refuses a send because of it and
+never checks it against the connection. The person sees it next to the
+proven connection the message came through, for example
+`Claude Code · via Build box tool`. Neither the sender name nor a session
 handle grants access.
 
 A separately registered **agent identity** supports search, get and deliberate
 answer through separately scoped person routes on the same mutual-TLS device
 listener. It reads the person's full view even with empty grants; answering
 needs current read and respond grants for the item's sender. It cannot send a
-new message. A device enrollment and sender grant do not substitute for agent
-registration or those scopes; an agent key does not substitute for
-the enrolled device identity used by `harklight-agent`.
+new message. A device enrollment does not substitute for agent registration
+or those scopes; an agent key does not substitute for the enrolled device
+identity used by `harklight-agent`.
 
-Sender patterns use the same rule for sends from an enrolled
-device and registered-agent read/respond grants: a pattern ending in `/`
-matches every sender ID beginning with that literal prefix; every other
-pattern matches exactly. For example,
-`app:reports/` covers `app:reports/daily` and `app:reports/team/weekly`, but not
-`app:reports` or `app:reports-old/daily`. `app:reports` covers only that exact
-sender ID. This is not wildcard or regular-expression matching. Current grants
-and revocation still govern each operation. Search's `--sender` filter selects
-one exact sender ID, even when a grant covers a prefix.
+Registered-agent read/respond patterns match a sender exactly, or by literal
+prefix when the pattern ends in `/`. For example, `app:reports/` covers
+`app:reports/daily` but not `app:reports-old/daily`. This is not wildcard or
+regular-expression matching. Search's `--sender` filter selects one exact
+sender name.
 
 ## Configure the conversation client
 
@@ -117,9 +123,9 @@ cap or validation, does not reject a name, and does not silently drop a
 notification because the name does not fit.
 It can be any string, including an empty string, whitespace, newlines or Unicode;
 do not normalize it, shorten it or replace it with a registered name. No name
-approval, registry, allowlist or naming format is required. `--sender-id` remains
-the separate authenticated message identity and its existing grants still apply.
-A display name does not grant access or change message routing.
+approval, registry, allowlist or naming format is required. `--sender-id` is
+the message's sender label; neither it nor a display name grants access or
+changes message routing.
 Omit the option to retain the server's existing sender-label behavior.
 
 Save the chosen name with the send operation. Recover an uncertain send with
@@ -143,7 +149,7 @@ not evidence that a particular app version or notification displayed the name.
 Create Progress with the currently supported creation syntax:
 
 ```sh
-harklight-agent send --session new --sender-id app:example \
+harklight-agent send --session new --sender-id "Claude Code" \
   --title "Preparing the report" --progress 10 --progress-stage "Gathering data"
 ```
 
@@ -167,7 +173,7 @@ Opening a message is never Seen or an answer. For example, offer a decision
 with choices:
 
 ```sh
-harklight-agent send --session new --sender-id app:example --type request \
+harklight-agent send --session new --sender-id "Claude Code" --type request \
   --title "Choose the next step" --body "The checks passed; I recommend proceeding." \
   --choice "Proceed" --choice "Defer"
 ```
@@ -417,7 +423,7 @@ Recover an uncertain operation with its original `op_id`; a refusal with
 Supersession sends a new message replacing earlier messages from the same sender:
 
 ```sh
-harklight-agent send --session "$HARKLIGHT_SESSION" --sender-id app:example \
+harklight-agent send --session "$HARKLIGHT_SESSION" --sender-id "Claude Code" \
   --type request --reply --title "Replacement plan" \
   --supersedes "$EARLIER_ITEM_1" --supersedes "$EARLIER_ITEM_2"
 ```
@@ -495,13 +501,13 @@ With connection details and the registered identity supplied for this purpose:
 ```sh
 "$HARKLIGHT_SERVER_CLI" agent search --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --q "next step"
+  --ca "$CA_PEM" --sender "Claude Code" --q "next step"
 "$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
   --ca "$CA_PEM" --item-id "$ITEM_ID" --entries
 "$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --message request-1
+  --ca "$CA_PEM" --sender "Claude Code" --message request-1
 ```
 
 Search (`GET /v2/search`) also accepts `--message`, `--state`, `--limit` and
@@ -518,7 +524,7 @@ may also carry `comment` as that choice's note. Set
 ```sh
 "$HARKLIGHT_SERVER_CLI" agent answer --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --message request-1 \
+  --ca "$CA_PEM" --sender "Claude Code" --message request-1 \
   --request-revision "$REQUEST_REVISION" --answer-file answer.json
 ```
 

@@ -335,8 +335,7 @@ impl SavedInvitation {
         if let Some(label) = &self.state.label {
             payload["label"] = label.as_str().into();
         }
-        let response = transport
-            .post("/enroll", &payload)
+        let response = post_agent_enrollment(transport, &payload)
             .map_err(|error| request_error(error, endpoint))?;
         if response.status == 503 {
             return Err(EnrollmentError::unknown(

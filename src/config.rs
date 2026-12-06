@@ -57,7 +57,6 @@ struct EnrollmentFile {
 }
 
 /// The files and identity created by the existing Harklight device enrollment.
-/// The sender grant remains server-owned and is never copied into this config.
 #[derive(Debug, Clone)]
 pub struct EnrolledIdentity {
     pub directory: PathBuf,
