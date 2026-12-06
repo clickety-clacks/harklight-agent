@@ -1,0 +1,1149 @@
+{
+  "schema": "harklight-mcp-tools/1",
+  "source": "harklight-hosted PR #146, component/signin/connector_tools.py",
+  "conventions": {
+    "errors": "A refusal is a tool result with isError: true and structuredContent = the Server's error body plus status (HTTP status), or a local refusal {error, retryable: false, message, field?} matching the CLI's refusal text. Hosted unavailable: {error: \"storage_unavailable\", retryable: true}.",
+    "op_id": "Writes take an optional op_id (UUIDv4). The first call prepares and journals the exact request; repeating the identical call with the same op_id resends it (the CLI's retry); different arguments under a used op_id refuse with error operation_conflict. Omitted: one is chosen and returned.",
+    "features": "Harklight-Features is sent as the CLI sends it: groups for groups and group sends (shared_messages,groups), shared_messages for people sends, chat_close and receipts with answer_id, and per the shared/groups flags.",
+    "listen_transport": "When the client accepts text/event-stream, listen replies as SSE: keepalive comments, notifications/progress when the request carried _meta.progressToken, then the result. Hosted-specific transport; a stdio server sends progress notifications the same way.",
+    "content": "Each result's content[0] is a text item with the JSON of structuredContent."
+  },
+  "tools": [
+    {
+      "name": "send",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "request",
+              "fyi",
+              "progress"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "blocker",
+              "success"
+            ],
+            "description": "Optional modifier."
+          },
+          "reply": {
+            "type": "boolean",
+            "description": "Offer a written answer (Reply)."
+          },
+          "choices": {
+            "type": "array",
+            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "importance": {
+            "enum": [
+              "low",
+              "normal",
+              "high",
+              "now",
+              "alarm"
+            ],
+            "description": "Your importance estimate; alarm sets the Alarm marker."
+          },
+          "clear_alarm": {
+            "type": "boolean"
+          },
+          "by_when": {
+            "type": "string",
+            "description": "RFC 3339 time."
+          },
+          "stake": {
+            "type": "string"
+          },
+          "default": {
+            "type": "object",
+            "required": [
+              "choice",
+              "at"
+            ],
+            "description": "Answer applied at a time if the person hasn't answered: the choice's label and an RFC 3339 time (--default, --default-at).",
+            "properties": {
+              "choice": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "choice_styles": {
+            "type": "object",
+            "description": "Choice label → primary, secondary or destructive.",
+            "additionalProperties": {
+              "enum": [
+                "primary",
+                "secondary",
+                "destructive"
+              ]
+            }
+          },
+          "answer_ui": {
+            "type": "object",
+            "description": "An attention-client.ui/1 answer UI, with images and files (--answer-ui); type request."
+          },
+          "progress": {
+            "type": "object",
+            "required": [
+              "percent",
+              "stage"
+            ],
+            "properties": {
+              "percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "stage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "thread": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "sender": {
+            "type": "string",
+            "description": "Friendly sender label; defaults to this connection's name."
+          },
+          "session": {
+            "type": "string",
+            "description": "A session UUID to keep a conversation, or new."
+          },
+          "supersedes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Send to these people (--person)."
+          },
+          "organization_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decider_id": {
+            "type": "string",
+            "description": "The one person whose answer decides a shared request."
+          },
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Upload handles from file_upload."
+          },
+          "files": {
+            "type": "array",
+            "description": "Files to attach, uploaded inline.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content_base64"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_base64": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "progress",
+      "description": "Report Progress on a Progress message in your session, like `harklight-agent progress`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "A UUIDv4."
+          },
+          "request": {
+            "type": "string",
+            "description": "The item ID, or the op_id of its send."
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "session",
+          "request",
+          "percent",
+          "stage"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "listen",
+      "description": "Wait for the person: like `harklight-agent listen --next`, block until answers, Chat or other changes arrive (or timeout_seconds pass) and return them. Call again to keep listening.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "Your session (UUIDv4). Required unless all_sessions."
+          },
+          "all_sessions": {
+            "type": "boolean",
+            "description": "Take every session's waiting work."
+          },
+          "ack2": {
+            "type": "boolean",
+            "description": "Declare that you issue handoff receipts (--ack2)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "How long to wait (default 60)."
+          }
+        },
+        "required": []
+      },
+      "result": "{baseline: [AgentChange], changes: [AgentChange], rev, continuation?} for read without after (baseline served on first contact or after cursor expiry; checkpoint advances); {changes, rev} for read with after. listen adds timed_out (true when timeout_seconds passed with no change)."
+    },
+    {
+      "name": "read",
+      "description": "Catch up once on answers, Chat and changes, like `harklight-agent read`. With after (and continuation for shared activity), read from your own cursor instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "Your session (UUIDv4). Required unless all_sessions."
+          },
+          "all_sessions": {
+            "type": "boolean",
+            "description": "Take every session's waiting work."
+          },
+          "ack2": {
+            "type": "boolean",
+            "description": "Declare that you issue handoff receipts (--ack2)."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "continuation": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": []
+      },
+      "result": "{baseline: [AgentChange], changes: [AgentChange], rev, continuation?} for read without after (baseline served on first contact or after cursor expiry; checkpoint advances); {changes, rev} for read with after. listen adds timed_out (true when timeout_seconds passed with no change)."
+    },
+    {
+      "name": "reply",
+      "description": "Reply in Chat, like `harklight-agent reply`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "body": {
+            "type": "string"
+          },
+          "in_reply_to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notify_person_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Upload handles from file_upload."
+          },
+          "files": {
+            "type": "array",
+            "description": "Files to attach, uploaded inline.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content_base64"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_base64": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "revise",
+      "description": "Revise a message at base_revision, like `harklight-agent revise`. Content you leave out is kept; files are kept unless clear_files or new files are given. message replaces the whole content (--message-json).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "base_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "request",
+              "fyi"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "blocker",
+              "success"
+            ],
+            "description": "Optional modifier."
+          },
+          "reply": {
+            "type": "boolean",
+            "description": "Offer a written answer (Reply)."
+          },
+          "choices": {
+            "type": "array",
+            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "importance": {
+            "enum": [
+              "low",
+              "normal",
+              "high",
+              "now",
+              "alarm"
+            ],
+            "description": "Your importance estimate; alarm sets the Alarm marker."
+          },
+          "clear_alarm": {
+            "type": "boolean"
+          },
+          "by_when": {
+            "type": "string",
+            "description": "RFC 3339 time."
+          },
+          "stake": {
+            "type": "string"
+          },
+          "default": {
+            "type": "object",
+            "required": [
+              "choice",
+              "at"
+            ],
+            "description": "Answer applied at a time if the person hasn't answered: the choice's label and an RFC 3339 time (--default, --default-at).",
+            "properties": {
+              "choice": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "choice_styles": {
+            "type": "object",
+            "description": "Choice label → primary, secondary or destructive.",
+            "additionalProperties": {
+              "enum": [
+                "primary",
+                "secondary",
+                "destructive"
+              ]
+            }
+          },
+          "clear_choices": {
+            "type": "boolean"
+          },
+          "clear_default": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "object"
+          },
+          "in_reply_to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Upload handles from file_upload."
+          },
+          "files": {
+            "type": "array",
+            "description": "Files to attach, uploaded inline.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content_base64"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_type": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_base64": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "clear_files": {
+            "type": "boolean"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id",
+          "base_revision"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "retract",
+      "description": "Retract a message, like `harklight-agent retract`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "in_reply_to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "chat_close",
+      "description": "Stop Chat on a message while keeping history, like `chat-close`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "lifecycle",
+      "description": "Apply a lifecycle action, like `harklight-agent lifecycle`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "action": {
+            "enum": [
+              "answered",
+              "cleared",
+              "expired",
+              "superseded"
+            ]
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "item_id",
+          "action"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "result",
+      "description": "Record what you did with an answer, like `harklight-agent result`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "status": {
+            "enum": [
+              "received",
+              "applied",
+              "refused"
+            ]
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "item_id",
+          "status"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "session_end",
+      "description": "End a session, like `harklight-agent session end`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "A UUIDv4."
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "session"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "receipt",
+      "description": "Record handoff of an answer or Chat entry, like `harklight-agent receipt`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "entry_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "answer_id": {
+            "type": "string",
+            "description": "The exact answer delivered for a shared request."
+          },
+          "not_handed": {
+            "type": "string",
+            "description": "Reason, when handoff failed."
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rerouted": {
+            "type": "boolean"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "file_upload",
+      "description": "Upload a file for a later write, like `file-upload`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content_base64": {
+            "type": "string"
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "name",
+          "content_base64"
+        ]
+      },
+      "result": "{file_ids: [id], op_id}."
+    },
+    {
+      "name": "file_get",
+      "description": "Download a file a person attached, like `file-get`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The download ID from a file reference."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      },
+      "result": "structuredContent {kind: \"file\", file_id, content_type, size, sha256}; content adds an MCP image item (image/*) or an embedded resource {uri: harklight-file:<id>, mimeType, blob} with the bytes."
+    },
+    {
+      "name": "discard_uploads",
+      "description": "Discard unattached uploads, like `discard-uploads`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "file_ids"
+        ]
+      },
+      "result": "{discarded: [file_id]}."
+    },
+    {
+      "name": "file_use",
+      "description": "Report transfer or use of a file, like `file-use`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "entry_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "transfer": {
+            "enum": [
+              "transferred",
+              "not_transferred"
+            ]
+          },
+          "use": {
+            "enum": [
+              "used",
+              "unusable"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "item_id",
+          "entry_id",
+          "file_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "message_get",
+      "description": "Read a message and its files, like `message-get` (falls back to the account view for another sender's item).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sender": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "messages",
+      "description": "List your sent messages, like `harklight-agent messages`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "A UUIDv4."
+          },
+          "sender": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "page": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "message_entries",
+      "description": "Page through a message's entries, like `message-entries`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Opt in to shared conversations, as the CLI's --shared."
+          },
+          "groups": {
+            "type": "boolean",
+            "description": "Include group conversations (implies shared), as --groups."
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "search",
+      "description": "Search the account's messages, newest first, like `harklight-agent search`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sender": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1
+          },
+          "session": {
+            "type": "string",
+            "description": "A UUIDv4."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "capabilities",
+      "description": "What this Server supports, like `harklight-agent capabilities`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "result": "{features, server_id, shared_messages, groups, alarm?} as the CLI's capabilities."
+    },
+    {
+      "name": "groups",
+      "description": "Groups you can send to, like `harklight-agent groups`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "focus",
+      "description": "Which devices the person is looking at, like `harklight-agent focus`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
+    },
+    {
+      "name": "show",
+      "description": "Show a message (or its Chat) on a device, like `harklight-agent show`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "chat": {
+            "type": "boolean"
+          },
+          "device_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "device_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "item_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    },
+    {
+      "name": "advisory_ack",
+      "description": "Record advisory delivery, like `advisory-ack`.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "The Server item ID returned by send."
+          },
+          "advisory_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "op_id": {
+            "type": "string",
+            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          }
+        },
+        "required": [
+          "item_id",
+          "advisory_id"
+        ]
+      },
+      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
+    }
+  ]
+}

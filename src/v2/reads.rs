@@ -15,13 +15,31 @@ impl AgentClient {
         state: Option<&str>,
         page: Option<&str>,
     ) -> Result<Value, V2Error> {
+        self.account_search_text(session, sender, message_id, state, page, None, None)
+    }
+
+    /// Account search with the Server's text query (`q`) and page size (`limit`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn account_search_text(
+        &self,
+        session: Option<Uuid>,
+        sender: Option<&str>,
+        message_id: Option<&str>,
+        state: Option<&str>,
+        page: Option<&str>,
+        q: Option<&str>,
+        limit: Option<u64>,
+    ) -> Result<Value, V2Error> {
         let session = session.map(|session| session.to_string());
+        let limit = limit.map(|limit| limit.to_string());
         let query: Vec<_> = [
             ("session", session.as_deref()),
             ("sender", sender),
             ("message_id", message_id),
             ("state", state),
             ("page", page),
+            ("q", q),
+            ("limit", limit.as_deref()),
         ]
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key, value)))
@@ -132,11 +150,27 @@ impl AgentClient {
     }
 
     pub fn messages(&self, session: Option<Uuid>, page: Option<&str>) -> Result<Value, V2Error> {
+        self.messages_filtered(session, None, None, page)
+    }
+
+    /// Sent messages, optionally filtered by sender and by a legacy message ID.
+    pub fn messages_filtered(
+        &self,
+        session: Option<Uuid>,
+        sender: Option<&str>,
+        message_id: Option<&str>,
+        page: Option<&str>,
+    ) -> Result<Value, V2Error> {
         let session = session.map(|session| session.to_string());
-        let query: Vec<_> = [("session", session.as_deref()), ("page", page)]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
+        let query: Vec<_> = [
+            ("session", session.as_deref()),
+            ("page", page),
+            ("sender", sender),
+            ("legacy_message_id", message_id),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
         let (response, request_id) = self.read_correlated(&["agent", "messages"], &query)?;
         let (_, messages) = message_page(&response, page, &request_id)?;
         if let Some(session) = session {

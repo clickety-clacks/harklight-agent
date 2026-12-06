@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.42"
+version: "0.2.43"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -60,17 +60,12 @@ handle grants access.
 
 A separately registered **agent identity** supports search, get and deliberate
 answer through separately scoped person routes on the same mutual-TLS device
-listener. It reads the person's full view even with empty grants; answering
-needs current read and respond grants for the item's sender. It cannot send a
-new message. A device enrollment does not substitute for agent registration
-or those scopes; an agent key does not substitute for the enrolled device
+listener. Registration grants it read and answer access to the person's items,
+whatever their sender name. It cannot send a new message. A device enrollment
+does not substitute for agent registration; an agent key does not substitute for the enrolled device
 identity used by `harklight-agent`.
 
-Registered-agent read/respond patterns match a sender exactly, or by literal
-prefix when the pattern ends in `/`. For example, `app:reports/` covers
-`app:reports/daily` but not `app:reports-old/daily`. This is not wildcard or
-regular-expression matching. Search's `--sender` filter selects one exact
-sender name.
+Search's `--sender` filter selects one exact sender name.
 
 ## Configure the conversation client
 
@@ -492,9 +487,10 @@ originating session is gone; process exit by itself is not a person answer.
 Use this only when a registered agent identity and compatible server CLI are
 available; the CLI connects to the device port, which serves client API v2. A
 person owner registers the public key created by
-`agent keygen --directory "$AGENT_DIR"` using `owner agent-register`, then sets
-read/respond patterns with `owner agent-grants-replace`. Those are separately
-authorized provisioning operations, not repairs to try after a blocked send.
+`agent keygen --directory "$AGENT_DIR"` using `owner agent-register`. That
+registration grants the agent read and answer access to the person's items; no
+sender patterns are involved. Registration is a separately authorized
+provisioning operation, not a repair to try after a blocked send.
 
 With connection details and the registered identity supplied for this purpose:
 
@@ -514,7 +510,7 @@ Search (`GET /v2/search`) also accepts `--message`, `--state`, `--limit` and
 `--page` with a previous response's `next_page`. Get (`GET /v2/items/{item_id}`)
 reads the person's item by `--item-id`, or the item an exact `--sender` and
 `--message` name; `--entries` adds its entries page (`--before`, `--limit`).
-Each prints the server's JSON body. Reading needs no read grant. To answer an
+Each prints the server's JSON body. To answer an
 open message, use the item's `request_revision` from the same get/search item
 and a file containing one AnswerBody object: at most one of `choice` (an action
 `id`), `comment` or `result`, or `{}` to answer with no comment. A `choice`
@@ -534,7 +530,6 @@ generated one) under `operations/` in the agent directory before anything is
 sent. It names its item by `--item-id`, or by an exact `--sender` and
 `--message`. The CLI shows the item, revision, key and exact body and asks for
 `ANSWER` before submission.
-Answering requires current read and respond grants for the item's sender.
 Rerunning the same command resends the same body with the same key; the server
 replays a committed answer (`"replayed": true`) instead of writing a second one.
 Nothing is retried automatically, including after a non-retryable

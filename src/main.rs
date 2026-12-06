@@ -114,6 +114,9 @@ enum Command {
         choice_styles: Vec<String>,
         #[arg(long = "file", action = clap::ArgAction::Append)]
         files: Vec<PathBuf>,
+        /// Attach an upload from `file-upload`; may be repeated.
+        #[arg(long = "file-id", action = clap::ArgAction::Append)]
+        file_ids: Vec<String>,
         #[arg(
             long = "answer-ui",
             value_name = "PATH",
@@ -165,7 +168,7 @@ enum Command {
         #[arg(long, requires = "op_id", conflicts_with_all = [
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
             "message_type", "message_kind", "importance", "reply", "supersedes", "supersedes_local", "by_when",
-            "stake", "thread", "default_choice", "default_at", "choice_styles", "files",
+            "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json"
         ])]
@@ -232,6 +235,12 @@ enum Command {
         groups: bool,
         #[arg(long)]
         session: Option<Uuid>,
+        /// Only messages from this sender.
+        #[arg(long)]
+        sender: Option<String>,
+        /// Only the message with this legacy message ID.
+        #[arg(long)]
+        message_id: Option<String>,
         #[arg(long)]
         page: Option<String>,
     },
@@ -247,6 +256,12 @@ enum Command {
         state: Option<String>,
         #[arg(long)]
         page: Option<String>,
+        /// Text to search for.
+        #[arg(long)]
+        q: Option<String>,
+        /// Largest number of results on a page.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
     },
     /// Read a page of entries, falling back to the account view for another sender.
     #[command(group(ArgGroup::new("message-ref").required(true).args(["item_id", "message_id"])))]
@@ -368,7 +383,7 @@ enum Command {
         #[arg(long, required_unless_present = "message_json")]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
-            "title", "body", "choices", "clear_choices", "message_type", "message_kind",
+            "title", "body", "choices", "choices_json", "clear_choices", "message_type", "message_kind",
             "reply", "importance", "by_when", "stake", "default_choice", "default_at",
             "clear_default", "choice_styles", "clear_alarm"
         ])]
@@ -377,6 +392,9 @@ enum Command {
         body: Option<String>,
         #[arg(long = "choice", action = clap::ArgAction::Append)]
         choices: Vec<String>,
+        /// Replace the choices with an array of choice IDs and labels from a JSON file.
+        #[arg(long, conflicts_with_all = ["choices", "clear_choices"])]
+        choices_json: Option<PathBuf>,
         #[arg(long)]
         clear_choices: bool,
         #[arg(
@@ -976,19 +994,35 @@ fn run_device_read(cli: &Cli) {
             message_id,
             state,
             page,
+            q,
+            limit,
         } => (
             "search",
-            client.account_search(
+            client.account_search_text(
                 *session,
                 sender.as_deref(),
                 message_id.as_deref(),
                 state.as_deref(),
                 page.as_deref(),
+                q.as_deref(),
+                *limit,
             ),
         ),
-        Command::Messages { session, page, .. } => {
-            ("messages", client.messages(*session, page.as_deref()))
-        }
+        Command::Messages {
+            session,
+            sender,
+            message_id,
+            page,
+            ..
+        } => (
+            "messages",
+            client.messages_filtered(
+                *session,
+                sender.as_deref(),
+                message_id.as_deref(),
+                page.as_deref(),
+            ),
+        ),
         Command::MessageEntries {
             item_id,
             message_id,
@@ -1205,6 +1239,7 @@ fn run_device_write(cli: &Cli) {
             default_at,
             choice_styles,
             files,
+            file_ids,
             answer_ui_file,
             choices_json,
             progress,
@@ -1253,6 +1288,7 @@ fn run_device_write(cli: &Cli) {
                     supersedes,
                     supersedes_local,
                     files,
+                    file_ids,
                     fields: &fields,
                     answer_ui: answer_ui_file.as_deref(),
                     choices_json: choices_json.as_deref(),
@@ -1344,6 +1380,7 @@ fn run_device_write(cli: &Cli) {
             title: Some(title),
             body,
             choices,
+            choices_json,
             clear_choices,
             message_type,
             message_kind,
@@ -1387,6 +1424,7 @@ fn run_device_write(cli: &Cli) {
                     body: body.as_deref(),
                     choices,
                     clear_choices: *clear_choices,
+                    choices_json: choices_json.as_deref(),
                     fields: &fields,
                     file_ids: (*clear_files || !file_ids.is_empty()).then_some(file_ids.as_slice()),
                     files,

@@ -2881,3 +2881,113 @@ fn mcp_serves_cli_commands_as_hosted_tools_over_stdio() {
 
     mcp.finish();
 }
+
+#[test]
+fn search_and_messages_pass_text_limit_sender_and_message_filters() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+        account_search_response(json!({"rev":3,"items":[]})),
+        test_tls::FixtureResponse::json(json!({"rev":3,"messages":[]})),
+    ]);
+    let fixture = CliFixture::new(&server, identity);
+    let output = fixture.run(&["search", "--q", "deploy now", "--limit", "5"]);
+    assert!(output.status.success(), "{output:?}");
+    let output = fixture.run(&["messages", "--sender", "Coder", "--message-id", "m-1"]);
+    assert!(output.status.success(), "{output:?}");
+    let requests = server.requests();
+    assert_eq!(
+        requests[0].line.trim_end(),
+        "GET /v2/search?q=deploy+now&limit=5 HTTP/1.1"
+    );
+    assert_eq!(
+        requests[1].line.trim_end(),
+        "GET /v2/agent/messages?sender=Coder&legacy_message_id=m-1 HTTP/1.1"
+    );
+}
+
+#[test]
+fn send_attaches_existing_uploads_before_its_own_files() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        let line = request.line.trim_end();
+        if line.starts_with("POST /v2/files") {
+            return Some(FixtureResponse::json(json!({
+                "file_id":"staged-1","name":"a.txt","size":2,
+                "sha256":hex::encode(Sha256::digest(b"hi")),
+            })));
+        }
+        assert!(line.starts_with("POST /v2/agent/messages"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["file_ids"], json!(["up-1", "staged-1"]));
+        Some(FixtureResponse::json(json!({"rev":1,"message":{
+            "rev":1,"item_id":"item","sender":body["sender"],"revision":1,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let file = fixture.0.join("a.txt");
+    fs::write(&file, "hi").unwrap();
+    let output = fixture.run(&[
+        "send",
+        "--sender-id",
+        "app:test",
+        "--type",
+        "fyi",
+        "--title",
+        "Files",
+        "--file-id",
+        "up-1",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn revise_replaces_choices_with_named_choices() {
+    use test_tls::FixtureResponse;
+
+    let current = json!({
+        "title":"Pick","created_at":1,"message_type":"request",
+        "answer_ui":{"schema":"attention-client.actions/1","actions":[
+            {"id":"choice-1","label":"Old","kind":"value","value":"Old"}]},
+    });
+    let (server, identity) = SlowServer::mutual_tls_respond_to(move |request| {
+        let line = request.line.trim_end();
+        if line.starts_with("GET ") {
+            return Some(FixtureResponse::json(json!({"rev":1,"message":{
+                "rev":1,"item_id":"item","sender":"app:test","revision":1,
+                "message":current,"seen":false,"files":[],
+            }})));
+        }
+        assert!(line.starts_with("PUT /v2/agent/messages/item"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(
+            body["message"]["answer_ui"]["actions"],
+            json!([
+                {"id":"ship","label":"Ship it","kind":"value","value":"ship"},
+                {"id":"reply","label":"Reply","kind":"text"},
+            ])
+        );
+        Some(FixtureResponse::json(json!({"rev":2,"message":{
+            "rev":2,"item_id":"item","sender":"app:test","revision":2,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let choices = fixture.0.join("choices.json");
+    fs::write(&choices, r#"[{"id":"ship","label":"Ship it"}]"#).unwrap();
+    let output = fixture.run(&[
+        "revise",
+        "--item-id",
+        "item",
+        "--base-revision",
+        "1",
+        "--title",
+        "Pick",
+        "--choices-json",
+        choices.to_str().unwrap(),
+        "--reply",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}

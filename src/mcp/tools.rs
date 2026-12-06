@@ -5,7 +5,7 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::{OnceLock, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::{Run, Runner, Wait};
 
-pub const MAX_WAIT_SECONDS: u64 = 3600;
+const MAX_WAIT_SECONDS: u64 = 3600;
 const DEFAULT_WAIT_SECONDS: u64 = 60;
 
 pub struct Context<'a> {
@@ -52,394 +52,32 @@ fn refuse(message: impl Into<String>, field: &str) -> ToolError {
     }))
 }
 
-/// An argument this CLI has no option for.
-fn unsupported(field: &str, message: &str) -> ToolError {
-    ToolError(json!({
-        "error":"unsupported","retryable":false,"field":field,"message":message,
-    }))
+// ---- tool definitions ----
+
+/// The shared tool definitions (`harklight-mcp-tools/1`), vendored from the
+/// Server's `docs/mcp-tools.json` at `vendor/harklight/server-ref`. Hosted's MCP
+/// serves the same file, so names, descriptions and schemas can't drift.
+const TOOL_DEFINITIONS: &str = include_str!("../../vendor/harklight/mcp-tools.json");
+
+/// The shared definitions' tools, in their order.
+pub fn tool_list() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(|| {
+        let definitions: Value =
+            serde_json::from_str(TOOL_DEFINITIONS).expect("vendored MCP tool definitions are JSON");
+        definitions["tools"]
+            .as_array()
+            .expect("vendored MCP tool definitions list tools")
+            .clone()
+    })
 }
 
-// ---- schemas (Hosted's, one-to-one) ----
-
-fn s() -> Value {
-    json!({"type":"string","minLength":1})
+fn tool(name: &str) -> Option<&'static Value> {
+    tool_list().iter().find(|tool| tool["name"] == name)
 }
 
-fn uuid_arg() -> Value {
-    json!({"type":"string","description":"A UUIDv4."})
-}
-
-fn op_id() -> Value {
-    json!({"type":"string","description":"Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."})
-}
-
-fn item() -> Value {
-    json!({"type":"string","description":"The Server item ID returned by send."})
-}
-
-fn files() -> Value {
-    json!({"type":"array","description":"Files to attach, uploaded inline.","items":{
-        "type":"object","required":["name","content_base64"],"properties":{
-            "name":s(),"content_type":s(),"content_base64":{"type":"string"}}}})
-}
-
-fn file_ids() -> Value {
-    json!({"type":"array","items":s(),"description":"Upload handles from file_upload."})
-}
-
-fn shared_flags() -> Map<String, Value> {
-    props(json!({
-        "shared":{"type":"boolean","description":"Opt in to shared conversations, as the CLI's --shared."},
-        "groups":{"type":"boolean","description":"Include group conversations (implies shared), as --groups."},
-    }))
-}
-
-fn session_scope() -> Map<String, Value> {
-    let mut scope = props(json!({
-        "session":{"type":"string","description":"Your session (UUIDv4). Required unless all_sessions."},
-        "all_sessions":{"type":"boolean","description":"Take every session's waiting work."},
-        "ack2":{"type":"boolean","description":"Declare that you issue handoff receipts (--ack2)."},
-    }));
-    scope.extend(shared_flags());
-    scope
-}
-
-fn fields() -> Map<String, Value> {
-    props(json!({
-        "body":{"type":"string"},
-        "kind":{"enum":["blocker","success"],"description":"Optional modifier."},
-        "reply":{"type":"boolean","description":"Offer a written answer (Reply)."},
-        "choices":{"type":"array","description":"Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).","items":{"anyOf":[s(),{
-            "type":"object","required":["id","label"],"properties":{"id":s(),"label":s()}}]}},
-        "importance":{"enum":["low","normal","high","now","alarm"],"description":"Your importance estimate; alarm sets the Alarm marker."},
-        "clear_alarm":{"type":"boolean"},
-        "by_when":{"type":"string","description":"RFC 3339 time."},
-        "stake":{"type":"string"},
-        "default":{"type":"object","required":["choice","at"],"description":"Answer applied at a time if the person hasn't answered: the choice's label and an RFC 3339 time (--default, --default-at).","properties":{"choice":s(),"at":s()}},
-        "choice_styles":{"type":"object","description":"Choice label → primary, secondary or destructive.","additionalProperties":{"enum":["primary","secondary","destructive"]}},
-    }))
-}
-
-fn props(value: Value) -> Map<String, Value> {
-    match value {
-        Value::Object(map) => map,
-        _ => unreachable!("schema properties are objects"),
-    }
-}
-
-fn with(mut base: Map<String, Value>, more: Value) -> Map<String, Value> {
-    base.extend(props(more));
-    base
-}
-
-struct Tool {
-    name: &'static str,
-    description: &'static str,
-    properties: Map<String, Value>,
-    required: &'static [&'static str],
-}
-
-/// Hosted's tools, in Hosted's order.
-pub const TOOL_NAMES: &[&str] = &[
-    "send",
-    "progress",
-    "listen",
-    "read",
-    "reply",
-    "revise",
-    "retract",
-    "chat_close",
-    "lifecycle",
-    "result",
-    "session_end",
-    "receipt",
-    "file_upload",
-    "file_get",
-    "discard_uploads",
-    "file_use",
-    "message_get",
-    "messages",
-    "message_entries",
-    "search",
-    "capabilities",
-    "groups",
-    "focus",
-    "show",
-    "advisory_ack",
-];
-
-fn tools() -> Vec<Tool> {
-    let tool = |name, description, properties, required| Tool {
-        name,
-        description,
-        properties,
-        required,
-    };
-    vec![
-        tool(
-            "send",
-            "Send a message, like `harklight-agent send`: a request (choices and/or Reply), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
-            with(
-                with(
-                    props(json!({"title":s(),"type":{"enum":["request","fyi","progress"]}})),
-                    Value::Object(fields()),
-                ),
-                json!({
-                    "answer_ui":{"type":"object","description":"An attention-client.ui/1 answer UI, with images and files (--answer-ui); type request."},
-                    "progress":{"type":"object","required":["percent","stage"],"properties":{
-                        "percent":{"type":"integer","minimum":0,"maximum":100},"stage":s(),
-                        "note":{"type":"string"}}},
-                    "thread":{"type":"string"},"display_name":{"type":"string"},
-                    "sender":{"type":"string","description":"Friendly sender label; defaults to this connection's name."},
-                    "session":{"type":"string","description":"A session UUID to keep a conversation, or new."},
-                    "supersedes":{"type":"array","items":s()},
-                    "person_ids":{"type":"array","items":s(),"description":"Send to these people (--person)."},
-                    "organization_id":s(),
-                    "group_id":s(),"group_name":s(),
-                    "decider_id":{"type":"string","description":"The one person whose answer decides a shared request."},
-                    "file_ids":file_ids(),"files":files(),"op_id":op_id(),
-                }),
-            ),
-            &["title"],
-        ),
-        tool(
-            "progress",
-            "Report Progress on a Progress message in your session, like `harklight-agent progress`.",
-            props(json!({
-                "session":uuid_arg(),"request":{"type":"string","description":"The item ID, or the op_id of its send."},
-                "percent":{"type":"integer","minimum":0,"maximum":100},"stage":s(),
-                "note":{"type":"string"},"op_id":op_id(),
-            })),
-            &["session", "request", "percent", "stage"],
-        ),
-        tool(
-            "listen",
-            "Wait for the person: like `harklight-agent listen --next`, block until answers, Chat or other changes arrive (or timeout_seconds pass) and return them. Call again to keep listening.",
-            with(
-                session_scope(),
-                json!({"timeout_seconds":{
-                    "type":"integer","minimum":0,"maximum":MAX_WAIT_SECONDS,
-                    "description":"How long to wait (default 60)."}}),
-            ),
-            &[],
-        ),
-        tool(
-            "read",
-            "Catch up once on answers, Chat and changes, like `harklight-agent read`. With after (and continuation for shared activity), read from your own cursor instead.",
-            with(
-                session_scope(),
-                json!({"after":{"type":"integer","minimum":0},"continuation":s()}),
-            ),
-            &[],
-        ),
-        tool(
-            "reply",
-            "Reply in Chat, like `harklight-agent reply`.",
-            with(
-                props(json!({
-                    "item_id":item(),"body":{"type":"string"},"in_reply_to":s(),"notify_person_id":s(),
-                    "file_ids":file_ids(),"files":files(),"op_id":op_id(),
-                })),
-                Value::Object(shared_flags()),
-            ),
-            &["item_id"],
-        ),
-        tool(
-            "revise",
-            "Revise a message at base_revision, like `harklight-agent revise`. Content you leave out is kept; files are kept unless clear_files or new files are given. message replaces the whole content (--message-json).",
-            with(
-                with(
-                    with(
-                        props(json!({
-                            "item_id":item(),"base_revision":{"type":"integer","minimum":1},"title":s(),
-                            "type":{"enum":["request","fyi"]},
-                        })),
-                        Value::Object(fields()),
-                    ),
-                    json!({
-                        "clear_choices":{"type":"boolean"},"clear_default":{"type":"boolean"},
-                        "message":{"type":"object"},"in_reply_to":s(),
-                        "file_ids":file_ids(),"files":files(),"clear_files":{"type":"boolean"},
-                        "op_id":op_id(),
-                    }),
-                ),
-                Value::Object(shared_flags()),
-            ),
-            &["item_id", "base_revision"],
-        ),
-        tool(
-            "retract",
-            "Retract a message, like `harklight-agent retract`.",
-            with(
-                props(json!({"item_id":item(),"message_id":s(),"in_reply_to":s(),"op_id":op_id()})),
-                Value::Object(shared_flags()),
-            ),
-            &[],
-        ),
-        tool(
-            "chat_close",
-            "Stop Chat on a message while keeping history, like `chat-close`.",
-            props(json!({"item_id":item(),"op_id":op_id(),"groups":shared_flags()["groups"]})),
-            &["item_id"],
-        ),
-        tool(
-            "lifecycle",
-            "Apply a lifecycle action, like `harklight-agent lifecycle`.",
-            props(json!({
-                "item_id":item(),"action":{"enum":["answered","cleared","expired","superseded"]},"op_id":op_id(),
-            })),
-            &["item_id", "action"],
-        ),
-        tool(
-            "result",
-            "Record what you did with an answer, like `harklight-agent result`.",
-            props(json!({
-                "item_id":item(),"status":{"enum":["received","applied","refused"]},"op_id":op_id(),
-            })),
-            &["item_id", "status"],
-        ),
-        tool(
-            "session_end",
-            "End a session, like `harklight-agent session end`.",
-            props(json!({"session":uuid_arg(),"op_id":op_id()})),
-            &["session"],
-        ),
-        tool(
-            "receipt",
-            "Record handoff of an answer or Chat entry, like `harklight-agent receipt`.",
-            with(
-                props(json!({
-                    "item_id":item(),"entry_id":s(),
-                    "answer_id":{"type":"string","description":"The exact answer delivered for a shared request."},
-                    "not_handed":{"type":"string","description":"Reason, when handoff failed."},
-                    "agent":s(),"rerouted":{"type":"boolean"},"op_id":op_id(),
-                })),
-                Value::Object(shared_flags()),
-            ),
-            &["item_id"],
-        ),
-        tool(
-            "file_upload",
-            "Upload a file for a later write, like `file-upload`.",
-            props(json!({
-                "name":s(),"content_type":s(),"content_base64":{"type":"string"},"op_id":op_id(),
-            })),
-            &["name", "content_base64"],
-        ),
-        tool(
-            "file_get",
-            "Download a file a person attached, like `file-get`.",
-            with(
-                props(
-                    json!({"file_id":{"type":"string","description":"The download ID from a file reference."}}),
-                ),
-                Value::Object(shared_flags()),
-            ),
-            &["file_id"],
-        ),
-        tool(
-            "discard_uploads",
-            "Discard unattached uploads, like `discard-uploads`.",
-            props(json!({"file_ids":{"type":"array","items":s(),"minItems":1}})),
-            &["file_ids"],
-        ),
-        tool(
-            "file_use",
-            "Report transfer or use of a file, like `file-use`.",
-            props(json!({
-                "item_id":item(),"entry_id":s(),"file_id":s(),
-                "transfer":{"enum":["transferred","not_transferred"]},"use":{"enum":["used","unusable"]},
-                "reason":s(),"op_id":op_id(),
-            })),
-            &["item_id", "entry_id", "file_id"],
-        ),
-        tool(
-            "message_get",
-            "Read a message and its files, like `message-get` (falls back to the account view for another sender's item).",
-            with(
-                props(json!({
-                    "item_id":item(),"message_id":s(),"sender":s(),
-                    "revision":{"type":"integer","minimum":1},
-                })),
-                Value::Object(shared_flags()),
-            ),
-            &[],
-        ),
-        tool(
-            "messages",
-            "List your sent messages, like `harklight-agent messages`.",
-            with(
-                props(json!({"session":uuid_arg(),"sender":s(),"message_id":s(),"page":s()})),
-                Value::Object(shared_flags()),
-            ),
-            &[],
-        ),
-        tool(
-            "message_entries",
-            "Page through a message's entries, like `message-entries`.",
-            with(
-                props(json!({
-                    "item_id":item(),"message_id":s(),"before":s(),"limit":{"type":"integer","minimum":1},
-                })),
-                Value::Object(shared_flags()),
-            ),
-            &[],
-        ),
-        tool(
-            "search",
-            "Search the account's messages, newest first, like `harklight-agent search`.",
-            props(json!({
-                "q":s(),"sender":s(),"message_id":s(),"state":s(),"session":uuid_arg(),
-                "limit":{"type":"integer","minimum":1},"page":s(),
-            })),
-            &[],
-        ),
-        tool(
-            "capabilities",
-            "What this Server supports, like `harklight-agent capabilities`.",
-            Map::new(),
-            &[],
-        ),
-        tool(
-            "groups",
-            "Groups you can send to, like `harklight-agent groups`.",
-            Map::new(),
-            &[],
-        ),
-        tool(
-            "focus",
-            "Which devices the person is looking at, like `harklight-agent focus`.",
-            Map::new(),
-            &[],
-        ),
-        tool(
-            "show",
-            "Show a message (or its Chat) on a device, like `harklight-agent show`.",
-            props(json!({
-                "item_id":item(),"chat":{"type":"boolean"},"device_id":s(),"device_name":s(),"op_id":op_id(),
-            })),
-            &["item_id"],
-        ),
-        tool(
-            "advisory_ack",
-            "Record advisory delivery, like `advisory-ack`.",
-            props(json!({"item_id":item(),"advisory_id":s(),"op_id":op_id()})),
-            &["item_id", "advisory_id"],
-        ),
-    ]
-}
-
-/// The `tools/list` result's tools.
-pub fn tool_list() -> Vec<Value> {
-    tools()
-        .into_iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name, "description": tool.description,
-                "inputSchema": {"type":"object","properties":tool.properties,"required":tool.required},
-            })
-        })
-        .collect()
+pub fn is_tool(name: &str) -> bool {
+    tool(name).is_some()
 }
 
 // ---- arguments ----
@@ -681,6 +319,15 @@ fn failure(run: &Run) -> ToolError {
         }
         return ToolError(Value::Object(body));
     }
+    // The journal's refusal of a used op_id with different arguments.
+    if stderr.contains("was already used with different content") {
+        let op_id = stderr
+            .split_whitespace()
+            .find(|word| Uuid::parse_str(word).is_ok());
+        return ToolError(json!({
+            "error":"operation_conflict","retryable":false,"op_id":op_id,"message":stderr,
+        }));
+    }
     let error = match run.code {
         Some(2) => "invalid_field",
         Some(5) => "unsupported",
@@ -798,12 +445,15 @@ impl Call<'_, '_> {
 }
 
 pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -> Result<Output> {
-    let tool = tools()
-        .into_iter()
-        .find(|tool| tool.name == name)
-        .expect("the dispatcher checks tool names");
+    let tool = tool(name).expect("the dispatcher checks tool names");
     let args = Args(arguments);
-    if let Some(missing) = tool.required.iter().find(|field| !args.given(field)) {
+    let required = tool["inputSchema"]["required"].as_array();
+    if let Some(missing) = required
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|field| !args.given(field))
+    {
         return Err(refuse(format!("{missing} is required"), missing));
     }
     let mut call = Call {
@@ -953,16 +603,10 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         }
         "messages" => {
             let a = &call.args;
-            for field in ["sender", "message_id"] {
-                if a.present(field) {
-                    return Err(unsupported(
-                        field,
-                        "harklight-agent messages has no filter for this; use search",
-                    ));
-                }
-            }
             let mut argv = Argv::new(&["messages"]);
             argv.field(a, "session", "--session")
+                .field(a, "sender", "--sender")
+                .field(a, "message_id", "--message-id")
                 .field(a, "page", "--page")
                 .scope(a);
             call.read(&argv)?.into()
@@ -979,20 +623,14 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         }
         "search" => {
             let a = &call.args;
-            for field in ["q", "limit"] {
-                if a.present(field) {
-                    return Err(unsupported(
-                        field,
-                        "harklight-agent search has no option for this",
-                    ));
-                }
-            }
             let mut argv = Argv::new(&["search"]);
             argv.field(a, "session", "--session")
                 .field(a, "sender", "--sender")
                 .field(a, "message_id", "--message-id")
                 .field(a, "state", "--state")
-                .field(a, "page", "--page");
+                .field(a, "page", "--page")
+                .field(a, "q", "--q")
+                .field(a, "limit", "--limit");
             call.read(&argv)?.into()
         }
         "capabilities" => call.read(&Argv::new(&["capabilities"]))?.into(),
@@ -1021,7 +659,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
 }
 
 /// `choices`: labels as `--choice`, or named `{id, label}` objects as a `--choices-json` file.
-fn choice_options(call: &mut Call<'_, '_>, argv: &mut Argv, named_allowed: bool) -> Result<()> {
+fn choice_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
     let Some(value) = call.args.get("choices") else {
         return Ok(());
     };
@@ -1029,12 +667,6 @@ fn choice_options(call: &mut Call<'_, '_>, argv: &mut Argv, named_allowed: bool)
         return Err(refuse("choices must be an array", "choices"));
     };
     if !choices.is_empty() && choices.iter().all(Value::is_object) {
-        if !named_allowed {
-            return Err(unsupported(
-                "choices",
-                "harklight-agent revise takes choice labels; give the whole content as message to use named choices",
-            ));
-        }
         let path = call.scratch.json("choices.json", value)?;
         argv.path("--choices-json", &path);
         return Ok(());
@@ -1055,8 +687,8 @@ fn choice_options(call: &mut Call<'_, '_>, argv: &mut Argv, named_allowed: bool)
 }
 
 /// The fields `send` and `revise` share.
-fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv, named_choices: bool) -> Result<()> {
-    choice_options(call, argv, named_choices)?;
+fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
+    choice_options(call, argv)?;
     let a = &call.args;
     argv.field(a, "body", "--body")
         .field(a, "kind", "--kind")
@@ -1081,14 +713,8 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv, named_choices: bool) 
 }
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
-    if call.args.given("file_ids") {
-        return Err(unsupported(
-            "file_ids",
-            "harklight-agent send attaches files itself; give them as files",
-        ));
-    }
     let mut argv = Argv::new(&["send"]);
-    field_options(call, &mut argv, true)?;
+    field_options(call, &mut argv)?;
     let paths = stage_files(&mut call.scratch, &call.args, "files")?;
     if let Some(ui) = call.args.get("answer_ui") {
         let path = call.scratch.json("answer-ui.json", ui)?;
@@ -1107,6 +733,7 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
         .field(a, "session", "--session")
         .each("--supersedes", a.strings("supersedes")?)
         .each("--person-id", a.strings("person_ids")?)
+        .each("--file-id", a.strings("file_ids")?)
         .field(a, "organization_id", "--organization")
         .field(a, "group_id", "--group-id")
         .field(a, "group_name", "--group-name")
@@ -1129,7 +756,7 @@ fn revise(call: &mut Call<'_, '_>) -> Result<Value> {
         let path = call.scratch.json("message.json", message)?;
         argv.path("--message-json", &path);
     } else {
-        field_options(call, &mut argv, false)?;
+        field_options(call, &mut argv)?;
         let title = match call.args.str("title") {
             Some(title) => title,
             None => current_title(call)?,

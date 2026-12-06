@@ -73,56 +73,45 @@ fn committed(operation: &str, response: Value) -> Run {
 }
 
 #[test]
-fn tool_list_matches_hosted_names_and_order() {
+fn tool_list_is_the_vendored_shared_definitions() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../vendor/harklight/mcp-tools.json")).unwrap();
+    assert_eq!(shared["schema"], "harklight-mcp-tools/1");
+    assert_eq!(tool_list(), shared["tools"].as_array().unwrap().as_slice());
     let names: Vec<_> = tool_list()
         .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, TOOL_NAMES);
-    for tool in tool_list() {
-        assert_eq!(tool["inputSchema"]["type"], "object");
-        assert!(tool["inputSchema"]["required"].is_array());
-        assert!(tool["description"].as_str().unwrap().contains("like `"));
-    }
-    let send = tool_list()
-        .into_iter()
-        .find(|tool| tool["name"] == "send")
-        .unwrap();
-    assert_eq!(send["inputSchema"]["required"], json!(["title"]));
-    for field in [
-        "title",
-        "type",
-        "body",
-        "kind",
-        "reply",
-        "choices",
-        "importance",
-        "clear_alarm",
-        "by_when",
-        "stake",
-        "default",
-        "choice_styles",
-        "answer_ui",
-        "progress",
-        "thread",
-        "display_name",
-        "sender",
-        "session",
-        "supersedes",
-        "person_ids",
-        "organization_id",
-        "group_id",
-        "group_name",
-        "decider_id",
-        "file_ids",
-        "files",
-        "op_id",
-    ] {
-        assert!(
-            send["inputSchema"]["properties"].get(field).is_some(),
-            "{field}"
-        );
-    }
+    assert_eq!(
+        names,
+        [
+            "send",
+            "progress",
+            "listen",
+            "read",
+            "reply",
+            "revise",
+            "retract",
+            "chat_close",
+            "lifecycle",
+            "result",
+            "session_end",
+            "receipt",
+            "file_upload",
+            "file_get",
+            "discard_uploads",
+            "file_use",
+            "message_get",
+            "messages",
+            "message_entries",
+            "search",
+            "capabilities",
+            "groups",
+            "focus",
+            "show",
+            "advisory_ack",
+        ]
+    );
 }
 
 #[test]
@@ -314,7 +303,7 @@ fn send_carries_progress_named_choices_answer_ui_and_recipients() {
 }
 
 #[test]
-fn missing_required_fields_and_cli_gaps_are_refused_before_running() {
+fn missing_required_fields_and_bad_inputs_are_refused_before_running() {
     let server = Server::new(Fake::default());
     let result = call(&server, "send", json!({"type":"fyi"}));
     assert_eq!(result["isError"], true);
@@ -322,16 +311,6 @@ fn missing_required_fields_and_cli_gaps_are_refused_before_running() {
         result["structuredContent"],
         json!({"error":"invalid_field","retryable":false,"message":"title is required","field":"title"})
     );
-    let result = call(
-        &server,
-        "send",
-        json!({"title":"x","type":"fyi","file_ids":["f"]}),
-    );
-    assert_eq!(result["structuredContent"]["error"], "unsupported");
-    let result = call(&server, "search", json!({"q":"x"}));
-    assert_eq!(result["structuredContent"]["field"], "q");
-    let result = call(&server, "messages", json!({"sender":"x"}));
-    assert_eq!(result["structuredContent"]["field"], "sender");
     let result = call(
         &server,
         "listen",
@@ -566,8 +545,8 @@ fn reads_pass_the_cli_result_through() {
         ),
         (
             "messages",
-            json!({"session":"s","page":"p","shared":true}),
-            "messages --session s --page p --shared",
+            json!({"session":"s","sender":"Coder","message_id":"m","page":"p","shared":true}),
+            "messages --session s --sender Coder --message-id m --page p --shared",
         ),
         (
             "message_entries",
@@ -576,8 +555,8 @@ fn reads_pass_the_cli_result_through() {
         ),
         (
             "search",
-            json!({"sender":"x","message_id":"m","state":"open","session":"s","page":"p"}),
-            "search --session s --sender x --message-id m --state open --page p",
+            json!({"q":"deploy","sender":"x","message_id":"m","state":"open","session":"s","limit":5,"page":"p"}),
+            "search --session s --sender x --message-id m --state open --page p --q deploy --limit 5",
         ),
         ("capabilities", json!({}), "capabilities"),
         ("groups", json!({}), "groups"),
@@ -809,4 +788,58 @@ mod cli_runner {
         assert!(run.cancelled);
         assert!(started.elapsed() < Duration::from_secs(5));
     }
+}
+
+#[test]
+fn send_file_ids_and_revise_named_choices_reach_the_cli() {
+    let server = Server::new(Fake::with(vec![
+        committed("send", json!({})),
+        committed("revise", json!({})),
+    ]));
+    call(
+        &server,
+        "send",
+        json!({"title":"Files","type":"fyi","file_ids":["up-1","up-2"]}),
+    );
+    call(
+        &server,
+        "revise",
+        json!({"item_id":"i","base_revision":1,"title":"T","choices":[{"id":"a","label":"A"}]}),
+    );
+    let argv: Vec<String> = server
+        .runner
+        .argv()
+        .iter()
+        .map(|argv| argv.join(" "))
+        .collect();
+    assert!(
+        argv[0].contains("--file-id up-1 --file-id up-2"),
+        "{}",
+        argv[0]
+    );
+    assert!(
+        argv[1].contains("--choices-json ")
+            && argv[1].contains(r#"<content:[{"id":"a","label":"A"}]>"#),
+        "{}",
+        argv[1]
+    );
+}
+
+#[test]
+fn a_used_op_id_with_other_arguments_is_an_operation_conflict() {
+    let server = Server::new(Fake::with(vec![Run {
+        stderr: "operation key 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4 was already used with different content\n".into(),
+        code: Some(1),
+        ..Run::default()
+    }]));
+    let result = call(
+        &server,
+        "lifecycle",
+        json!({"item_id":"i","action":"cleared","op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"}),
+    );
+    assert_eq!(result["structuredContent"]["error"], "operation_conflict");
+    assert_eq!(
+        result["structuredContent"]["op_id"],
+        "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"
+    );
 }

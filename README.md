@@ -88,8 +88,8 @@ so its messages show the same connection name.
 
 Each tool runs the matching `harklight-agent` command with the same identity, state
 directory and journal, so behaviour, refusals and `op_id` retries are the CLI's own.
-Tool names, arguments and results match Harklight Hosted's MCP, so a prompt or skill
-works the same against either. `listen` waits like `listen --next`, up to
+Tool names, descriptions, arguments and results are Harklight Hosted's MCP's, so a
+prompt or skill works the same against either. `listen` waits like `listen --next`, up to
 `timeout_seconds` (default 60), and returns the changes it received with
 `timed_out`; call it again to keep waiting. A message's sender defaults to the
 desktop agent's own name; give `sender` to choose another.
@@ -116,10 +116,9 @@ Restart the desktop app after changing its configuration.
 
 Shared and group activity starts from a pending baseline on the first `read` or
 `listen`; pass the returned `rev` as `after` with its `continuation` on later reads.
-A few Hosted arguments have no CLI option yet and are refused as `unsupported`:
-`file_ids` on `send` (give `files`), `sender` and `message_id` on `messages`
-(use `search`), and `q` and `limit` on `search`. `file_get` returns the file's bytes
-as MCP content.
+`tools/list` serves `vendor/harklight/mcp-tools.json`, the shared tool
+definitions copied from the Server at `vendor/harklight/server-ref`; CI checks the
+copy. `file_get` returns the file's bytes as MCP content.
 
 ## Install
 

@@ -25,7 +25,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
-pub use tools::{TOOL_NAMES, tool_list};
+pub use tools::tool_list;
 
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -256,7 +256,7 @@ impl<R: Runner> Server<R> {
                     .cloned()
                     .unwrap_or_else(|| json!({}));
                 return match (name, arguments) {
-                    (Some(name), Value::Object(arguments)) if TOOL_NAMES.contains(&name) => {
+                    (Some(name), Value::Object(arguments)) if tools::is_tool(name) => {
                         let token = params
                             .get("_meta")
                             .and_then(|meta| meta.get("progressToken"))

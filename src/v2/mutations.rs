@@ -1,11 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
     commands::{
-        MessageFieldOptions, ProgressReport, progress_content, revised_message_with_fields,
+        MessageFieldOptions, ProgressReport, progress_content, read_named_choices,
+        revised_message_with_fields,
     },
     files,
     journal::{
@@ -218,6 +219,8 @@ pub struct InteractiveRevision<'a> {
     pub body: Option<&'a str>,
     pub choices: &'a [String],
     pub clear_choices: bool,
+    /// Named `{id, label}` choices from a JSON file, replacing the current choices.
+    pub choices_json: Option<&'a Path>,
     pub fields: &'a MessageFieldOptions,
     pub file_ids: Option<&'a [String]>,
     pub files: &'a [PathBuf],
@@ -244,6 +247,12 @@ pub fn revise_interactive(
             "Alarm is available only on individual messages.",
         ));
     }
+    let mut fields = revision.fields.clone();
+    if let Some(path) = revision.choices_json {
+        fields.named_choices_ui = Some(
+            read_named_choices(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
+        );
+    }
     let snapshot = client
         .message(revision.item_id)
         .map_err(|error| read_failure("revise", error))?;
@@ -259,7 +268,7 @@ pub fn revise_interactive(
         revision.body,
         revision.choices,
         revision.clear_choices,
-        revision.fields,
+        &fields,
     )
     .map_err(|error| WriteFailure::local_refusal(error.message))?;
     for warning in warnings {
