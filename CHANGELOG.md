@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.2.16
+
+- `harklight-agent mcp` runs a local MCP server over stdio, so desktop agents
+  such as Claude Desktop and Cursor can use Harklight through this computer's
+  Agent connection, with a self-hosted Server or with Hosted. Its tools are the
+  same as Hosted's MCP connector and do exactly what the matching CLI commands
+  do. Add `{"mcpServers": {"harklight": {"command": "<path to harklight-agent>",
+  "args": ["mcp"]}}}` to the desktop agent's MCP configuration.
+- New options: `send --file-id` attaches uploads from `file-upload`,
+  `send --clear-alarm`, `messages --sender` and `--message-id`, `search --q` and
+  `--limit`, `revise --choices-json`, `file-get --shared`/`--groups`, and
+  `file-upload --content-type`.
+- The installed Harklight skill says registration gives an agent read and
+  answer access.
+
+Compatibility: protocol 0.2. Works with every supported Server. With a Server
+that reports the connection's name, the MCP uses it as the default sender
+label; otherwise it uses the desktop agent's name.
+
 ## 0.2.15
 
 - Setup no longer asks for or reads sender IDs. The connection is approved by
