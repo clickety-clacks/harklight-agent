@@ -7,13 +7,14 @@
   selections, or no comment), `seen`, `bulk-seen`, `dismiss` for Progress,
   `person-reply`, and `item-get` (an item with its entries, by item ID or by
   sender and message ID). Matching MCP tools: inbox, answer, seen, bulk_seen,
-  dismiss, person_reply and item_get. Hosted's MCP has the same tools.
+  dismiss, person_reply and item_get, from the tool definitions shared with
+  Hosted's MCP.
   `search` covers the person's whole account. This replaces the Server's bundled
   `harklight agent` commands: `search`, `get` is now `item-get`, and
   `answer`/`respond` is now `answer`.
 - When a person's Chat reaches the agent after the message closed, `listen`,
   `read`, `message-entries` and the MCP tools say so, and say how many minutes
-  are left before Chat closes. JSON output carries `chat_window` and `notice`.
+  were left before Chat closes when the person wrote. JSON output carries `chat_window` and `notice`.
 - The installed Harklight skill explains how to wake Claude Code, Codex and
   Antigravity when a reply arrives.
 
