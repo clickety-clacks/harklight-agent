@@ -741,7 +741,7 @@ mod cli_runner {
 
     #[test]
     fn stops_an_idle_listener_at_its_deadline() {
-        let runner = shell(r#"echo '{"kind":"caught_up","rev":3}'; sleep 30"#);
+        let runner = shell(r#"echo '{"kind":"caught_up","rev":3}'; sleep 30; true"#);
         let started = Instant::now();
         let run = wait(&runner, Some(Duration::from_millis(300)));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -774,7 +774,7 @@ mod cli_runner {
 
     #[test]
     fn cancellation_stops_the_command() {
-        let runner = shell("sleep 30");
+        let runner = shell("sleep 30; true");
         let cancel = AtomicBool::new(true);
         let started = Instant::now();
         let run = runner.run(

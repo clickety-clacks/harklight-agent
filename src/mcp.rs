@@ -110,11 +110,19 @@ impl Runner for CliRunner {
                 }
             }
         });
-        let errors = thread::spawn(move || {
+        let (error_text, errors) = mpsc::channel();
+        thread::spawn(move || {
             let mut text = String::new();
             let _ = BufReader::new(stderr).read_to_string(&mut text);
-            text
+            let _ = error_text.send(text);
         });
+        let record = |run: &mut Run, caught_up: &mut bool, changed: &mut bool, line: String| {
+            if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                *changed |= is_change(&value);
+                *caught_up |= value["kind"] == "caught_up";
+                run.stdout.push(value);
+            }
+        };
 
         let started = Instant::now();
         let mut beat = started;
@@ -123,17 +131,21 @@ impl Runner for CliRunner {
         loop {
             match received.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
-                    if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                        changed |= is_change(&value);
-                        caught_up |= value["kind"] == "caught_up";
-                        run.stdout.push(value);
-                    }
+                    record(&mut run, &mut caught_up, &mut changed, line);
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             if killed {
+                // A process the command started can keep its output open after
+                // the command itself has stopped; don't wait for it.
+                if let Ok(Some(_)) = child.try_wait() {
+                    while let Ok(line) = received.try_recv() {
+                        record(&mut run, &mut caught_up, &mut changed, line);
+                    }
+                    break;
+                }
                 continue;
             }
             if wait.cancel.load(Ordering::SeqCst) {
@@ -155,8 +167,14 @@ impl Runner for CliRunner {
             }
         }
         run.code = child.wait().ok().and_then(|status| status.code());
-        let _ = reader.join();
-        run.stderr = errors.join().unwrap_or_default();
+        if killed {
+            run.stderr = errors
+                .recv_timeout(Duration::from_millis(500))
+                .unwrap_or_default();
+        } else {
+            let _ = reader.join();
+            run.stderr = errors.recv().unwrap_or_default();
+        }
         if killed && !run.timed_out && !run.cancelled {
             run.stderr
                 .push_str("\nlisten: stopped after timeout_seconds before catching up");
