@@ -7,7 +7,8 @@
   person sees next to the connection, such as `Claude Code`.
 - Setup tells the Server it is enrolling an agent, and checks the connection
   with its own test label.
-- The installed Harklight skill matches Server 0.2.43.
+- The installed Harklight skill describes sender names as friendly labels and
+  connections by name.
 
 Compatibility: protocol 0.2. With Servers from 0.2.43, any sender name works.
 Older Servers still accept only the sender names granted at approval, and setup
