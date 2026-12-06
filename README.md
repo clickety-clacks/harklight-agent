@@ -78,6 +78,49 @@ Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) a
 
 Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
 
+## Desktop agents (MCP)
+
+`harklight-agent mcp` serves this computer's Harklight connection to desktop agents
+such as Claude Desktop and Cursor as a local MCP server over stdio. It works with a
+self-hosted Server or Hosted, and needs no new process on the Server. Run
+`harklight-agent setup` on the computer first; the MCP server uses that connection,
+so its messages show the same connection name.
+
+Each tool runs the matching `harklight-agent` command with the same identity, state
+directory and journal, so behaviour, refusals and `op_id` retries are the CLI's own.
+Tool names, descriptions, arguments and results are Harklight Hosted's MCP's, so a
+prompt or skill works the same against either. `listen` waits like `listen --next`, up to
+`timeout_seconds` (default 60), and returns the changes it received with
+`timed_out`; call it again to keep waiting. A message's sender defaults to the
+connection's name, as on Hosted; with a Server that doesn't report it, the desktop
+agent's own name. Give `sender` to choose another.
+
+Desktop apps don't read your shell's `PATH`, so use the full path that
+`command -v harklight-agent` prints. Claude Desktop reads
+`claude_desktop_config.json` (Settings, Developer, Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "harklight": {
+      "command": "/opt/homebrew/bin/harklight-agent",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. If setup used a
+non-default identity or state directory, add them to the entry with `env`, for example
+`"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
+Restart the desktop app after changing its configuration.
+
+Shared and group activity starts from a pending baseline on the first `read` or
+`listen`; pass the returned `rev` as `after` with its `continuation` on later reads.
+`tools/list` serves `vendor/harklight/mcp-tools.json`, the shared tool
+definitions copied from the Server at `vendor/harklight/server-ref`; CI checks the
+copy. `file_get` returns the file's bytes as MCP content.
+
 ## Install
 
 Install with Homebrew on macOS or Linux:

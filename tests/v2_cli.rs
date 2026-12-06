@@ -2753,3 +2753,277 @@ fn progress_prepare_preserves_metadata_across_legacy_argv_with_same_operation() 
     assert!(!outputs[0]["session_handle"].is_null());
     assert!(server.requests().is_empty());
 }
+
+struct McpClient {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl McpClient {
+    fn start(fixture: &CliFixture) -> Self {
+        use std::process::Stdio;
+        let mut child = fixture
+            .command()
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn exchange(&mut self, frame: Value) -> Value {
+        use std::io::{BufRead, Write};
+        writeln!(self.stdin, "{frame}").unwrap();
+        self.stdin.flush().unwrap();
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn finish(self) {
+        let Self {
+            mut child, stdin, ..
+        } = self;
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn mcp_send_stages_inline_files_and_returns_the_hosted_result() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        let line = request.line.trim_end();
+        if line == "GET /v2/me HTTP/1.1" {
+            return Some(FixtureResponse::json(
+                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"},
+                       "principal":{"connection_name":"Work laptop"}}),
+            ));
+        }
+        if line.starts_with("POST /v2/files") {
+            assert_eq!(request.body, b"hello");
+            return Some(FixtureResponse::json(json!({
+                "file_id":"up-1","name":"note.txt","size":5,
+                "sha256":hex::encode(Sha256::digest(b"hello")),
+            })));
+        }
+        assert!(line.starts_with("POST /v2/agent/messages"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        // The default sender is the connection's name from /v2/me.
+        assert_eq!(body["sender"], "Work laptop");
+        assert_eq!(body["file_ids"], json!(["up-1"]));
+        assert_eq!(body["message"]["title"], "Notes");
+        Some(FixtureResponse::json(json!({"rev":1,"message":{
+            "rev":1,"item_id":"item-1","sender":body["sender"],"revision":1,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let mut mcp = McpClient::start(&fixture);
+    mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Desk agent","version":"1"}}}));
+    let op_id = Uuid::new_v4().to_string();
+    let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+        "name":"send","arguments":{"title":"Notes","type":"fyi","op_id":op_id,
+            "files":[{"name":"note.txt","content_base64":"aGVsbG8="}]}}});
+    let result = mcp.exchange(call.clone());
+    assert_eq!(result["result"].get("isError"), None, "{result}");
+    let output = &result["result"]["structuredContent"];
+    assert_eq!(output["op_id"], op_id.as_str());
+    assert_eq!(output["message"]["item_id"], "item-1");
+    // The identical call with the same op_id is the CLI's retry, not a conflict.
+    let again = mcp.exchange(call);
+    assert_eq!(again["result"].get("isError"), None, "{again}");
+    assert_eq!(
+        again["result"]["structuredContent"]["op_id"],
+        op_id.as_str()
+    );
+    mcp.finish();
+}
+
+#[test]
+fn mcp_serves_cli_commands_as_hosted_tools_over_stdio() {
+    let (server, identity) = SlowServer::mutual_tls(
+        r#"{"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}}"#,
+    );
+    let fixture = CliFixture::new(&server, identity);
+    let mut mcp = McpClient::start(&fixture);
+    let mut exchange = |frame: Value| mcp.exchange(frame);
+
+    let init = exchange(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "harklight");
+    let tools = exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 25);
+    let result = exchange(
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+        "name":"message_get","arguments":{"item_id":"opaque/item","revision":2}}}),
+    );
+    assert_eq!(result["id"], 3);
+    assert_eq!(result["result"].get("isError"), None, "{result}");
+    assert_eq!(
+        result["result"]["structuredContent"]["revision"]["request_revision"],
+        2
+    );
+    assert_eq!(
+        server.request_line().trim_end(),
+        "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
+    );
+
+    mcp.finish();
+}
+
+#[test]
+fn search_and_messages_pass_text_limit_sender_and_message_filters() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+        account_search_response(json!({"rev":3,"items":[]})),
+        test_tls::FixtureResponse::json(json!({"rev":3,"messages":[]})),
+    ]);
+    let fixture = CliFixture::new(&server, identity);
+    let output = fixture.run(&["search", "--q", "deploy now", "--limit", "5"]);
+    assert!(output.status.success(), "{output:?}");
+    let output = fixture.run(&["messages", "--sender", "Coder", "--message-id", "m-1"]);
+    assert!(output.status.success(), "{output:?}");
+    let requests = server.requests();
+    assert_eq!(
+        requests[0].line.trim_end(),
+        "GET /v2/search?q=deploy+now&limit=5 HTTP/1.1"
+    );
+    assert_eq!(
+        requests[1].line.trim_end(),
+        "GET /v2/agent/messages?sender=Coder&legacy_message_id=m-1 HTTP/1.1"
+    );
+}
+
+#[test]
+fn send_attaches_existing_uploads_before_its_own_files() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        let line = request.line.trim_end();
+        if line.starts_with("POST /v2/files") {
+            return Some(FixtureResponse::json(json!({
+                "file_id":"staged-1","name":"a.txt","size":2,
+                "sha256":hex::encode(Sha256::digest(b"hi")),
+            })));
+        }
+        assert!(line.starts_with("POST /v2/agent/messages"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["file_ids"], json!(["up-1", "staged-1"]));
+        Some(FixtureResponse::json(json!({"rev":1,"message":{
+            "rev":1,"item_id":"item","sender":body["sender"],"revision":1,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let file = fixture.0.join("a.txt");
+    fs::write(&file, "hi").unwrap();
+    let output = fixture.run(&[
+        "send",
+        "--sender-id",
+        "app:test",
+        "--type",
+        "fyi",
+        "--title",
+        "Files",
+        "--file-id",
+        "up-1",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn revise_replaces_choices_with_named_choices() {
+    use test_tls::FixtureResponse;
+
+    let current = json!({
+        "title":"Pick","created_at":1,"message_type":"request",
+        "answer_ui":{"schema":"attention-client.actions/1","actions":[
+            {"id":"choice-1","label":"Old","kind":"value","value":"Old"}]},
+    });
+    let (server, identity) = SlowServer::mutual_tls_respond_to(move |request| {
+        let line = request.line.trim_end();
+        if line.starts_with("GET ") {
+            return Some(FixtureResponse::json(json!({"rev":1,"message":{
+                "rev":1,"item_id":"item","sender":"app:test","revision":1,
+                "message":current,"seen":false,"files":[],
+            }})));
+        }
+        assert!(line.starts_with("PUT /v2/agent/messages/item"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(
+            body["message"]["answer_ui"]["actions"],
+            json!([
+                {"id":"ship","label":"Ship it","kind":"value","value":"ship"},
+                {"id":"reply","label":"Reply","kind":"text"},
+            ])
+        );
+        Some(FixtureResponse::json(json!({"rev":2,"message":{
+            "rev":2,"item_id":"item","sender":"app:test","revision":2,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let choices = fixture.0.join("choices.json");
+    fs::write(&choices, r#"[{"id":"ship","label":"Ship it"}]"#).unwrap();
+    let output = fixture.run(&[
+        "revise",
+        "--item-id",
+        "item",
+        "--base-revision",
+        "1",
+        "--title",
+        "Pick",
+        "--choices-json",
+        choices.to_str().unwrap(),
+        "--reply",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn file_upload_sends_the_given_content_type() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        if request.line.starts_with("GET ") {
+            return Some(FixtureResponse::json(
+                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"}}),
+            ));
+        }
+        let content_type = request
+            .headers
+            .iter()
+            .find(|(name, _)| name == "content-type")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(content_type, Some("image/png"));
+        Some(FixtureResponse::json(json!({
+            "file_id":"up-1","name":"a.png","size":2,
+            "sha256":hex::encode(Sha256::digest(b"hi")),
+        })))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let file = fixture.0.join("a.png");
+    fs::write(&file, "hi").unwrap();
+    let output = fixture.run(&[
+        "file-upload",
+        "--file",
+        file.to_str().unwrap(),
+        "--content-type",
+        "image/png",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}

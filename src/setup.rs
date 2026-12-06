@@ -290,6 +290,7 @@ fn send_test_question(
             supersedes: &[],
             supersedes_local: &[],
             files: &[],
+            file_ids: &[],
             fields: &MessageFieldOptions {
                 message_type: Some("request".into()),
                 reply: true,

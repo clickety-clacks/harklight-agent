@@ -389,13 +389,17 @@ pub fn upload_file(
     client: &AgentClient,
     journal: &mut JournalStore,
     file: &Path,
+    content_type: Option<&str>,
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
     let op_id = operation_key(op_id)?;
     let lock = journal.lock_operation(op_id)?;
     let paths = [file.to_owned()];
     let manifest = files::identify(&paths).map_err(WriteFailure::local)?;
-    let request = json!({"files":manifest});
+    let mut request = json!({"files":manifest});
+    if let Some(content_type) = content_type {
+        request["content_type"] = content_type.into();
+    }
     if let Some(operation) = journal.operation(op_id)? {
         if operation.protocol_v2 && operation.kind == "file-upload" && operation.request == request
         {
@@ -406,7 +410,9 @@ pub fn upload_file(
 
     let cap = upload_cap(client, "file-upload")?;
     let staging = journal.upload_staging_directory(Uuid::nil(), op_id);
-    let uploads = files::stage_v2_uploads(&paths, &staging, cap).map_err(WriteFailure::local)?;
+    let mut uploads =
+        files::stage_v2_uploads(&paths, &staging, cap).map_err(WriteFailure::local)?;
+    uploads[0].content_type = content_type.map(str::to_owned);
     let upload = &uploads[0];
     if upload.sha256 != manifest[0].sha256 || upload.size_bytes != manifest[0].size_bytes {
         files::cleanup_staged_uploads(&uploads);
@@ -625,7 +631,13 @@ fn deliver_operation(
             }
         })?;
         journal.mark_operation_unknown(key)?;
-        return match client.upload_file(key, path, &upload.name, upload.size_bytes) {
+        return match client.upload_file(
+            key,
+            path,
+            &upload.name,
+            upload.size_bytes,
+            upload.content_type.as_deref(),
+        ) {
             Ok(response)
                 if response["file_id"]
                     .as_str()

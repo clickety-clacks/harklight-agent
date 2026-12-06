@@ -1,0 +1,446 @@
+//! `harklight-agent mcp`: this computer's Agent CLI connection as an MCP server
+//! over stdio, for desktop agents that launch local MCP servers.
+//!
+//! Each tool runs the matching CLI command in this same binary, with the same
+//! identity, state directory and journal, and translates its JSON output into
+//! the result shape of Hosted's MCP tools. Behaviour, refusals, idempotency
+//! (`op_id`) and file handling are the CLI's own.
+
+mod tools;
+
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Map, Value, json};
+
+pub use tools::tool_list;
+
+/// Protocol versions this server speaks, newest first.
+pub const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "Harklight reaches the person who connected you. send asks or informs them; listen waits for their answer or Chat and returns it. Call listen again to keep waiting.";
+
+/// How often a waiting `listen` reports progress when the client gave a token.
+const HEARTBEAT: Duration = Duration::from_secs(10);
+/// How long a `listen` may run past its deadline while the CLI is still
+/// catching up (for example while it retries an unreachable Server).
+const CATCH_UP_GRACE: Duration = Duration::from_secs(30);
+
+/// What a CLI run printed and how it ended.
+#[derive(Debug, Default)]
+pub struct Run {
+    /// JSON lines printed on stdout, in order.
+    pub stdout: Vec<Value>,
+    pub stderr: String,
+    /// Exit code; `None` when the process ended by a signal (including our kill).
+    pub code: Option<i32>,
+    /// The wait reached its deadline with no change and the CLI was stopped.
+    pub timed_out: bool,
+    pub cancelled: bool,
+}
+
+/// Bounds on one CLI run.
+pub struct Wait<'a> {
+    /// For `listen --next`: stop the CLI once this passes, if it has caught up
+    /// and printed no change.
+    pub timeout: Option<Duration>,
+    pub cancel: &'a AtomicBool,
+    pub heartbeat: &'a (dyn Fn() + Sync),
+}
+
+pub trait Runner: Sync {
+    fn run(&self, args: &[OsString], wait: &Wait<'_>) -> Run;
+}
+
+/// Runs this binary's own CLI commands with the `mcp` command's global options.
+pub struct CliRunner {
+    exe: PathBuf,
+    global: Vec<OsString>,
+}
+
+impl CliRunner {
+    pub fn new(exe: PathBuf, global: Vec<OsString>) -> Self {
+        Self { exe, global }
+    }
+}
+
+fn is_change(value: &Value) -> bool {
+    value.get("rev").is_some() && value.get("data").is_some() && value["kind"] != "focus"
+}
+
+impl Runner for CliRunner {
+    fn run(&self, args: &[OsString], wait: &Wait<'_>) -> Run {
+        let mut child = match Command::new(&self.exe)
+            .args(&self.global)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                return Run {
+                    stderr: format!("could not start harklight-agent: {error}"),
+                    code: Some(1),
+                    ..Run::default()
+                };
+            }
+        };
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let (lines, received) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if lines.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let (error_text, errors) = mpsc::channel();
+        thread::spawn(move || {
+            let mut text = String::new();
+            let _ = BufReader::new(stderr).read_to_string(&mut text);
+            let _ = error_text.send(text);
+        });
+        let record = |run: &mut Run, caught_up: &mut bool, changed: &mut bool, line: String| {
+            if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                *changed |= is_change(&value);
+                *caught_up |= value["kind"] == "caught_up";
+                run.stdout.push(value);
+            }
+        };
+
+        let started = Instant::now();
+        let mut beat = started;
+        let mut run = Run::default();
+        let (mut caught_up, mut changed, mut killed) = (false, false, false);
+        loop {
+            match received.recv_timeout(Duration::from_millis(200)) {
+                Ok(line) => {
+                    record(&mut run, &mut caught_up, &mut changed, line);
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if killed {
+                // A process the command started can keep its output open after
+                // the command itself has stopped; don't wait for it.
+                if let Ok(Some(_)) = child.try_wait() {
+                    while let Ok(line) = received.try_recv() {
+                        record(&mut run, &mut caught_up, &mut changed, line);
+                    }
+                    break;
+                }
+                continue;
+            }
+            if wait.cancel.load(Ordering::SeqCst) {
+                run.cancelled = true;
+                killed = child.kill().is_ok();
+            } else if let Some(timeout) = wait.timeout {
+                let elapsed = started.elapsed();
+                if !changed
+                    && elapsed >= timeout
+                    && (caught_up || elapsed >= timeout + CATCH_UP_GRACE)
+                {
+                    run.timed_out = caught_up;
+                    killed = child.kill().is_ok();
+                }
+            }
+            if beat.elapsed() >= HEARTBEAT {
+                beat = Instant::now();
+                (wait.heartbeat)();
+            }
+        }
+        run.code = child.wait().ok().and_then(|status| status.code());
+        if killed {
+            run.stderr = errors
+                .recv_timeout(Duration::from_millis(500))
+                .unwrap_or_default();
+        } else {
+            let _ = reader.join();
+            run.stderr = errors.recv().unwrap_or_default();
+        }
+        if killed && !run.timed_out && !run.cancelled {
+            run.stderr
+                .push_str("\nlisten: stopped after timeout_seconds before catching up");
+        }
+        run
+    }
+}
+
+/// Reads this computer's connection name (`GET /v2/me` `principal.connection_name`).
+/// `Err` when it couldn't be read; `Ok(None)` when the Server doesn't report it.
+pub type ConnectionName = Box<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
+
+/// The MCP server: protocol handling over a CLI runner.
+pub struct Server<R: Runner> {
+    runner: R,
+    /// The default sender label is the connection's name, as on Hosted.
+    connection_name: ConnectionName,
+    /// The connection name once a read succeeded, including "not reported".
+    known_connection_name: OnceLock<Option<String>>,
+    /// The client's name from `initialize`, for Servers that don't report
+    /// the connection name.
+    client_name: Mutex<Option<String>>,
+}
+
+/// What to do with one incoming frame.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    Reply(Value),
+    Call {
+        id: Value,
+        name: String,
+        arguments: Map<String, Value>,
+        progress_token: Option<Value>,
+    },
+    Cancel(Value),
+    Ignore,
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+impl<R: Runner> Server<R> {
+    pub fn new(runner: R, connection_name: ConnectionName) -> Self {
+        Self {
+            runner,
+            connection_name,
+            known_connection_name: OnceLock::new(),
+            client_name: Mutex::new(None),
+        }
+    }
+
+    /// The connection's name, read once; then the desktop client's name.
+    fn default_sender(&self) -> String {
+        let known = match self.known_connection_name.get() {
+            Some(known) => known.clone(),
+            // A failed read isn't kept, so the next send asks again.
+            None => (self.connection_name)()
+                .ok()
+                .map(|name| self.known_connection_name.get_or_init(|| name).clone())
+                .unwrap_or_default(),
+        };
+        known
+            .or_else(|| self.client_name.lock().unwrap().clone())
+            .unwrap_or_else(|| "Desktop agent".to_owned())
+    }
+
+    pub fn handle(&self, frame: Value) -> Action {
+        let Some(frame) = frame.as_object() else {
+            return Action::Reply(rpc_error(Value::Null, -32600, "Invalid request"));
+        };
+        if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Action::Reply(rpc_error(Value::Null, -32600, "Invalid request"));
+        }
+        let Some(method) = frame.get("method").and_then(Value::as_str) else {
+            // A response to a request we never send.
+            return Action::Ignore;
+        };
+        let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
+        let Some(id) = frame.get("id").cloned() else {
+            if method == "notifications/cancelled" {
+                if let Some(request) = params.get("requestId") {
+                    return Action::Cancel(request.clone());
+                }
+            }
+            return Action::Ignore;
+        };
+        if !(id.is_string() || id.is_number()) {
+            return Action::Reply(rpc_error(Value::Null, -32600, "Invalid request"));
+        }
+        let Some(params) = params.as_object() else {
+            return Action::Reply(rpc_error(id, -32602, "Invalid parameters"));
+        };
+        let result = match method {
+            "initialize" => {
+                let client = &params.get("clientInfo").cloned().unwrap_or_default();
+                let name = [&client["title"], &client["name"]]
+                    .into_iter()
+                    .filter_map(Value::as_str)
+                    .find(|name| !name.trim().is_empty());
+                *self.client_name.lock().unwrap() = name.map(str::to_owned);
+                let requested = params.get("protocolVersion").and_then(Value::as_str);
+                let version = requested
+                    .filter(|version| PROTOCOLS.contains(version))
+                    .unwrap_or(PROTOCOLS[0]);
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {
+                        "name": "harklight", "title": "Harklight",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "instructions": INSTRUCTIONS,
+                })
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": tool_list()}),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str);
+                let arguments = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                return match (name, arguments) {
+                    (Some(name), Value::Object(arguments)) if tools::is_tool(name) => {
+                        let token = params
+                            .get("_meta")
+                            .and_then(|meta| meta.get("progressToken"))
+                            .filter(|token| token.is_string() || token.is_number())
+                            .cloned();
+                        Action::Call {
+                            id,
+                            name: name.to_owned(),
+                            arguments,
+                            progress_token: token,
+                        }
+                    }
+                    _ => Action::Reply(rpc_error(id, -32602, "Invalid tool arguments")),
+                };
+            }
+            _ => return Action::Reply(rpc_error(id, -32601, "Method not found")),
+        };
+        Action::Reply(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+
+    /// Run one tool and return its MCP CallToolResult.
+    pub fn call_tool(
+        &self,
+        name: &str,
+        arguments: &Map<String, Value>,
+        cancel: &AtomicBool,
+        heartbeat: &(dyn Fn() + Sync),
+    ) -> Value {
+        let given = arguments
+            .get("sender")
+            .and_then(Value::as_str)
+            .is_some_and(|sender| !sender.is_empty());
+        let sender = if name == "send" && !given {
+            self.default_sender()
+        } else {
+            String::new()
+        };
+        let context = tools::Context {
+            runner: &self.runner,
+            sender: &sender,
+            cancel,
+            heartbeat,
+        };
+        match tools::call(&context, name, arguments) {
+            Ok(tools::Output { structured, extra }) => {
+                let mut content = vec![json!({"type":"text","text":structured.to_string()})];
+                content.extend(extra);
+                json!({"structuredContent": structured, "content": content})
+            }
+            Err(tools::ToolError(body)) => json!({
+                "isError": true, "structuredContent": body,
+                "content": [{"type":"text","text":body.to_string()}],
+            }),
+        }
+    }
+}
+
+type Out = Arc<Mutex<io::Stdout>>;
+
+fn write_frame(out: &Out, frame: &Value) {
+    let mut out = out.lock().unwrap();
+    let _ = writeln!(out, "{frame}").and_then(|()| out.flush());
+}
+
+fn request_key(id: &Value) -> String {
+    id.to_string()
+}
+
+/// Serve MCP on stdin and stdout until stdin closes. Returns the exit code.
+pub fn serve<R: Runner + Send + 'static>(runner: R, connection_name: ConnectionName) -> i32 {
+    let server = Arc::new(Server::new(runner, connection_name));
+    let out: Out = Arc::new(Mutex::new(io::stdout()));
+    let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
+    let mut calls = Vec::new();
+
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let frame = match serde_json::from_str::<Value>(&line) {
+            Ok(frame) => frame,
+            Err(_) => {
+                write_frame(&out, &rpc_error(Value::Null, -32700, "Parse error"));
+                continue;
+            }
+        };
+        match server.handle(frame) {
+            Action::Reply(reply) => write_frame(&out, &reply),
+            Action::Ignore => {}
+            Action::Cancel(id) => {
+                if let Some(flag) = inflight.lock().unwrap().get(&request_key(&id)) {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            Action::Call {
+                id,
+                name,
+                arguments,
+                progress_token,
+            } => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                inflight
+                    .lock()
+                    .unwrap()
+                    .insert(request_key(&id), cancel.clone());
+                let (server, out, inflight) = (server.clone(), out.clone(), inflight.clone());
+                calls.push(thread::spawn(move || {
+                    let beats = std::sync::atomic::AtomicU64::new(0);
+                    let heartbeat = || {
+                        if let Some(token) = &progress_token {
+                            let progress = beats.fetch_add(1, Ordering::SeqCst) + 1;
+                            write_frame(
+                                &out,
+                                &json!({"jsonrpc":"2.0","method":"notifications/progress","params":{
+                                    "progressToken":token,"progress":progress,
+                                    "message":"Waiting for the person",
+                                }}),
+                            );
+                        }
+                    };
+                    let result = server.call_tool(&name, &arguments, &cancel, &heartbeat);
+                    inflight.lock().unwrap().remove(&request_key(&id));
+                    if !cancel.load(Ordering::SeqCst) {
+                        write_frame(&out, &json!({"jsonrpc":"2.0","id":id,"result":result}));
+                    }
+                }));
+                calls.retain(|call| !call.is_finished());
+            }
+        }
+    }
+
+    // The client closed stdin: stop any running command, then exit.
+    for flag in inflight.lock().unwrap().values() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    for call in calls {
+        let _ = call.join();
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests;

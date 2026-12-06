@@ -226,6 +226,7 @@ mod tests {
             upload_cap_bytes_per_file: None,
             upload_id: Some(Uuid::new_v4().to_string()),
             upload_key: None,
+            content_type: None,
         };
         let original = json!({"sender":"app:test","session":session,
             "message":{"sender_id":"app:test","message_id":"progress","message_type":"fyi","progress":{}},

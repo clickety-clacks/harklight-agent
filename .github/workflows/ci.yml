@@ -67,6 +67,8 @@ jobs:
         run: |
           bash server-skill-source/scripts/build-skills.sh "$RUNNER_TEMP/server-skills"
           cmp vendor/harklight/SKILL.md "$RUNNER_TEMP/server-skills/harklight/SKILL.md"
+      - name: Verify vendored MCP tool definitions
+        run: cmp vendor/harklight/mcp-tools.json server-skill-source/docs/mcp-tools.json
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --locked

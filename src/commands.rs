@@ -1112,6 +1112,28 @@ pub(crate) fn revised_message_with_fields(
     let message_type = revise_message_type(current, fields)?;
     validate_message_kind(fields)?;
     validate_revision_controls(message_type, choices, clear_choices, fields)?;
+    let named = fields.named_choices_ui.as_ref();
+    if named.is_some() && clear_choices {
+        return Err(CommandError::new(
+            "use either --choices-json or --clear-choices, not both",
+            EXIT_REFUSED,
+        ));
+    }
+    if named.is_some() && message_type == Some(MessageType::Fyi) {
+        return Err(CommandError::new(
+            "--type fyi carries only the Seen acknowledgment: remove --choices-json, or revise as --type request",
+            EXIT_REFUSED,
+        ));
+    }
+    let named_answer_ui = |named: &Value| {
+        let mut descriptor = named.clone();
+        if fields.reply {
+            if let Some(actions) = descriptor["actions"].as_array_mut() {
+                actions.push(text_reply_action());
+            }
+        }
+        descriptor
+    };
 
     let answer_ui = match message_type {
         Some(MessageType::Fyi) => {
@@ -1124,6 +1146,8 @@ pub(crate) fn revised_message_with_fields(
         Some(MessageType::Request) => {
             if clear_choices {
                 text_reply_answer_ui()
+            } else if let Some(named) = named {
+                named_answer_ui(named)
             } else if !choices.is_empty() {
                 choices_answer_ui_with_reply(choices, fields.reply)?
             } else if fields.reply {
@@ -1133,10 +1157,11 @@ pub(crate) fn revised_message_with_fields(
             }
         }
         None if clear_choices => text_reply_answer_ui(),
+        None if named.is_some() => named_answer_ui(named.expect("checked")),
         None if !choices.is_empty() => choices_answer_ui(choices)?,
         None => answer_ui_for_revision(current, true, false)?,
     };
-    let replacing_choices = clear_choices || !choices.is_empty();
+    let replacing_choices = clear_choices || !choices.is_empty() || named.is_some();
     let mut message = current.clone();
     message["title"] = Value::String(title.to_owned());
     message["created_at"] = Value::from(now_ms());

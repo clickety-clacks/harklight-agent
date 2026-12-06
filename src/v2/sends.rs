@@ -26,6 +26,8 @@ pub struct SendInput<'a> {
     pub supersedes: &'a [String],
     pub supersedes_local: &'a [String],
     pub files: &'a [PathBuf],
+    /// Uploads already made with `file-upload`, attached before `files`.
+    pub file_ids: &'a [String],
     pub fields: &'a MessageFieldOptions,
     pub answer_ui: Option<&'a Path>,
     pub choices_json: Option<&'a Path>,
@@ -104,6 +106,9 @@ pub fn send(
         "supersedes":input.supersedes,"supersedes_local":input.supersedes_local,
         "server_binding":client.server_binding(),"files":manifest,
     });
+    if !input.file_ids.is_empty() {
+        inputs["file_ids"] = json!(input.file_ids);
+    }
     if let Some(shared) = &input.shared {
         if shared.decider == Some("")
             || !input.supersedes.is_empty()
@@ -157,6 +162,9 @@ pub fn send(
     }
     if !input.supersedes.is_empty() {
         body["supersedes"] = json!(input.supersedes);
+    }
+    if !input.file_ids.is_empty() {
+        body["file_ids"] = json!(input.file_ids);
     }
     for field in ["recipients", "answer_policy"] {
         if let Some(value) = inputs.get(field) {
@@ -303,9 +311,14 @@ pub(super) fn freeze_send(
             journal.record_v2_supersedes(operation.op_id, body["supersedes"].clone())?;
         }
     }
-    let file_ids = staged_file_ids(client, journal, &operation)?;
+    let mut file_ids = body["file_ids"].as_array().cloned().unwrap_or_default();
+    file_ids.extend(
+        staged_file_ids(client, journal, &operation)?
+            .into_iter()
+            .map(Value::from),
+    );
     if !file_ids.is_empty() {
-        body["file_ids"] = json!(file_ids);
+        body["file_ids"] = Value::Array(file_ids);
     }
     Ok(journal.begin_v2_write(
         lock,
@@ -335,7 +348,13 @@ pub(super) fn staged_file_ids(
         let path = files::verified_staged_path(upload)
             .map_err(|error| writes::unknown(operation, &error, None))?;
         journal.mark_operation_unknown(operation.op_id)?;
-        let response = match client.upload_file(key, path, &upload.name, upload.size_bytes) {
+        let response = match client.upload_file(
+            key,
+            path,
+            &upload.name,
+            upload.size_bytes,
+            upload.content_type.as_deref(),
+        ) {
             Ok(response) => response,
             Err(error) => return Err(writes::record_failure(journal, operation, error)?),
         };
@@ -413,6 +432,7 @@ mod tests {
                 supersedes: &[],
                 supersedes_local: &[],
                 files: &[],
+                file_ids: &[],
                 fields: &MessageFieldOptions {
                     message_type: Some("request".into()),
                     ..MessageFieldOptions::default()
@@ -502,6 +522,7 @@ mod tests {
             supersedes: &[],
             supersedes_local: &[],
             files: &[],
+            file_ids: &[],
             fields: &MessageFieldOptions {
                 message_type: Some("fyi".into()),
                 ..MessageFieldOptions::default()
@@ -631,6 +652,7 @@ mod tests {
             supersedes: &targets,
             supersedes_local: &[],
             files: &paths,
+            file_ids: &[],
             fields: &fields,
             answer_ui: None,
             choices_json: None,
