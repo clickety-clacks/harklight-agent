@@ -616,6 +616,9 @@ struct ListenArgs {
     follow: bool,
     #[arg(long)]
     next: bool,
+    /// Also receive focus changes on the live feed.
+    #[arg(long, requires = "follow")]
+    focus: bool,
     #[arg(long, requires_all = ["follow", "session", "after"])]
     on_expired: Option<OnExpired>,
 }
@@ -800,7 +803,11 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
     let journal = device_journal(cli, &identity.device_id);
     let client = AgentClient::new(identity)
         .unwrap_or_else(|error| fail(error.to_string(), 1))
-        .with_ack2(args.is_some_and(|args| args.ack2));
+        .with_ack2(args.is_some_and(|args| args.ack2))
+        .with_focus(
+            matches!(mode, feed::Mode::Focus)
+                || matches!(&cli.command, Command::Listen(listen) if listen.focus),
+        );
     let shared = args.is_some_and(|args| args.shared || args.groups);
     let client = if shared {
         let args = args.expect("shared feed has arguments");
