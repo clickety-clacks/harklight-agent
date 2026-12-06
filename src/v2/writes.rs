@@ -38,6 +38,11 @@ impl WriteFailure {
         }
     }
 
+    pub(super) fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
     pub(super) fn from_saved_refusal(output: Value) -> Self {
         Self {
             exit_code: if output["error"] == "unsupported" {
@@ -797,6 +802,10 @@ fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value)
     };
     if kind == "show" {
         return valid_show_response(&request_body, response);
+    }
+    if let Some(valid) = super::person::valid_response(kind, &request.path, &request_body, response)
+    {
+        return valid;
     }
     let Some(rev) = response["rev"].as_u64() else {
         return false;

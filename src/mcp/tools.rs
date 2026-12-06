@@ -706,6 +706,97 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .op_id(a);
             call.write(&argv)?.into()
         }
+        "inbox" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["inbox"]);
+            argv.field(a, "limit", "--limit")
+                .field(a, "page", "--page")
+                .scope(a);
+            call.read(&argv)?.into()
+        }
+        "answer" => {
+            let mut argv = Argv::new(&["answer"]);
+            {
+                let a = &call.args;
+                argv.field(a, "item_id", "--item-id")
+                    .field(a, "request_revision", "--request-revision")
+                    .field(a, "choice", "--choice")
+                    .field(a, "comment", "--comment");
+            }
+            // Presence selects a structured answer, so a null result is still sent.
+            if let Some(result) = call.args.0.get("result").cloned() {
+                let path = call.scratch.json("result.json", &result)?;
+                argv.path("--result-json", &path);
+            }
+            if let Some(selections) = call.args.get("selections").cloned() {
+                let path = call.scratch.json("selections.json", &selections)?;
+                argv.path("--selections-json", &path);
+            }
+            argv.scope(&call.args).op_id(&call.args);
+            call.write(&argv)?.into()
+        }
+        "seen" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["seen"]);
+            argv.field(a, "item_id", "--item-id")
+                .field(a, "request_revision", "--request-revision")
+                .scope(a)
+                .op_id(a);
+            call.write(&argv)?.into()
+        }
+        "bulk_seen" => {
+            let a = &call.args;
+            let Some(items) = a.get("items").and_then(Value::as_array) else {
+                return Err(refuse("items must be an array", "items"));
+            };
+            let mut argv = Argv::new(&["bulk-seen"]);
+            for (index, item) in items.iter().enumerate() {
+                let (Some(item_id), Some(revision)) =
+                    (item["item_id"].as_str(), item["request_revision"].as_u64())
+                else {
+                    return Err(refuse(
+                        "each item needs item_id and request_revision",
+                        &format!("items[{index}]"),
+                    ));
+                };
+                argv.opt("--item", Some(format!("{item_id}:{revision}")));
+            }
+            argv.scope(a).op_id(a);
+            call.write(&argv)?.into()
+        }
+        "dismiss" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["dismiss"]);
+            argv.field(a, "item_id", "--item-id")
+                .field(a, "request_revision", "--request-revision")
+                .scope(a)
+                .op_id(a);
+            call.write(&argv)?.into()
+        }
+        "person_reply" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["person-reply"]);
+            argv.field(a, "item_id", "--item-id")
+                .field(a, "text", "--text")
+                .each("--file-id", a.strings("file_ids")?)
+                .scope(a)
+                .op_id(a);
+            call.write(&argv)?.into()
+        }
+        "item_get" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["item-get"]);
+            argv.field(a, "item_id", "--item-id");
+            if !a.given("item_id") {
+                argv.field(a, "message_id", "--message-id")
+                    .field(a, "sender", "--sender-id");
+            }
+            argv.flag("--entries", a.flag("entries"))
+                .field(a, "before", "--before")
+                .field(a, "limit", "--limit")
+                .scope(a);
+            call.read(&argv)?.into()
+        }
         _ => unreachable!("every listed tool has a handler"),
     })
 }
