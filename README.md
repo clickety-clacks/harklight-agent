@@ -35,7 +35,19 @@ Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 `~/.claude` exists. In Claude Code, ask “Ask me through Harklight whether to proceed, then
 wait for my answer.” Claude Code sends as `Claude Code`.
 
-Run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session so Claude can resume that session when the command completes, then rearm it if the returned event is something other than the answer.
+**Waking on a reply: supported.** After sending, Claude runs
+`harklight-agent listen --next --session <session>` as a background Bash command and ends
+its turn. When you reply, the command exits and Claude Code starts a new turn with your
+answer, even if the session was idle. Claude handles it, records the handoff and outcome,
+and arms the command again if it still expects a reply. The session must stay open: an
+interactive terminal or a `claude --bg` session.
+
+For a short wait, Claude can instead stream `harklight-agent listen --follow --session
+<session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
+continue a session that isn't open anywhere, run
+`claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
+research preview, can push events into a running session, but Harklight has no channel
+server.
 
 Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
 
@@ -72,11 +84,49 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
 Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
-If the turn ends before the answer arrives, use `codex exec resume <thread-id>` to reopen the original thread and ask it to read the Harklight answer for its existing Harklight session.
+**Waking on a reply: supported, with a wake loop.** Codex can't wake itself, so run this
+loop in another terminal while you wait. Get the Codex session ID from `/status` (or ask the
+agent for `$CODEX_THREAD_ID`) and the Harklight session handle from the agent's send:
 
-Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume. No automatic wake or interactive TUI resume was established.
+```sh
+THREAD=<codex session id>
+HARKLIGHT_SESSION=<session handle>
+while out=$(harklight-agent listen --next --session "$HARKLIGHT_SESSION"); do
+  codex queue --thread "$THREAD" --resume --message "Harklight update for session $HARKLIGHT_SESSION:
+$out"
+done
+```
+
+Each reply becomes a message in the original thread. If the session is idle, it starts a
+turn at once. If it is busy, it runs when the current turn ends. If it isn't open,
+`--resume` loads it on Codex's shared background server; reattach with
+`codex resume <id>`.
+- Codex uses that shared server by default, so don't start the session with `--no-daemon`.
+- A turn you cancelled isn't restarted by a queued message.
+- Codex's default sandbox blocks network access, so approve `harklight-agent` when asked
+  or enable network access for the session.
+
+Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
+up with `harklight-agent read --session <session>` when its work resumes. For a headless
+run, or a thread that isn't open anywhere, the loop can call
+`codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
+
+Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume. That run did not cover the wake loop above, which has not yet been run end to end.
 
 Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
+
+## Antigravity
+
+The Antigravity CLI (`agy`) reads skills from `~/.agents/skills`. Setup installs the
+Harklight skill there when Codex is present; otherwise copy `~/.claude/skills/harklight`
+there, or the skill from a Server package. In Antigravity, ask “Ask me through Harklight
+whether to proceed, then wait for my answer.”
+
+**Waking on a reply: supported.** After sending, the agent runs
+`harklight-agent listen --next --session <session>` as a background `run_command` and
+ends its turn. When you reply, the command exits and Antigravity wakes the agent with your
+answer. The agent handles it and arms the command again if it still expects a reply. The
+conversation must stay open in `agy`.
 
 ## Desktop agents (MCP)
 
@@ -114,6 +164,9 @@ Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. If setup use
 non-default identity or state directory, add them to the entry with `env`, for example
 `"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
 Restart the desktop app after changing its configuration.
+
+Desktop agents aren't woken when a reply arrives. While the agent is running, it waits by
+calling `listen` again.
 
 Shared and group activity starts from a pending baseline on the first `read` or
 `listen`; pass the returned `rev` as `after` with its `continuation` on later reads.
