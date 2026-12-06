@@ -493,6 +493,11 @@ enum Command {
     },
     /// Print the persistent ID of this operation journal.
     JournalId,
+    /// Serve this computer's connection to desktop agents as an MCP server over stdio.
+    #[command(
+        after_help = "Desktop agents such as Claude Desktop and Cursor launch this command themselves. Each MCP tool runs the matching harklight-agent command with this computer's identity, state directory and journal, so its behaviour, refusals and op_id retries are the CLI's own. Tool names, arguments and results match Harklight Hosted's MCP."
+    )]
+    Mcp,
     #[command(
         about = "Give up an operation stuck with an unknown outcome",
         after_help = "Marks the unresolved operation abandoned so it stops blocking new operations for its request. The Server may or may not have applied it. An abandoned operation can no longer be retried; a committed or refused operation cannot be abandoned."
@@ -717,6 +722,7 @@ fn main() {
     }
 
     match &cli.command {
+        Command::Mcp => std::process::exit(run_mcp(&cli)),
         Command::Setup { invitation, label } => {
             setup::run(&cli, invitation.as_deref(), label.as_deref())
         }
@@ -748,6 +754,26 @@ fn main() {
         | Command::Focus { follow: false } => run_device_read(&cli),
         _ => run_device_write(&cli),
     }
+}
+
+/// Serve MCP with this binary's own commands and the same global options.
+fn run_mcp(cli: &Cli) -> i32 {
+    let exe = std::env::current_exe()
+        .unwrap_or_else(|error| fail(format!("could not locate harklight-agent: {error}"), 1));
+    let mut global: Vec<std::ffi::OsString> = Vec::new();
+    for (flag, path) in [
+        ("--identity-dir", &cli.identity_dir),
+        ("--ca-file", &cli.ca_file),
+        ("--state-dir", &cli.state_dir),
+    ] {
+        if let Some(path) = path {
+            global.extend([flag.into(), path.into()]);
+        }
+    }
+    if let Some(port) = cli.device_port {
+        global.extend(["--device-port".into(), port.to_string().into()]);
+    }
+    harklight_agent::mcp::serve(harklight_agent::mcp::CliRunner::new(exe, global))
 }
 
 fn require_feed_scope(args: &FeedArgs) {

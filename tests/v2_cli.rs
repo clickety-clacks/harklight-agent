@@ -2753,3 +2753,131 @@ fn progress_prepare_preserves_metadata_across_legacy_argv_with_same_operation() 
     assert!(!outputs[0]["session_handle"].is_null());
     assert!(server.requests().is_empty());
 }
+
+struct McpClient {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl McpClient {
+    fn start(fixture: &CliFixture) -> Self {
+        use std::process::Stdio;
+        let mut child = fixture
+            .command()
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    fn exchange(&mut self, frame: Value) -> Value {
+        use std::io::{BufRead, Write};
+        writeln!(self.stdin, "{frame}").unwrap();
+        self.stdin.flush().unwrap();
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn finish(self) {
+        let Self {
+            mut child, stdin, ..
+        } = self;
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn mcp_send_stages_inline_files_and_returns_the_hosted_result() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        let line = request.line.trim_end();
+        if line == "GET /v2/me HTTP/1.1" {
+            return Some(FixtureResponse::json(
+                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"}}),
+            ));
+        }
+        if line.starts_with("POST /v2/files") {
+            assert_eq!(request.body, b"hello");
+            return Some(FixtureResponse::json(json!({
+                "file_id":"up-1","name":"note.txt","size":5,
+                "sha256":hex::encode(Sha256::digest(b"hello")),
+            })));
+        }
+        assert!(line.starts_with("POST /v2/agent/messages"), "{line}");
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["sender"], "Desk agent");
+        assert_eq!(body["file_ids"], json!(["up-1"]));
+        assert_eq!(body["message"]["title"], "Notes");
+        Some(FixtureResponse::json(json!({"rev":1,"message":{
+            "rev":1,"item_id":"item-1","sender":body["sender"],"revision":1,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let mut mcp = McpClient::start(&fixture);
+    mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Desk agent","version":"1"}}}));
+    let op_id = Uuid::new_v4().to_string();
+    let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+        "name":"send","arguments":{"title":"Notes","type":"fyi","op_id":op_id,
+            "files":[{"name":"note.txt","content_base64":"aGVsbG8="}]}}});
+    let result = mcp.exchange(call.clone());
+    assert_eq!(result["result"].get("isError"), None, "{result}");
+    let output = &result["result"]["structuredContent"];
+    assert_eq!(output["op_id"], op_id.as_str());
+    assert_eq!(output["message"]["item_id"], "item-1");
+    // The identical call with the same op_id is the CLI's retry, not a conflict.
+    let again = mcp.exchange(call);
+    assert_eq!(again["result"].get("isError"), None, "{again}");
+    assert_eq!(
+        again["result"]["structuredContent"]["op_id"],
+        op_id.as_str()
+    );
+    mcp.finish();
+}
+
+#[test]
+fn mcp_serves_cli_commands_as_hosted_tools_over_stdio() {
+    let (server, identity) = SlowServer::mutual_tls(
+        r#"{"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}}"#,
+    );
+    let fixture = CliFixture::new(&server, identity);
+    let mut mcp = McpClient::start(&fixture);
+    let mut exchange = |frame: Value| mcp.exchange(frame);
+
+    let init = exchange(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "harklight");
+    let tools = exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 25);
+    let result = exchange(
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+        "name":"message_get","arguments":{"item_id":"opaque/item","revision":2}}}),
+    );
+    assert_eq!(result["id"], 3);
+    assert_eq!(result["result"].get("isError"), None, "{result}");
+    assert_eq!(
+        result["result"]["structuredContent"]["revision"]["request_revision"],
+        2
+    );
+    assert_eq!(
+        server.request_line().trim_end(),
+        "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
+    );
+
+    mcp.finish();
+}
