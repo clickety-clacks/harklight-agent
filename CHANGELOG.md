@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.2.15
+
+- Setup no longer asks for or reads sender IDs. The connection is approved by
+  name, and the sender name you pass with `--sender-id` is a friendly label the
+  person sees next to the connection, such as `Claude Code`.
+- Setup tells the Server it is enrolling an agent, and checks the connection
+  with its own test label.
+- The installed Harklight skill describes sender names as friendly labels and
+  connections by name.
+
+Compatibility: protocol 0.2. With Servers from 0.2.43, any sender name works.
+Older Servers still accept only the sender names granted at approval, and setup
+falls back to those for its test. Older Agent CLIs keep working with 0.2.43.
+
 ## 0.2.14
 
 - When the Server refuses a request and says why, the CLI now shows the reason

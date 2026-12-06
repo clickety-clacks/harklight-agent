@@ -27,9 +27,7 @@ skill. Setup also accepts an invitation file and an optional
 `--label "Connection name"`, which prefills the name shown when you approve.
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
-connection, such as `Claude Code`. Any non-blank text works. A Server released before
-sender names became free labels still accepts only the sender IDs granted when the
-connection was approved.
+connection, such as `Claude Code`. Any non-blank text works.
 
 ## Claude Code
 
