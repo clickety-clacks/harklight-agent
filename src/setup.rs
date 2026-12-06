@@ -120,14 +120,25 @@ fn host_name() -> Option<String> {
 }
 
 /// A Server released before sender names became free labels refuses the
-/// test question's label with `sender_not_granted` and lists the granted
-/// sender IDs. Pick one of those, so setup still works there.
-fn granted_sender(refusal: Option<&Value>) -> Option<String> {
+/// test question's label as `forbidden`. From 0.2.42 the refusal lists the
+/// granted sender IDs; an older Server's refusal doesn't, so read them from
+/// `/v2/me` `sender_names` instead. Pick the first, so setup still works there.
+fn granted_sender(client: &AgentClient, refusal: Option<&Value>) -> Option<String> {
     let refusal = refusal?;
-    if refusal["reason"] != "sender_not_granted" {
+    if refusal["error"] != "forbidden"
+        || refusal
+            .get("reason")
+            .is_some_and(|reason| reason != "sender_not_granted")
+    {
         return None;
     }
-    let grant = refusal["granted_senders"].as_array()?.first()?.as_str()?;
+    let grants = match refusal["granted_senders"].as_array() {
+        Some(grants) => grants.clone(),
+        None => client.read(&["me"], &[]).ok()?["sender_names"]
+            .as_array()?
+            .clone(),
+    };
+    let grant = grants.first()?.as_str()?;
     Some(if grant.ends_with('/') {
         format!("{grant}setup")
     } else {
@@ -187,10 +198,12 @@ fn install_skill() {
 
 fn test_connection(client: &AgentClient, journal: &mut JournalStore) {
     let output = send_test_question(client, journal, SETUP_SENDER)
-        .or_else(|error| match granted_sender(error.output.as_ref()) {
-            Some(sender) => send_test_question(client, journal, &sender),
-            None => Err(error),
-        })
+        .or_else(
+            |error| match granted_sender(client, error.output.as_ref()) {
+                Some(sender) => send_test_question(client, journal, &sender),
+                None => Err(error),
+            },
+        )
         .unwrap_or_else(|error| write_failure(error));
     let item_id = output["item_id"]
         .as_str()

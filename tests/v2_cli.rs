@@ -1700,7 +1700,7 @@ fn setup_explains_short_links_and_sends_the_connection_label() {
         FixtureResponse {
             status: "403 Forbidden",
             headers: &[],
-            body: r#"{"error":"forbidden","retryable":false,"request_id":"send"}"#.into(),
+            body: r#"{"error":"account_paused","retryable":false,"request_id":"send"}"#.into(),
             truncate: false,
         },
     ]);
@@ -1756,6 +1756,38 @@ fn setup_uses_a_granted_sender_on_a_server_that_still_checks_grants() {
     let first: Value = serde_json::from_slice(&requests[1].body).unwrap();
     let retry: Value = serde_json::from_slice(&requests[2].body).unwrap();
     assert_eq!(first["sender"], "Harklight Agent setup");
+    assert_eq!(retry["sender"], "app:agent/setup");
+}
+
+#[test]
+fn setup_reads_sender_names_when_an_older_server_refuses_without_grants() {
+    use test_tls::FixtureResponse;
+
+    let refused = || FixtureResponse {
+        status: "403 Forbidden",
+        headers: &[],
+        body: r#"{"error":"forbidden","retryable":false,"request_id":"send"}"#.into(),
+        truncate: false,
+    };
+    let server = SlowServer::sequence(vec![
+        FixtureResponse::json(json!({
+            "state":"approved","person_id":"person","device_id":"device"
+        })),
+        refused(),
+        FixtureResponse::json(json!({"sender_names":["app:agent/"]})),
+        refused(),
+    ]);
+    let (fixture, link) = setup_fixture(&server);
+    let output = setup_cli(&fixture).arg(&link).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[2].line.starts_with("GET /v2/me "),
+        "{}",
+        requests[2].line
+    );
+    let retry: Value = serde_json::from_slice(&requests[3].body).unwrap();
     assert_eq!(retry["sender"], "app:agent/setup");
 }
 

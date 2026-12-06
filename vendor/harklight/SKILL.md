@@ -501,13 +501,13 @@ With connection details and the registered identity supplied for this purpose:
 ```sh
 "$HARKLIGHT_SERVER_CLI" agent search --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --q "next step"
+  --ca "$CA_PEM" --sender "Claude Code" --q "next step"
 "$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
   --ca "$CA_PEM" --item-id "$ITEM_ID" --entries
 "$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --message request-1
+  --ca "$CA_PEM" --sender "Claude Code" --message request-1
 ```
 
 Search (`GET /v2/search`) also accepts `--message`, `--state`, `--limit` and
@@ -524,7 +524,7 @@ may also carry `comment` as that choice's note. Set
 ```sh
 "$HARKLIGHT_SERVER_CLI" agent answer --directory "$AGENT_DIR" \
   --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender app:example --message request-1 \
+  --ca "$CA_PEM" --sender "Claude Code" --message request-1 \
   --request-revision "$REQUEST_REVISION" --answer-file answer.json
 ```
 
