@@ -803,7 +803,37 @@ fn run_mcp(cli: &Cli) -> i32 {
     if let Some(port) = cli.device_port {
         global.extend(["--device-port".into(), port.to_string().into()]);
     }
-    harklight_agent::mcp::serve(harklight_agent::mcp::CliRunner::new(exe, global))
+    let (identity_dir, ca_file, device_port) = (
+        cli.identity_dir.clone(),
+        cli.ca_file.clone(),
+        cli.device_port,
+    );
+    let connection_name = Box::new(move || {
+        let directory = identity_dir
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(default_identity_dir)
+            .map_err(|error| error.to_string())?;
+        let invitation_ca = directory.join("invitation-ca.pem");
+        let ca_file = ca_file
+            .clone()
+            .or_else(|| invitation_ca.is_file().then_some(invitation_ca))
+            .ok_or("provide --ca-file or HARKLIGHT_CA_FILE")?;
+        let identity = EnrolledIdentity::load_with_device_port(&directory, &ca_file, device_port)
+            .map_err(|error| error.to_string())?;
+        let me = AgentClient::new(identity)
+            .map_err(|error| error.to_string())?
+            .read(&["me"], &[])
+            .map_err(|error| error.to_string())?;
+        Ok(me["principal"]["connection_name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned))
+    });
+    harklight_agent::mcp::serve(
+        harklight_agent::mcp::CliRunner::new(exe, global),
+        connection_name,
+    )
 }
 
 fn require_feed_scope(args: &FeedArgs) {

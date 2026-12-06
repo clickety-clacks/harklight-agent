@@ -57,6 +57,11 @@ impl Runner for Fake {
     }
 }
 
+/// A Server that doesn't report the connection name.
+fn unnamed() -> ConnectionName {
+    Box::new(|| Ok(None))
+}
+
 const OP: &str = "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4";
 
 fn ok(lines: Vec<Value>) -> Run {
@@ -123,10 +128,10 @@ fn tool_list_is_the_vendored_shared_definitions() {
 
 #[test]
 fn initialize_negotiates_the_version_and_names_the_default_sender() {
-    let server = Server::new(Fake::with(vec![committed(
-        "send",
-        json!({"message":{"item_id":"i"}}),
-    )]));
+    let server = Server::new(
+        Fake::with(vec![committed("send", json!({"message":{"item_id":"i"}}))]),
+        unnamed(),
+    );
     let reply = server.handle(json!({
         "jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "protocolVersion":"2025-06-18","capabilities":{},
@@ -154,7 +159,7 @@ fn initialize_negotiates_the_version_and_names_the_default_sender() {
 
 #[test]
 fn protocol_errors_follow_json_rpc() {
-    let server = Server::new(Fake::default());
+    let server = Server::new(Fake::default(), unnamed());
     let reply = |frame| match server.handle(frame) {
         Action::Reply(reply) => reply,
         other => panic!("{other:?}"),
@@ -207,13 +212,16 @@ fn protocol_errors_follow_json_rpc() {
 
 #[test]
 fn send_maps_every_field_to_the_cli() {
-    let server = Server::new(Fake::with(vec![
-        committed("file-upload", json!({"file_id":"up-1"})),
-        committed(
-            "send",
-            json!({"message":{"item_id":"item-1","session":"s"}}),
-        ),
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            committed("file-upload", json!({"file_id":"up-1"})),
+            committed(
+                "send",
+                json!({"message":{"item_id":"item-1","session":"s"}}),
+            ),
+        ]),
+        unnamed(),
+    );
     let result = call(
         &server,
         "send",
@@ -266,10 +274,13 @@ fn send_maps_every_field_to_the_cli() {
     }
 
     // Repeating the call repeats the same upload key.
-    let again = Server::new(Fake::with(vec![
-        committed("file-upload", json!({"file_id":"up-1"})),
-        committed("send", json!({})),
-    ]));
+    let again = Server::new(
+        Fake::with(vec![
+            committed("file-upload", json!({"file_id":"up-1"})),
+            committed("send", json!({})),
+        ]),
+        unnamed(),
+    );
     call(
         &again,
         "send",
@@ -283,7 +294,7 @@ fn send_maps_every_field_to_the_cli() {
 
 #[test]
 fn values_that_start_with_a_hyphen_stay_values() {
-    let server = Server::new(Fake::with(vec![committed("send", json!({}))]));
+    let server = Server::new(Fake::with(vec![committed("send", json!({}))]), unnamed());
     call(
         &server,
         "send",
@@ -296,10 +307,10 @@ fn values_that_start_with_a_hyphen_stay_values() {
 
 #[test]
 fn file_upload_passes_its_content_type() {
-    let server = Server::new(Fake::with(vec![committed(
-        "file-upload",
-        json!({"file_id":"u"}),
-    )]));
+    let server = Server::new(
+        Fake::with(vec![committed("file-upload", json!({"file_id":"u"}))]),
+        unnamed(),
+    );
     call(
         &server,
         "file_upload",
@@ -314,11 +325,14 @@ fn file_upload_passes_its_content_type() {
 
 #[test]
 fn send_carries_progress_named_choices_answer_ui_and_recipients() {
-    let server = Server::new(Fake::with(vec![
-        committed("send", json!({})),
-        committed("send", json!({})),
-        committed("send", json!({})),
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            committed("send", json!({})),
+            committed("send", json!({})),
+            committed("send", json!({})),
+        ]),
+        unnamed(),
+    );
     call(
         &server,
         "send",
@@ -368,7 +382,7 @@ fn send_carries_progress_named_choices_answer_ui_and_recipients() {
 
 #[test]
 fn missing_required_fields_and_bad_inputs_are_refused_before_running() {
-    let server = Server::new(Fake::default());
+    let server = Server::new(Fake::default(), unnamed());
     let result = call(&server, "send", json!({"type":"fyi"}));
     assert_eq!(result["isError"], true);
     assert_eq!(
@@ -401,28 +415,31 @@ fn missing_required_fields_and_bad_inputs_are_refused_before_running() {
 
 #[test]
 fn cli_refusals_and_unknown_outcomes_become_tool_errors() {
-    let server = Server::new(Fake::with(vec![
-        Run {
-            stdout: vec![json!({
-                "kind":"refused","operation":"reply","op_id":"k","status":409,
-                "error":"chat_closed","request_id":"r",
-            })],
-            stderr: "Chat is closed.\n".into(),
-            code: Some(2),
-            ..Run::default()
-        },
-        Run {
-            stdout: vec![json!({"kind":"outcome_unknown","operation":"lifecycle","op_id":"k"})],
-            stderr: "connection reset".into(),
-            code: Some(7),
-            ..Run::default()
-        },
-        Run {
-            stderr: "error: invalid value 'soon' for '--action <ACTION>'".into(),
-            code: Some(2),
-            ..Run::default()
-        },
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            Run {
+                stdout: vec![json!({
+                    "kind":"refused","operation":"reply","op_id":"k","status":409,
+                    "error":"chat_closed","request_id":"r",
+                })],
+                stderr: "Chat is closed.\n".into(),
+                code: Some(2),
+                ..Run::default()
+            },
+            Run {
+                stdout: vec![json!({"kind":"outcome_unknown","operation":"lifecycle","op_id":"k"})],
+                stderr: "connection reset".into(),
+                code: Some(7),
+                ..Run::default()
+            },
+            Run {
+                stderr: "error: invalid value 'soon' for '--action <ACTION>'".into(),
+                code: Some(2),
+                ..Run::default()
+            },
+        ]),
+        unnamed(),
+    );
     let result = call(&server, "reply", json!({"item_id":"i","body":"hi"}));
     assert_eq!(
         result["structuredContent"],
@@ -516,7 +533,10 @@ fn writes_map_to_their_cli_commands() {
         ),
     ];
     for (tool, arguments, expected) in cases {
-        let server = Server::new(Fake::with(vec![committed(tool, json!({"rev":1}))]));
+        let server = Server::new(
+            Fake::with(vec![committed(tool, json!({"rev":1}))]),
+            unnamed(),
+        );
         let result = call(&server, tool, arguments);
         assert_eq!(result.get("isError"), None, "{tool}: {result}");
         assert_eq!(server.runner.argv()[0].join(" "), expected, "{tool}");
@@ -525,13 +545,16 @@ fn writes_map_to_their_cli_commands() {
 
 #[test]
 fn revise_keeps_the_current_title_and_accepts_a_whole_message() {
-    let server = Server::new(Fake::with(vec![
-        ok(vec![
-            json!({"message":{"item_id":"i","revision":3,"message":{"title":"Current"}}}),
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![
+                json!({"message":{"item_id":"i","revision":3,"message":{"title":"Current"}}}),
+            ]),
+            committed("revise", json!({})),
+            committed("revise", json!({})),
         ]),
-        committed("revise", json!({})),
-        committed("revise", json!({})),
-    ]));
+        unnamed(),
+    );
     call(
         &server,
         "revise",
@@ -560,11 +583,14 @@ fn revise_keeps_the_current_title_and_accepts_a_whole_message() {
 
 #[test]
 fn uploads_and_discards_return_hosted_shapes() {
-    let server = Server::new(Fake::with(vec![
-        committed("file-upload", json!({"file_id":"up-1","size":5})),
-        committed("discard-upload", json!({})),
-        committed("discard-upload", json!({})),
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            committed("file-upload", json!({"file_id":"up-1","size":5})),
+            committed("discard-upload", json!({})),
+            committed("discard-upload", json!({})),
+        ]),
+        unnamed(),
+    );
     let result = call(
         &server,
         "file_upload",
@@ -610,16 +636,19 @@ fn uploads_and_discards_return_hosted_shapes() {
 
 #[test]
 fn a_failed_discard_reports_what_was_discarded_and_the_op_id() {
-    let server = Server::new(Fake::with(vec![
-        committed("discard-uploads", json!({})),
-        Run {
-            stdout: vec![
-                json!({"kind":"refused","operation":"discard-uploads","op_id":"x","status":404,"error":"not_found"}),
-            ],
-            code: Some(2),
-            ..Run::default()
-        },
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            committed("discard-uploads", json!({})),
+            Run {
+                stdout: vec![
+                    json!({"kind":"refused","operation":"discard-uploads","op_id":"x","status":404,"error":"not_found"}),
+                ],
+                code: Some(2),
+                ..Run::default()
+            },
+        ]),
+        unnamed(),
+    );
     let result = call(
         &server,
         "discard_uploads",
@@ -664,7 +693,7 @@ fn reads_pass_the_cli_result_through() {
         ("focus", json!({}), "focus"),
     ];
     for (tool, arguments, expected) in cases {
-        let server = Server::new(Fake::with(vec![ok(vec![json!({"items":[]})])]));
+        let server = Server::new(Fake::with(vec![ok(vec![json!({"items":[]})])]), unnamed());
         let result = call(&server, tool, arguments);
         assert_eq!(result["structuredContent"], json!({"items":[]}), "{tool}");
         assert_eq!(server.runner.argv()[0].join(" "), expected, "{tool}");
@@ -675,16 +704,19 @@ fn reads_pass_the_cli_result_through() {
 fn read_returns_baseline_changes_and_position() {
     let row =
         |rev| json!({"kind":"entry","rev":rev,"data":{"entry_id":format!("e{rev}"),"rev":rev}});
-    let server = Server::new(Fake::with(vec![
-        ok(vec![
-            json!({"kind":"baseline","rev":4,"reason":"first_contact"}),
-            row(3),
-            json!({"kind":"baseline_complete","rev":4}),
-            row(5),
-            json!({"kind":"caught_up","rev":5}),
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![
+                json!({"kind":"baseline","rev":4,"reason":"first_contact"}),
+                row(3),
+                json!({"kind":"baseline_complete","rev":4}),
+                row(5),
+                json!({"kind":"caught_up","rev":5}),
+            ]),
+            ok(vec![row(9), json!({"kind":"caught_up","rev":9})]),
         ]),
-        ok(vec![row(9), json!({"kind":"caught_up","rev":9})]),
-    ]));
+        unnamed(),
+    );
     let result = call(&server, "read", json!({"session":"s"}));
     assert_eq!(
         result["structuredContent"],
@@ -715,17 +747,20 @@ fn read_returns_baseline_changes_and_position() {
 fn shared_read_starts_from_a_pending_baseline_and_returns_its_continuation() {
     let row =
         |rev| json!({"kind":"entry","rev":rev,"data":{"entry_id":"e","rev":rev},"pending":true});
-    let server = Server::new(Fake::with(vec![
-        ok(vec![
-            json!({"kind":"baseline_prepared","session":"s","rev":7,"token":"tok","continuation":"c1"}),
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![
+                json!({"kind":"baseline_prepared","session":"s","rev":7,"token":"tok","continuation":"c1"}),
+            ]),
+            ok(vec![
+                json!({"kind":"baseline","rev":7,"reason":"first_contact"}),
+                row(6),
+                json!({"kind":"baseline_complete","rev":7}),
+            ]),
+            ok(vec![json!({"kind":"caught_up","rev":8})]),
         ]),
-        ok(vec![
-            json!({"kind":"baseline","rev":7,"reason":"first_contact"}),
-            row(6),
-            json!({"kind":"baseline_complete","rev":7}),
-        ]),
-        ok(vec![json!({"kind":"caught_up","rev":8})]),
-    ]));
+        unnamed(),
+    );
     let result = call(&server, "read", json!({"session":"s","shared":true}));
     assert_eq!(
         result["structuredContent"],
@@ -750,19 +785,22 @@ fn shared_read_starts_from_a_pending_baseline_and_returns_its_continuation() {
 #[test]
 fn listen_waits_with_the_timeout_and_reports_whether_it_timed_out() {
     let row = json!({"kind":"message","rev":12,"data":{"item_id":"i","rev":12}});
-    let server = Server::new(Fake::with(vec![
-        ok(vec![json!({"kind":"caught_up","rev":11}), row.clone()]),
-        Run {
-            stdout: vec![json!({"kind":"caught_up","rev":12})],
-            timed_out: true,
-            ..Run::default()
-        },
-        Run {
-            stderr: "listen: revoked".into(),
-            code: Some(1),
-            ..Run::default()
-        },
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![json!({"kind":"caught_up","rev":11}), row.clone()]),
+            Run {
+                stdout: vec![json!({"kind":"caught_up","rev":12})],
+                timed_out: true,
+                ..Run::default()
+            },
+            Run {
+                stderr: "listen: revoked".into(),
+                code: Some(1),
+                ..Run::default()
+            },
+        ]),
+        unnamed(),
+    );
     let result = call(
         &server,
         "listen",
@@ -809,7 +847,7 @@ fn file_get_returns_the_bytes_as_image_or_resource_content() {
             ])
         }
     }
-    let server = Server::new(Saver);
+    let server = Server::new(Saver, unnamed());
     let cancel = AtomicBool::new(false);
     let result = server.call_tool(
         "file_get",
@@ -901,10 +939,13 @@ mod cli_runner {
 
 #[test]
 fn send_file_ids_and_revise_named_choices_reach_the_cli() {
-    let server = Server::new(Fake::with(vec![
-        committed("send", json!({})),
-        committed("revise", json!({})),
-    ]));
+    let server = Server::new(
+        Fake::with(vec![
+            committed("send", json!({})),
+            committed("revise", json!({})),
+        ]),
+        unnamed(),
+    );
     call(
         &server,
         "send",
@@ -940,7 +981,7 @@ fn a_used_op_id_with_other_arguments_is_an_operation_conflict() {
         stderr: "operation key 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4 was already used with different content\n".into(),
         code: Some(1),
         ..Run::default()
-    }]));
+    }]), unnamed());
     let result = call(
         &server,
         "lifecycle",
@@ -951,4 +992,54 @@ fn a_used_op_id_with_other_arguments_is_an_operation_conflict() {
         result["structuredContent"]["op_id"],
         "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"
     );
+}
+
+#[test]
+fn the_default_sender_is_the_connection_name_read_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = reads.clone();
+    let server = Server::new(
+        Fake::with(vec![
+            committed("send", json!({})),
+            committed("send", json!({})),
+            committed("send", json!({})),
+        ]),
+        Box::new(move || {
+            // The first read fails (Server unreachable); later reads succeed.
+            match counter.fetch_add(1, Ordering::SeqCst) {
+                0 => Err("unreachable".into()),
+                _ => Ok(Some("Work laptop".into())),
+            }
+        }),
+    );
+    server.handle(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "clientInfo":{"name":"claude-ai","title":"Claude Desktop"}}}),
+    );
+    for _ in 0..3 {
+        call(
+            &server,
+            "send",
+            json!({"title":"Hi","type":"fyi","op_id":OP}),
+        );
+    }
+    // A given sender doesn't need the name.
+    call(
+        &server,
+        "send",
+        json!({"title":"Hi","type":"fyi","sender":"Coder","op_id":OP}),
+    );
+    let senders: Vec<String> = server
+        .runner
+        .argv()
+        .iter()
+        .map(|argv| argv[argv.iter().position(|arg| arg == "--sender-id").unwrap() + 1].clone())
+        .collect();
+    assert_eq!(
+        senders,
+        ["Claude Desktop", "Work laptop", "Work laptop", "Coder"]
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
 }

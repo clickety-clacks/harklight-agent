@@ -15,7 +15,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -183,11 +183,19 @@ impl Runner for CliRunner {
     }
 }
 
+/// Reads this computer's connection name (`GET /v2/me` `principal.connection_name`).
+/// `Err` when it couldn't be read; `Ok(None)` when the Server doesn't report it.
+pub type ConnectionName = Box<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
+
 /// The MCP server: protocol handling over a CLI runner.
 pub struct Server<R: Runner> {
     runner: R,
-    /// The client's name from `initialize`: the default sender label, as
-    /// Hosted uses the connection's name.
+    /// The default sender label is the connection's name, as on Hosted.
+    connection_name: ConnectionName,
+    /// The connection name once a read succeeded, including "not reported".
+    known_connection_name: OnceLock<Option<String>>,
+    /// The client's name from `initialize`, for Servers that don't report
+    /// the connection name.
     client_name: Mutex<Option<String>>,
 }
 
@@ -210,11 +218,28 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 impl<R: Runner> Server<R> {
-    pub fn new(runner: R) -> Self {
+    pub fn new(runner: R, connection_name: ConnectionName) -> Self {
         Self {
             runner,
+            connection_name,
+            known_connection_name: OnceLock::new(),
             client_name: Mutex::new(None),
         }
+    }
+
+    /// The connection's name, read once; then the desktop client's name.
+    fn default_sender(&self) -> String {
+        let known = match self.known_connection_name.get() {
+            Some(known) => known.clone(),
+            // A failed read isn't kept, so the next send asks again.
+            None => (self.connection_name)()
+                .ok()
+                .map(|name| self.known_connection_name.get_or_init(|| name).clone())
+                .unwrap_or_default(),
+        };
+        known
+            .or_else(|| self.client_name.lock().unwrap().clone())
+            .unwrap_or_else(|| "Desktop agent".to_owned())
     }
 
     pub fn handle(&self, frame: Value) -> Action {
@@ -303,12 +328,15 @@ impl<R: Runner> Server<R> {
         cancel: &AtomicBool,
         heartbeat: &(dyn Fn() + Sync),
     ) -> Value {
-        let sender = self
-            .client_name
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or_else(|| "Desktop agent".to_owned());
+        let given = arguments
+            .get("sender")
+            .and_then(Value::as_str)
+            .is_some_and(|sender| !sender.is_empty());
+        let sender = if name == "send" && !given {
+            self.default_sender()
+        } else {
+            String::new()
+        };
         let context = tools::Context {
             runner: &self.runner,
             sender: &sender,
@@ -341,8 +369,8 @@ fn request_key(id: &Value) -> String {
 }
 
 /// Serve MCP on stdin and stdout until stdin closes. Returns the exit code.
-pub fn serve<R: Runner + Send + 'static>(runner: R) -> i32 {
-    let server = Arc::new(Server::new(runner));
+pub fn serve<R: Runner + Send + 'static>(runner: R, connection_name: ConnectionName) -> i32 {
+    let server = Arc::new(Server::new(runner, connection_name));
     let out: Out = Arc::new(Mutex::new(io::stdout()));
     let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     let mut calls = Vec::new();

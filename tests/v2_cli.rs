@@ -2805,7 +2805,8 @@ fn mcp_send_stages_inline_files_and_returns_the_hosted_result() {
         let line = request.line.trim_end();
         if line == "GET /v2/me HTTP/1.1" {
             return Some(FixtureResponse::json(
-                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"}}),
+                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"},
+                       "principal":{"connection_name":"Work laptop"}}),
             ));
         }
         if line.starts_with("POST /v2/files") {
@@ -2817,7 +2818,8 @@ fn mcp_send_stages_inline_files_and_returns_the_hosted_result() {
         }
         assert!(line.starts_with("POST /v2/agent/messages"), "{line}");
         let body: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(body["sender"], "Desk agent");
+        // The default sender is the connection's name from /v2/me.
+        assert_eq!(body["sender"], "Work laptop");
         assert_eq!(body["file_ids"], json!(["up-1"]));
         assert_eq!(body["message"]["title"], "Notes");
         Some(FixtureResponse::json(json!({"rev":1,"message":{

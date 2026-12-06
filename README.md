@@ -92,7 +92,8 @@ Tool names, descriptions, arguments and results are Harklight Hosted's MCP's, so
 prompt or skill works the same against either. `listen` waits like `listen --next`, up to
 `timeout_seconds` (default 60), and returns the changes it received with
 `timed_out`; call it again to keep waiting. A message's sender defaults to the
-desktop agent's own name; give `sender` to choose another.
+connection's name, as on Hosted; with a Server that doesn't report it, the desktop
+agent's own name. Give `sender` to choose another.
 
 Desktop apps don't read your shell's `PATH`, so use the full path that
 `command -v harklight-agent` prints. Claude Desktop reads
