@@ -2991,3 +2991,37 @@ fn revise_replaces_choices_with_named_choices() {
     ]);
     assert!(output.status.success(), "{output:?}");
 }
+
+#[test]
+fn file_upload_sends_the_given_content_type() {
+    use test_tls::FixtureResponse;
+
+    let (server, identity) = SlowServer::mutual_tls_respond_to(|request| {
+        if request.line.starts_with("GET ") {
+            return Some(FixtureResponse::json(
+                json!({"features":{},"limits":{"upload_cap_bytes_per_file":"none"}}),
+            ));
+        }
+        let content_type = request
+            .headers
+            .iter()
+            .find(|(name, _)| name == "content-type")
+            .map(|(_, value)| value.as_str());
+        assert_eq!(content_type, Some("image/png"));
+        Some(FixtureResponse::json(json!({
+            "file_id":"up-1","name":"a.png","size":2,
+            "sha256":hex::encode(Sha256::digest(b"hi")),
+        })))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let file = fixture.0.join("a.png");
+    fs::write(&file, "hi").unwrap();
+    let output = fixture.run(&[
+        "file-upload",
+        "--file",
+        file.to_str().unwrap(),
+        "--content-type",
+        "image/png",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+}

@@ -348,7 +348,13 @@ pub(super) fn staged_file_ids(
         let path = files::verified_staged_path(upload)
             .map_err(|error| writes::unknown(operation, &error, None))?;
         journal.mark_operation_unknown(operation.op_id)?;
-        let response = match client.upload_file(key, path, &upload.name, upload.size_bytes) {
+        let response = match client.upload_file(
+            key,
+            path,
+            &upload.name,
+            upload.size_bytes,
+            upload.content_type.as_deref(),
+        ) {
             Ok(response) => response,
             Err(error) => return Err(writes::record_failure(journal, operation, error)?),
         };

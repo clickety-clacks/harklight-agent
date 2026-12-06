@@ -90,6 +90,9 @@ enum Command {
             help = "Your importance estimate; Harklight decides the priority the recipient sees. Alarm places the message above ordinary activity without changing alerts. On Servers with quiet-by-default alerts, requests and high/now messages alert the phone. Other messages arrive quietly unless the recipient wants all alerts."
         )]
         importance: Option<String>,
+        /// Send without the Alarm marker (sets alarm to false).
+        #[arg(long)]
+        clear_alarm: bool,
         #[arg(
             long,
             help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
@@ -167,7 +170,7 @@ enum Command {
         prepare: bool,
         #[arg(long, requires = "op_id", conflicts_with_all = [
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
-            "message_type", "message_kind", "importance", "reply", "supersedes", "supersedes_local", "by_when",
+            "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json"
@@ -483,11 +486,20 @@ enum Command {
     FileUpload {
         #[arg(long)]
         file: PathBuf,
+        /// Media type to upload the file as (default application/octet-stream).
+        #[arg(long)]
+        content_type: Option<String>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
     /// Verify and save a file from a message or chat entry.
     FileGet {
+        /// Enable shared conversation projections on this command.
+        #[arg(long)]
+        shared: bool,
+        /// Include group conversations.
+        #[arg(long)]
+        groups: bool,
         #[arg(long)]
         file_id: String,
         #[arg(long)]
@@ -963,6 +975,9 @@ fn run_device_read(cli: &Cli) {
         Command::MessageEntries { shared, groups, .. } if *shared || *groups => {
             shared_client(client, "message-entries", *groups)
         }
+        Command::FileGet { shared, groups, .. } if *shared || *groups => {
+            shared_client(client, "file-get", *groups)
+        }
         Command::Groups => client.with_groups(),
         _ => client,
     };
@@ -1229,6 +1244,7 @@ fn run_device_write(cli: &Cli) {
             message_type,
             message_kind,
             importance,
+            clear_alarm,
             reply,
             supersedes,
             supersedes_local,
@@ -1266,6 +1282,7 @@ fn run_device_write(cli: &Cli) {
                 message_kind: message_kind.clone(),
                 reply: *reply,
                 importance: importance.clone(),
+                clear_alarm: *clear_alarm,
                 by_when: by_when.clone(),
                 stake: stake.clone(),
                 thread: thread.clone(),
@@ -1584,9 +1601,11 @@ fn run_device_write(cli: &Cli) {
                 device_id: device_id.as_deref(),
             },
         ),
-        Command::FileUpload { file, op_id } => {
-            writes::upload_file(&client, &mut journal, file, *op_id)
-        }
+        Command::FileUpload {
+            file,
+            content_type,
+            op_id,
+        } => writes::upload_file(&client, &mut journal, file, content_type.as_deref(), *op_id),
         Command::DiscardUploads { file_id, op_id } => {
             writes::discard_upload(&client, &mut journal, file_id, *op_id)
         }

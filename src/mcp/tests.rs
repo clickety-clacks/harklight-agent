@@ -8,7 +8,9 @@ use super::*;
 #[derive(Default)]
 struct Fake {
     runs: Mutex<VecDeque<Run>>,
+    /// Each run's arguments with `--flag=value` split into flag and value.
     calls: Mutex<Vec<(Vec<String>, Option<Duration>)>>,
+    raw: Mutex<Vec<Vec<String>>>,
 }
 
 impl Fake {
@@ -16,6 +18,7 @@ impl Fake {
         Self {
             runs: Mutex::new(runs.into()),
             calls: Mutex::default(),
+            raw: Mutex::default(),
         }
     }
 
@@ -37,20 +40,24 @@ impl Runner for Fake {
             .collect();
         // Staged files are gone after the call; capture their content now.
         let mut recorded = Vec::new();
-        for (index, arg) in argv.iter().enumerate() {
-            recorded.push(arg.clone());
-            if index > 0
-                && ["--file", "--answer-ui", "--choices-json", "--message-json"]
-                    .contains(&argv[index - 1].as_str())
-            {
-                let content = std::fs::read_to_string(arg).unwrap_or_default();
+        for arg in &argv {
+            let Some((flag, value)) = arg.split_once('=').filter(|_| arg.starts_with("--")) else {
+                recorded.push(arg.clone());
+                continue;
+            };
+            recorded.extend([flag.to_owned(), value.to_owned()]);
+            if ["--file", "--answer-ui", "--choices-json", "--message-json"].contains(&flag) {
+                let content = std::fs::read_to_string(value).unwrap_or_default();
                 recorded.push(format!("<content:{content}>"));
             }
         }
+        self.raw.lock().unwrap().push(argv);
         self.calls.lock().unwrap().push((recorded, wait.timeout));
         self.runs.lock().unwrap().pop_front().unwrap_or_default()
     }
 }
+
+const OP: &str = "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4";
 
 fn ok(lines: Vec<Value>) -> Run {
     Run {
@@ -200,30 +207,43 @@ fn protocol_errors_follow_json_rpc() {
 
 #[test]
 fn send_maps_every_field_to_the_cli() {
-    let server = Server::new(Fake::with(vec![committed(
-        "send",
-        json!({"message":{"item_id":"item-1","session":"s"}}),
-    )]));
+    let server = Server::new(Fake::with(vec![
+        committed("file-upload", json!({"file_id":"up-1"})),
+        committed(
+            "send",
+            json!({"message":{"item_id":"item-1","session":"s"}}),
+        ),
+    ]));
     let result = call(
         &server,
         "send",
         json!({
-            "title":"Pick","type":"request","body":"Which?","kind":"blocker","reply":true,
+            "title":"Pick","type":"request","body":"Which?","kind":"blocker","reply":true,"clear_alarm":true,
             "choices":["A","B"],"importance":"high","by_when":"2026-12-07T00:00:00Z","stake":"ship",
             "default":{"choice":"A","at":"2026-12-07T00:00:00Z"},"choice_styles":{"B":"destructive"},
             "thread":"t","display_name":"Desk","sender":"Coder","session":"new",
             "supersedes":["m1"],"op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
-            "files":[{"name":"note.txt","content_base64":"aGVsbG8="}],
+            "files":[{"name":"note.txt","content_type":"text/plain","content_base64":"aGVsbG8="}],
         }),
     );
     assert_eq!(result.get("isError"), None, "{result}");
+    // Inline files upload first, keyed from the send's op_id, then attach by ID.
+    let upload = server.runner.argv()[0].join(" ");
+    assert!(upload.starts_with("file-upload --file "), "{upload}");
+    assert!(
+        upload.contains("/note.txt <content:hello> --content-type text/plain --op-id "),
+        "{upload}"
+    );
+    assert!(!upload.contains(OP), "{upload}");
     assert_eq!(
         result["structuredContent"],
         json!({"message":{"item_id":"item-1","session":"s"},"op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"})
     );
-    let argv = server.runner.argv()[0].join(" ");
+    let argv = server.runner.argv()[1].join(" ");
     for part in [
         "send",
+        "--file-id up-1",
+        "--clear-alarm",
         "--choice A --choice B",
         "--body Which?",
         "--kind blocker",
@@ -241,11 +261,55 @@ fn send_maps_every_field_to_the_cli() {
         "--session new",
         "--supersedes m1",
         "--op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
-        "<content:hello>",
     ] {
         assert!(argv.contains(part), "{part} in {argv}");
     }
-    assert!(argv.contains("/note.txt <content:hello>"), "{argv}");
+
+    // Repeating the call repeats the same upload key.
+    let again = Server::new(Fake::with(vec![
+        committed("file-upload", json!({"file_id":"up-1"})),
+        committed("send", json!({})),
+    ]));
+    call(
+        &again,
+        "send",
+        json!({"title":"Pick","type":"fyi","op_id":OP,
+               "files":[{"name":"note.txt","content_base64":"aGVsbG8="}]}),
+    );
+    let key =
+        |argv: &[String]| argv[argv.iter().position(|arg| arg == "--op-id").unwrap() + 1].clone();
+    assert_eq!(key(&again.runner.argv()[0]), key(&server.runner.argv()[0]));
+}
+
+#[test]
+fn values_that_start_with_a_hyphen_stay_values() {
+    let server = Server::new(Fake::with(vec![committed("send", json!({}))]));
+    call(
+        &server,
+        "send",
+        json!({"title":"-x","type":"fyi","body":"- first item","op_id":OP}),
+    );
+    let raw = server.runner.raw.lock().unwrap()[0].clone();
+    assert!(raw.contains(&"--body=- first item".to_owned()), "{raw:?}");
+    assert!(raw.contains(&"--title=-x".to_owned()), "{raw:?}");
+}
+
+#[test]
+fn file_upload_passes_its_content_type() {
+    let server = Server::new(Fake::with(vec![committed(
+        "file-upload",
+        json!({"file_id":"u"}),
+    )]));
+    call(
+        &server,
+        "file_upload",
+        json!({"name":"a.png","content_type":"image/png","content_base64":"aA==","op_id":OP}),
+    );
+    let argv = server.runner.argv()[0].join(" ");
+    assert!(
+        argv.contains("--content-type image/png --op-id 3f0c1a52"),
+        "{argv}"
+    );
 }
 
 #[test]
@@ -392,8 +456,8 @@ fn writes_map_to_their_cli_commands() {
         ),
         (
             "reply",
-            json!({"item_id":"i","body":"b","in_reply_to":"e","notify_person_id":"p","file_ids":["f"],"groups":true}),
-            "reply --item-id i --body b --in-reply-to e --notify-person-id p --file-id f --groups",
+            json!({"item_id":"i","body":"b","in_reply_to":"e","notify_person_id":"p","file_ids":["f"],"groups":true,"op_id":OP}),
+            "reply --item-id i --body b --in-reply-to e --notify-person-id p --file-id f --groups --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
         (
             "retract",
@@ -447,8 +511,8 @@ fn writes_map_to_their_cli_commands() {
         ),
         (
             "revise",
-            json!({"item_id":"i","base_revision":2,"title":"T","body":"B","choices":["Y"],"clear_default":true,"clear_files":true,"shared":true}),
-            "revise --choice Y --body B --title T --clear-default --item-id i --base-revision 2 --clear-files --shared",
+            json!({"item_id":"i","base_revision":2,"title":"T","body":"B","choices":["Y"],"clear_default":true,"clear_files":true,"shared":true,"op_id":OP}),
+            "revise --choice Y --body B --title T --clear-default --item-id i --base-revision 2 --clear-files --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
     ];
     for (tool, arguments, expected) in cases {
@@ -510,10 +574,14 @@ fn uploads_and_discards_return_hosted_shapes() {
         result["structuredContent"],
         json!({"file_ids":["up-1"],"op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"})
     );
-    let result = call(&server, "discard_uploads", json!({"file_ids":["u1","u2"]}));
+    let result = call(
+        &server,
+        "discard_uploads",
+        json!({"file_ids":["u1","u2"],"op_id":OP}),
+    );
     assert_eq!(
         result["structuredContent"],
-        json!({"discarded":["u1","u2"]})
+        json!({"discarded":["u1","u2"],"op_id":OP})
     );
     let argv: Vec<String> = server
         .runner
@@ -526,8 +594,41 @@ fn uploads_and_discards_return_hosted_shapes() {
         "{}",
         argv[0]
     );
-    assert_eq!(argv[1], "discard-uploads --file-id u1");
-    assert_eq!(argv[2], "discard-uploads --file-id u2");
+    assert!(
+        argv[1].starts_with("discard-uploads --file-id u1 --op-id "),
+        "{}",
+        argv[1]
+    );
+    assert!(
+        argv[2].starts_with("discard-uploads --file-id u2 --op-id "),
+        "{}",
+        argv[2]
+    );
+    assert_ne!(argv[1].split(' ').last(), argv[2].split(' ').last());
+    assert!(!argv[1].contains(OP));
+}
+
+#[test]
+fn a_failed_discard_reports_what_was_discarded_and_the_op_id() {
+    let server = Server::new(Fake::with(vec![
+        committed("discard-uploads", json!({})),
+        Run {
+            stdout: vec![
+                json!({"kind":"refused","operation":"discard-uploads","op_id":"x","status":404,"error":"not_found"}),
+            ],
+            code: Some(2),
+            ..Run::default()
+        },
+    ]));
+    let result = call(
+        &server,
+        "discard_uploads",
+        json!({"file_ids":["u1","u2"],"op_id":OP}),
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["structuredContent"]["discarded"], json!(["u1"]));
+    assert_eq!(result["structuredContent"]["op_id"], OP);
+    assert_eq!(result["structuredContent"]["error"], "not_found");
 }
 
 #[test]
@@ -693,8 +794,16 @@ fn file_get_returns_the_bytes_as_image_or_resource_content() {
     struct Saver;
     impl Runner for Saver {
         fn run(&self, args: &[OsString], _: &Wait<'_>) -> Run {
-            let at = args.iter().position(|arg| arg == "--output").unwrap();
-            std::fs::write(&args[at + 1], b"\x89PNG\r\n").unwrap();
+            let args: Vec<String> = args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert!(args.contains(&"--groups".to_owned()), "{args:?}");
+            let output = args
+                .iter()
+                .find_map(|arg| arg.strip_prefix("--output="))
+                .unwrap();
+            std::fs::write(output, b"\x89PNG\r\n").unwrap();
             ok(vec![
                 json!({"kind":"file_saved","file_id":"f","size":6,"sha256":"abc","path":"x"}),
             ])
@@ -704,7 +813,7 @@ fn file_get_returns_the_bytes_as_image_or_resource_content() {
     let cancel = AtomicBool::new(false);
     let result = server.call_tool(
         "file_get",
-        json!({"file_id":"f"}).as_object().unwrap(),
+        json!({"file_id":"f","groups":true}).as_object().unwrap(),
         &cancel,
         &|| {},
     );

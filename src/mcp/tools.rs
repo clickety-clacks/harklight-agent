@@ -11,6 +11,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{Run, Runner, Wait};
@@ -150,15 +151,18 @@ impl Argv {
         self
     }
 
+    /// `--flag=value`, so a value that starts with "-" stays a value.
     fn opt(&mut self, flag: &str, value: Option<String>) -> &mut Self {
         if let Some(value) = value {
-            self.arg(flag).arg(value);
+            self.arg(format!("{flag}={value}"));
         }
         self
     }
 
     fn path(&mut self, flag: &str, path: &Path) -> &mut Self {
-        self.arg(flag).arg(path.as_os_str())
+        let mut arg = OsString::from(format!("{flag}="));
+        arg.push(path.as_os_str());
+        self.arg(arg)
     }
 
     fn flag(&mut self, flag: &str, on: bool) -> &mut Self {
@@ -170,7 +174,7 @@ impl Argv {
 
     fn each(&mut self, flag: &str, values: Vec<String>) -> &mut Self {
         for value in values {
-            self.arg(flag).arg(value);
+            self.opt(flag, Some(value));
         }
         self
     }
@@ -241,19 +245,56 @@ fn local_error(message: String) -> ToolError {
     ToolError(json!({"error":"agent_error","retryable":false,"message":message}))
 }
 
-/// Inline files (`{name, content_base64}`) staged as files for `--file`.
-fn stage_files(scratch: &mut Scratch, args: &Args<'_>, key: &str) -> Result<Vec<PathBuf>> {
-    let Some(value) = args.get(key) else {
+/// The call's operation ID: the caller's, or a new one, so the uploads a write
+/// makes can be derived from it and returned with it.
+fn call_op_id(args: &Args<'_>) -> Result<Uuid> {
+    match args.str("op_id") {
+        None => Ok(Uuid::new_v4()),
+        Some(text) => Uuid::parse_str(&text)
+            .ok()
+            .filter(|id| id.get_version_num() == 4)
+            .ok_or_else(|| refuse("op_id must be a UUIDv4", "op_id")),
+    }
+}
+
+/// A UUIDv4-shaped key derived from an operation ID and a label, so repeating
+/// a call with the same op_id repeats its uploads and discards exactly.
+fn derived_key(op_id: Uuid, label: &str) -> Uuid {
+    let digest = Sha256::new()
+        .chain_update(op_id.as_bytes())
+        .chain_update(label.as_bytes())
+        .finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_random_bytes(bytes).into_uuid()
+}
+
+/// Upload inline files (`{name, content_type?, content_base64}`) with
+/// `file-upload`, each keyed from the write's op_id; return their file IDs.
+fn upload_inline(call: &mut Call<'_, '_>, key: &str, op_id: Uuid) -> Result<Vec<String>> {
+    let Some(value) = call.args.get(key).cloned() else {
         return Ok(Vec::new());
     };
     let Some(items) = value.as_array() else {
         return Err(refuse(format!("{key} must be an array"), key));
     };
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| stage_file(scratch, item, &format!("{key}[{index}].")))
-        .collect()
+    let mut file_ids = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let path = stage_file(&mut call.scratch, item, &format!("{key}[{index}]."))?;
+        let mut argv = Argv::new(&["file-upload"]);
+        argv.path("--file", &path)
+            .opt("--content-type", item.get("content_type").and_then(scalar))
+            .opt(
+                "--op-id",
+                Some(derived_key(op_id, &format!("file-{index}")).to_string()),
+            );
+        let uploaded = call.write(&argv).map_err(|ToolError(mut body)| {
+            body["op_id"] = op_id.to_string().into();
+            ToolError(body)
+        })?;
+        file_ids.push(scalar(&uploaded["file_id"]).unwrap_or_default());
+    }
+    Ok(file_ids)
 }
 
 fn stage_file(scratch: &mut Scratch, item: &Value, prefix: &str) -> Result<PathBuf> {
@@ -478,7 +519,8 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         "listen" => listen(call)?.into(),
         "read" => read(call)?.into(),
         "reply" => {
-            let paths = stage_files(&mut call.scratch, &call.args, "files")?;
+            let op_id = call_op_id(&call.args)?;
+            let uploaded = upload_inline(call, "files", op_id)?;
             let a = &call.args;
             let mut argv = Argv::new(&["reply"]);
             argv.field(a, "item_id", "--item-id")
@@ -486,11 +528,9 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .field(a, "in_reply_to", "--in-reply-to")
                 .field(a, "notify_person_id", "--notify-person-id")
                 .each("--file-id", a.strings("file_ids")?)
+                .each("--file-id", uploaded)
                 .scope(a)
-                .op_id(a);
-            for path in &paths {
-                argv.path("--file", path);
-            }
+                .opt("--op-id", Some(op_id.to_string()));
             call.write(&argv)?.into()
         }
         "revise" => revise(call)?.into(),
@@ -550,7 +590,9 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         "file_upload" => {
             let path = stage_file(&mut call.scratch, &Value::Object(arguments.clone()), "")?;
             let mut argv = Argv::new(&["file-upload"]);
-            argv.path("--file", &path).op_id(&call.args);
+            argv.path("--file", &path)
+                .field(&call.args, "content_type", "--content-type")
+                .op_id(&call.args);
             let mut output = call.write(&argv)?;
             let file_id = output
                 .as_object_mut()
@@ -560,13 +602,23 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         }
         "file_get" => file_get(call)?,
         "discard_uploads" => {
+            // One operation: each discard is keyed from the call's op_id, so
+            // repeating the call with that op_id retries only what didn't finish.
+            let op_id = call_op_id(&call.args)?;
             let ids = call.args.strings("file_ids")?;
-            for id in &ids {
+            for (index, id) in ids.iter().enumerate() {
                 let mut argv = Argv::new(&["discard-uploads"]);
-                argv.opt("--file-id", Some(id.clone()));
-                call.write(&argv)?;
+                argv.opt("--file-id", Some(id.clone())).opt(
+                    "--op-id",
+                    Some(derived_key(op_id, &format!("discard-{index}")).to_string()),
+                );
+                call.write(&argv).map_err(|ToolError(mut body)| {
+                    body["op_id"] = op_id.to_string().into();
+                    body["discarded"] = json!(ids[..index]);
+                    ToolError(body)
+                })?;
             }
-            json!({"discarded":ids}).into()
+            json!({"discarded":ids,"op_id":op_id.to_string()}).into()
         }
         "file_use" => {
             let a = &call.args;
@@ -694,6 +746,7 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
         .field(a, "kind", "--kind")
         .flag("--reply", a.flag("reply"))
         .field(a, "importance", "--importance")
+        .flag("--clear-alarm", a.flag("clear_alarm"))
         .field(a, "by_when", "--by-when")
         .field(a, "stake", "--stake");
     if let Some(default) = a.get("default") {
@@ -706,16 +759,17 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
         };
         for (choice, style) in styles {
             let style = scalar(style).unwrap_or_default();
-            argv.arg("--choice-style").arg(format!("{choice}={style}"));
+            argv.opt("--choice-style", Some(format!("{choice}={style}")));
         }
     }
     Ok(())
 }
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
+    let op_id = call_op_id(&call.args)?;
     let mut argv = Argv::new(&["send"]);
     field_options(call, &mut argv)?;
-    let paths = stage_files(&mut call.scratch, &call.args, "files")?;
+    let uploaded = upload_inline(call, "files", op_id)?;
     if let Some(ui) = call.args.get("answer_ui") {
         let path = call.scratch.json("answer-ui.json", ui)?;
         argv.path("--answer-ui", &path);
@@ -734,18 +788,16 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
         .each("--supersedes", a.strings("supersedes")?)
         .each("--person-id", a.strings("person_ids")?)
         .each("--file-id", a.strings("file_ids")?)
+        .each("--file-id", uploaded)
         .field(a, "organization_id", "--organization")
         .field(a, "group_id", "--group-id")
         .field(a, "group_name", "--group-name")
         .field(a, "decider_id", "--decider-id")
-        .op_id(a);
+        .opt("--op-id", Some(op_id.to_string()));
     if let Some(progress) = a.get("progress") {
         argv.opt("--progress", progress.get("percent").and_then(scalar))
             .opt("--progress-stage", progress.get("stage").and_then(scalar))
             .opt("--progress-note", progress.get("note").and_then(scalar));
-    }
-    for path in &paths {
-        argv.path("--file", path);
     }
     call.write(&argv)
 }
@@ -765,21 +817,19 @@ fn revise(call: &mut Call<'_, '_>) -> Result<Value> {
         argv.opt("--title", Some(title))
             .field(a, "type", "--type")
             .flag("--clear-choices", a.flag("clear_choices"))
-            .flag("--clear-default", a.flag("clear_default"))
-            .flag("--clear-alarm", a.flag("clear_alarm"));
+            .flag("--clear-default", a.flag("clear_default"));
     }
-    let paths = stage_files(&mut call.scratch, &call.args, "files")?;
+    let op_id = call_op_id(&call.args)?;
+    let uploaded = upload_inline(call, "files", op_id)?;
     let a = &call.args;
     argv.field(a, "item_id", "--item-id")
         .field(a, "base_revision", "--base-revision")
         .field(a, "in_reply_to", "--in-reply-to")
         .each("--file-id", a.strings("file_ids")?)
+        .each("--file-id", uploaded)
         .flag("--clear-files", a.flag("clear_files"))
         .scope(a)
-        .op_id(a);
-    for path in &paths {
-        argv.path("--file", path);
-    }
+        .opt("--op-id", Some(op_id.to_string()));
     call.write(&argv)
 }
 
@@ -830,8 +880,8 @@ fn pending_baseline(call: &Call<'_, '_>) -> Result<(Vec<Value>, Value, Option<St
         .ok_or_else(|| failure(&run))?;
     let token = prepared["token"].as_str().unwrap_or_default().to_owned();
     let continuation = prepared["continuation"].as_str().map(str::to_owned);
-    let mut argv = Argv::new(&["read", "--pending", "--resume"]);
-    argv.arg(token);
+    let mut argv = Argv::new(&["read", "--pending"]);
+    argv.opt("--resume", Some(token));
     feed_scope(&mut argv, &call.args);
     let run = call.run(&argv);
     if run.code != Some(0) {
@@ -947,7 +997,8 @@ fn file_get(call: &mut Call<'_, '_>) -> Result<Output> {
     let output = call.scratch.dir()?.join("download");
     let mut argv = Argv::new(&["file-get"]);
     argv.field(&call.args, "file_id", "--file-id")
-        .path("--output", &output);
+        .path("--output", &output)
+        .scope(&call.args);
     let saved = call.read(&argv)?;
     let bytes = fs::read(&output)
         .map_err(|error| local_error(format!("could not read the saved file: {error}")))?;

@@ -163,6 +163,7 @@ fn stage_upload(
         upload_cap_bytes_per_file: upload_cap,
         upload_id: None,
         upload_key: None,
+        content_type: None,
     })
 }
 

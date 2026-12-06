@@ -23,6 +23,7 @@ impl AgentClient {
         path: &Path,
         name: &str,
         size: u64,
+        content_type: Option<&str>,
     ) -> Result<Value, V2Error> {
         let file = File::open(path).map_err(V2Error::LocalFile)?;
         if file.metadata().map_err(V2Error::LocalFile)?.len() != size {
@@ -36,7 +37,10 @@ impl AgentClient {
             .post(self.url(&["files"])?)
             .header("Idempotency-Key", key.to_string())
             .header(ACCEPT, "application/json")
-            .header(CONTENT_TYPE, "application/octet-stream")
+            .header(
+                CONTENT_TYPE,
+                content_type.unwrap_or("application/octet-stream"),
+            )
             .header(CONTENT_LENGTH, size)
             .header(CONTENT_DISPOSITION, file_disposition(name))
             .body(Body::sized(file, size));
@@ -124,7 +128,7 @@ mod tests {
         let server =
             SlowServer::respond(Duration::ZERO, "201 Created", &[], r#"{"file_id":"one"}"#);
         let result =
-            client_for(&server).upload_file(key, &path, "f + résumé.jpg", bytes.len() as u64);
+            client_for(&server).upload_file(key, &path, "f + résumé.jpg", bytes.len() as u64, None);
         std::fs::remove_file(path).unwrap();
         assert_eq!(result.unwrap()["file_id"], "one");
         let request = server.request();
