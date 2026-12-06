@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.2.14
+
+- When the Server refuses a request and says why, the CLI now shows the reason
+  and message, for example when a sender ID isn't granted. JSON output adds
+  `reason`, `message`, `sender_id` and `granted_senders` when the Server
+  supplies them; other output is unchanged.
+- `focus --follow` and the new `listen --follow --focus` ask the Server for
+  focus changes on the live feed. Other reads and listens don't receive focus.
+- Encrypted connections prefer the hybrid post-quantum key exchange
+  X25519MLKEM768 and fall back to the classical exchange when the Server
+  doesn't offer it.
+
+Compatibility: protocol 0.2. Servers from 0.2.42 send focus on a live feed only
+when it's asked for, so `focus --follow` needs this release with those Servers.
+Older Servers ignore the request and behave as before. Refusal details appear
+with Servers from 0.2.42; older Servers' refusals look as they did.
+
 ## 0.2.13
 
 - Progress is its own message kind. Create it with `send --type progress
