@@ -399,11 +399,13 @@ A Server without a needed feature refuses with `unsupported` (exit 5) before
 any write. The MCP tools `inbox`, `item_get`, `answer`, `seen`, `bulk_seen`,
 `dismiss` and `person_reply` run these commands.
 
-Harklight Server packages no longer include a `harklight agent` command; these
-commands replace it. `agent search` is `search` (`--message` is
+From Harklight Server 0.2.46, Server packages no longer include a `harklight
+agent` command; these commands replace it. `agent search` is `search` (`--message` is
 `--message-id`), `agent get` is `item-get`, `agent answer` and `agent respond`
 are `answer` (the answer file's members are its options), and `agent keygen`
-with `owner agent-register` is `setup`.
+with `owner agent-register` is `setup`: `harklight-agent` needs no agent
+registration, because it connects through the connection that setup has the
+owner approve.
 
 ## Change feed
 
