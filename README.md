@@ -375,7 +375,12 @@ and `--after` invocations keep the Agent 0.2.0 behavior, including its gap
 for waiting Chat on answered items during a historical snapshot. Server
 0.2.4 and 0.2.5 retain that earlier behavior for default reads as well.
 
-Use `focus` to read current focus and `show --item-id ID [--chat]` to request
+Use `focus` to read current focus; it prints `{"clients":[...]}`.
+`focus --follow` prints one JSON line per change, starting with the current
+value: `{"kind":"focus","data":{"focus":{"clients":[...]}}}`. A live
+`listen --follow` feed includes those focus lines only with `--focus`; without
+it, the Server sends no focus events to the feed.
+Use `show --item-id ID [--chat]` to request
 a view on a device. `advisory-ack --item-id ID --advisory-id ID` records
 advisory delivery.
 

@@ -128,6 +128,12 @@ impl AgentClient {
         self
     }
 
+    /// Ask the Server to include focus events on the live feed (focus=1).
+    pub fn with_focus(mut self, focus: bool) -> Self {
+        self.focus = focus;
+        self
+    }
+
     fn delivery_request(
         request: reqwest::blocking::RequestBuilder,
         ack2: bool,
@@ -194,6 +200,9 @@ impl AgentClient {
         if let Some(session) = session {
             url.query_pairs_mut()
                 .append_pair("session", &session.to_string());
+        }
+        if self.focus {
+            url.query_pairs_mut().append_pair("focus", "1");
         }
         let request = stream_client
             .get(url)
@@ -989,6 +998,38 @@ mod tests {
             server.ca_pem.as_bytes(),
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn focus_opt_in_adds_focus_to_the_live_feed_only() {
+        let (_root, journal) = open();
+        let session = Uuid::new_v4();
+        let server = SlowServer::sequence(vec![
+            FixtureResponse::json(json!({"rev":12,"changes":[],"more":false})),
+            FixtureResponse {
+                status: "200 OK", headers: &[("Content-Type","text/event-stream")],
+                body: "id: 17\nevent: entry\ndata: {\"entry_id\":\"opaque\",\"item_id\":\"item\",\"rev\":17}\n\n".into(),
+                truncate: false,
+            },
+        ]);
+        run(
+            &client(&server).with_focus(true),
+            &journal,
+            Some(session),
+            Start::After(7),
+            Mode::Next,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let requests = server.requests();
+        assert_eq!(
+            requests[0].line.trim_end(),
+            format!("GET /v2/agent/changes?after=7&session={session} HTTP/1.1")
+        );
+        assert_eq!(
+            requests[1].line.trim_end(),
+            format!("GET /v2/agent/changes?session={session}&focus=1 HTTP/1.1")
+        );
     }
 
     #[test]
