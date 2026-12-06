@@ -1108,6 +1108,11 @@ fn run_device_read(cli: &Cli) {
             if matches!(&cli.command, Command::MessageGet { revision: None, .. }) {
                 commands::report_recipient_reach(&response["message"]);
             }
+            let response = if operation == "message-entries" {
+                harklight_agent::v2::with_chat_notices(response)
+            } else {
+                response
+            };
             println!("{response}");
         }
         Err(error) => fail_read(operation, error, false),
