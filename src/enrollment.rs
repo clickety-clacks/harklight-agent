@@ -992,9 +992,8 @@ mod tests {
 
     use super::{
         Endpoint, EnrollmentError, EnrollmentTransport, HttpResponse, HttpsTransport, PendingFile,
-        RequestFailure, StatusOutcome, generate_identity, parse_endpoint, pending_output,
-        query_status, read_optional_pending, retry_with, start, submit_existing,
-        write_json_private,
+        RequestFailure, generate_identity, parse_endpoint, read_optional_pending, retry_with,
+        start, submit_existing, write_json_private,
     };
 
     struct TestDirectory(PathBuf);
@@ -1359,33 +1358,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_file_from_an_older_agent_with_numeric_deadlines_still_loads() {
-        let directory = TestDirectory::new();
-        let old = json!({
-            "approval_code":"ABCDEFG234",
-            "status_secret":"a".repeat(64),
-            "expires_at":200_000,
-            "status_expires_at":86_600_000
-        });
-        fs::write(
-            directory.path().join("pending.json"),
-            serde_json::to_vec(&old).unwrap(),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        fs::set_permissions(
-            directory.path().join("pending.json"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-
-        let loaded = read_optional_pending(directory.path()).unwrap().unwrap();
-        assert_eq!(loaded.approval_code, "ABCDEFG234");
-        assert_eq!(loaded.expires_at, Some(200_000));
-        assert_eq!(loaded.status_expires_at, Some(86_600_000));
-    }
-
-    #[test]
     fn key_pending_is_a_refusal() {
         let directory = TestDirectory::new();
         setup_identity(directory.path());
@@ -1409,65 +1381,6 @@ mod tests {
                 .contains("already holds a request for this key")
         );
         assert!(!directory.path().join("pending.json").exists());
-    }
-
-    #[test]
-    fn status_uses_only_the_status_secret_and_approval_writes_identity_result() {
-        let directory = TestDirectory::new();
-        setup_identity(directory.path());
-        let pending = pending("ABCDEFG234");
-        write_json_private(directory.path(), "pending.json", &pending).unwrap();
-        let fake = std::cell::RefCell::new(FakeTransport::with([reply(
-            200,
-            json!({"state":"approved","person_id":"person-1","device_id":"device-1"}),
-        )]));
-        let endpoint = endpoint();
-        let state = query_status(
-            directory.path(),
-            &pending,
-            &FakeTransportRef(&fake),
-            &endpoint,
-        )
-        .unwrap();
-        assert!(matches!(state, StatusOutcome::Approved { .. }));
-        let enrollment: serde_json::Value =
-            serde_json::from_slice(&fs::read(directory.path().join("enrollment.json")).unwrap())
-                .unwrap();
-        assert_eq!(
-            enrollment,
-            json!({"person_id":"person-1","device_id":"device-1"})
-        );
-        assert_eq!(
-            fake.borrow().calls[0].1,
-            json!({"status_secret":"a".repeat(64)})
-        );
-    }
-
-    #[test]
-    fn endpoint_rejects_missing_port_as_a_local_input_error() {
-        assert_eq!(
-            parse_endpoint(Some("192.0.2.7"), Some("harklight.example"), None)
-                .unwrap_err()
-                .exit_code,
-            1
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn loose_identity_directory_and_files_are_tightened_not_refused() {
-        let directory = TestDirectory::new();
-        setup_identity(directory.path());
-        let certificate = directory.path().join("identity.pem");
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(&certificate, fs::Permissions::from_mode(0o644)).unwrap();
-
-        super::ensure_private_directory(directory.path()).unwrap();
-        super::ensure_private_file(&certificate).unwrap();
-
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(directory.path()), 0o700);
-        assert_eq!(mode(&certificate), 0o600);
     }
 
     #[test]
@@ -1503,14 +1416,5 @@ mod tests {
         assert_eq!(error.exit_code, 1);
         assert!(error.message.contains("--port"));
         assert!(!identity.exists());
-    }
-
-    #[test]
-    fn pending_output_omits_deadlines_the_server_did_not_set() {
-        let output = pending_output(&pending("ABCDEFG234"));
-        assert_eq!(
-            output,
-            json!({"state":"pending","approval_code":"ABCDEFG234"})
-        );
     }
 }

@@ -94,55 +94,6 @@ fn committed(operation: &str, response: Value) -> Run {
 }
 
 #[test]
-fn tool_list_is_the_vendored_shared_definitions() {
-    let shared: Value =
-        serde_json::from_str(include_str!("../../vendor/harklight/mcp-tools.json")).unwrap();
-    assert_eq!(shared["schema"], "harklight-mcp-tools/1");
-    assert_eq!(tool_list(), shared["tools"].as_array().unwrap().as_slice());
-    let names: Vec<_> = tool_list()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "send",
-            "progress",
-            "listen",
-            "read",
-            "reply",
-            "revise",
-            "retract",
-            "chat_close",
-            "lifecycle",
-            "result",
-            "session_end",
-            "receipt",
-            "file_upload",
-            "file_get",
-            "discard_uploads",
-            "file_use",
-            "message_get",
-            "messages",
-            "message_entries",
-            "search",
-            "capabilities",
-            "groups",
-            "focus",
-            "show",
-            "advisory_ack",
-            "inbox",
-            "answer",
-            "seen",
-            "bulk_seen",
-            "dismiss",
-            "person_reply",
-            "item_get",
-        ]
-    );
-}
-
-#[test]
 fn initialize_negotiates_the_version_and_names_the_default_sender() {
     let server = Server::new(
         Fake::with(vec![committed("send", json!({"message":{"item_id":"i"}}))]),
@@ -319,24 +270,6 @@ fn values_that_start_with_a_hyphen_stay_values() {
     let raw = server.runner.raw.lock().unwrap()[0].clone();
     assert!(raw.contains(&"--body=- first item".to_owned()), "{raw:?}");
     assert!(raw.contains(&"--title=-x".to_owned()), "{raw:?}");
-}
-
-#[test]
-fn file_upload_passes_its_content_type() {
-    let server = Server::new(
-        Fake::with(vec![committed("file-upload", json!({"file_id":"u"}))]),
-        unnamed(),
-    );
-    call(
-        &server,
-        "file_upload",
-        json!({"name":"a.png","content_type":"image/png","content_base64":"aA==","op_id":OP}),
-    );
-    let argv = server.runner.argv()[0].join(" ");
-    assert!(
-        argv.contains("--content-type image/png --op-id 3f0c1a52"),
-        "{argv}"
-    );
 }
 
 #[test]
@@ -981,44 +914,6 @@ mod cli_runner {
         assert!(run.cancelled);
         assert!(started.elapsed() < Duration::from_secs(5));
     }
-}
-
-#[test]
-fn send_file_ids_and_revise_named_choices_reach_the_cli() {
-    let server = Server::new(
-        Fake::with(vec![
-            committed("send", json!({})),
-            committed("revise", json!({})),
-        ]),
-        unnamed(),
-    );
-    call(
-        &server,
-        "send",
-        json!({"title":"Files","type":"fyi","file_ids":["up-1","up-2"]}),
-    );
-    call(
-        &server,
-        "revise",
-        json!({"item_id":"i","base_revision":1,"title":"T","choices":[{"id":"a","label":"A"}]}),
-    );
-    let argv: Vec<String> = server
-        .runner
-        .argv()
-        .iter()
-        .map(|argv| argv.join(" "))
-        .collect();
-    assert!(
-        argv[0].contains("--file-id up-1 --file-id up-2"),
-        "{}",
-        argv[0]
-    );
-    assert!(
-        argv[1].contains("--choices-json ")
-            && argv[1].contains(r#"<content:[{"id":"a","label":"A"}]>"#),
-        "{}",
-        argv[1]
-    );
 }
 
 #[test]

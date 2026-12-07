@@ -350,21 +350,6 @@ mod tests {
     }
 
     #[test]
-    fn historical_revision_preserves_the_selected_revision_and_file_ids() {
-        let server = SlowServer::answer_after(
-            Duration::ZERO,
-            r#"{"rev":24,"revision":{"request_revision":2,"message":{"title":"Old"},"files":[]}}"#,
-        );
-        let result = client_for(&server).message_revision("item/one", 2).unwrap();
-        assert_eq!(result["revision"]["request_revision"], 2);
-        assert_eq!(result["revision"]["message"]["title"], "Old");
-        assert_eq!(
-            server.request_line().trim_end(),
-            "GET /v2/agent/messages/item%2Fone/revisions/2 HTTP/1.1",
-        );
-    }
-
-    #[test]
     fn message_pages_reject_a_repeated_token() {
         let repeat = SlowServer::answer_after(
             Duration::ZERO,

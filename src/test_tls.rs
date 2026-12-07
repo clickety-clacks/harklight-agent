@@ -26,6 +26,7 @@ pub struct SlowServer {
     handle: JoinHandle<Vec<RecordedRequest>>,
 }
 
+#[allow(dead_code)] // Used by the executable integration tests.
 pub struct TestIdentity {
     pub certificate: Vec<u8>,
     pub key: Vec<u8>,
@@ -99,6 +100,7 @@ impl SlowServer {
         .0
     }
 
+    #[allow(dead_code)] // Used by the executable integration tests.
     pub fn mutual_tls(body: &'static str) -> (Self, TestIdentity) {
         let (server, identity) = Self::serve(
             Duration::ZERO,
@@ -167,8 +169,7 @@ impl SlowServer {
         .0
     }
 
-    #[allow(dead_code)]
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Used by the executable integration tests.
     pub fn mutual_tls_respond_once(
         respond: impl FnOnce(&RecordedRequest) -> Option<FixtureResponse> + Send + 'static,
     ) -> (Self, TestIdentity) {
@@ -177,6 +178,7 @@ impl SlowServer {
         (server, identity.unwrap())
     }
 
+    #[allow(dead_code)] // Used by the executable integration tests.
     pub fn mutual_tls_respond_to(
         respond: impl Fn(&RecordedRequest) -> Option<FixtureResponse> + Send + Sync + 'static,
     ) -> (Self, TestIdentity) {
