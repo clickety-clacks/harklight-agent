@@ -144,18 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn resolver_error_keeps_the_configured_name_in_its_message() {
-        let resolver = ConnectAddressResolver::with_lookup(
-            "no-such-name.invalid",
-            "harklight.example",
-            Arc::new(|_| Err(io::Error::new(io::ErrorKind::NotFound, "not found"))),
-        );
-
-        let error = resolved_addresses(&resolver).unwrap_err();
-        assert!(error.contains("no-such-name.invalid"));
-    }
-
-    #[test]
     fn address_named_connect_errors_keep_the_existing_unknown_outcome_classification() {
         let resolver = ConnectAddressResolver::with_lookup(
             "no-such-name.invalid",

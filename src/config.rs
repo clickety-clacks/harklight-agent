@@ -171,13 +171,6 @@ impl EnrolledIdentity {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_test_identity(mut self, identity: crate::test_tls::TestIdentity) -> Self {
-        self.certificate_pem = identity.certificate;
-        self.key_pem = identity.key;
-        self
-    }
-
     pub(crate) fn server_binding(&self) -> String {
         let ca = hex::encode(Sha256::digest(&self.ca_pem));
         let identity = (

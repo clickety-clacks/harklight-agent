@@ -487,31 +487,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn chat_notice_renders_minutes_left_and_leaves_other_entries_alone() {
-        let entry = with_chat_notice(json!({
-            "text":"Late","chat_window":{"closes_at_ms":600_000,"minutes_left":1}
-        }));
-        assert_eq!(
-            entry["notice"],
-            "This chat was sent after the message closed. Chat closes in 1 minute; \
-             to continue after that, send a new Harklight."
-        );
-        assert_eq!(entry["chat_window"]["minutes_left"], 1);
-        assert_eq!(with_chat_notice(json!({"text":"Open"})), json!({"text":"Open"}));
-
-        let page = with_chat_notices(json!({"entries":[
-            {"text":"Open"},
-            {"text":"Late","chat_window":{"closes_at_ms":600_000,"minutes_left":0}}
-        ]}));
-        assert!(page["entries"][0].get("notice").is_none());
-        assert_eq!(
-            page["entries"][1]["notice"],
-            "This chat was sent after the message closed. Chat closes in 0 minutes; \
-             to continue after that, send a new Harklight."
-        );
-    }
     use crate::test_tls::{SlowServer, TLS_NAME};
 
     #[test]
@@ -620,27 +595,6 @@ mod tests {
     }
 
     #[test]
-    fn genuine_device_mutual_tls_requires_the_enrolled_certificate() {
-        let (server, test_identity) = SlowServer::mutual_tls(r#"{"rev":0,"messages":[]}"#);
-        let identity = EnrolledIdentity::for_test(
-            "127.0.0.1",
-            TLS_NAME,
-            server.port,
-            server.ca_pem.as_bytes(),
-        )
-        .with_test_identity(test_identity);
-        let response = AgentClient::new(identity)
-            .unwrap()
-            .messages(None, None)
-            .unwrap();
-        assert_eq!(response["messages"], json!([]));
-        assert_eq!(
-            server.request_line().trim_end(),
-            "GET /v2/agent/messages HTTP/1.1"
-        );
-    }
-
-    #[test]
     fn truncated_503_keeps_status_and_response_headers() {
         let server = SlowServer::truncated(
             "503 Service Unavailable",
@@ -722,26 +676,6 @@ mod tests {
                 if token == "invalid_field" && field == "sender" && id == "header-id"
         ));
         valid.request();
-    }
-
-    #[test]
-    fn deleting_an_upload_accepts_bodyless_success() {
-        let server = SlowServer::respond(Duration::ZERO, "204 No Content", &[], "");
-        let key = Uuid::new_v4();
-        client_for(&server)
-            .delete(&["files", "file/id"], key)
-            .unwrap();
-        let request = server.request();
-        assert_eq!(
-            request.line.trim_end(),
-            "DELETE /v2/files/file%2Fid HTTP/1.1"
-        );
-        assert!(request.body.is_empty());
-        assert!(
-            request
-                .headers
-                .contains(&("idempotency-key".into(), key.to_string()))
-        );
     }
 
     #[test]

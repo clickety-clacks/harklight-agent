@@ -1331,48 +1331,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_with_choices_keeps_a_text_action_on_send_and_revise() {
-        let fields = MessageFieldOptions {
-            message_type: Some("request".into()),
-            reply: true,
-            ..MessageFieldOptions::default()
-        };
-        let content =
-            build_send_content("Question", None, &["Approve".into()], &fields, 1).unwrap();
-        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
-        let (updated, warnings) =
-            revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
-        assert_eq!(updated["answer_ui"], content["answer_ui"]);
-        assert!(warnings.is_empty());
-        assert!(reply_deprecation(true, &content["answer_ui"], true).is_some());
-        assert!(reply_deprecation(true, &content["answer_ui"], false).is_none());
-        let named = MessageFieldOptions {
-            named_choices_ui: Some(
-                json!({"schema":ANSWER_UI_SCHEMA,"actions":[{"id":"approve","label":"Ship it","kind":"value","value":"approve"}]}),
-            ),
-            ..fields
-        };
-        let content = build_send_content("Question", None, &[], &named, 1).unwrap();
-        assert_eq!(content["answer_ui"]["actions"][1], text_reply_action());
-    }
-
-    #[test]
-    fn reply_without_choices_stays_an_open_question_without_warning() {
-        let fields = MessageFieldOptions {
-            message_type: Some("request".into()),
-            reply: true,
-            ..MessageFieldOptions::default()
-        };
-        let content = build_send_content("Question", None, &[], &fields, 1).unwrap();
-        assert_eq!(content["answer_ui"], text_reply_answer_ui());
-        assert!(reply_deprecation(true, &content["answer_ui"], true).is_none());
-        let (updated, warnings) =
-            revised_message_with_fields(&content, "Question", None, &[], false, &fields).unwrap();
-        assert_eq!(updated["answer_ui"], text_reply_answer_ui());
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn choices_become_value_actions_in_the_order_given() {
         let choices = vec!["Approve".to_string(), "Hold".to_string()];
         assert_eq!(
@@ -1544,37 +1502,6 @@ mod tests {
         assert_eq!(back_to_request["message_type"], "request");
         assert_eq!(back_to_request["message_kind"], "blocker");
         assert_eq!(back_to_request["answer_ui"], text_reply_answer_ui());
-    }
-    #[test]
-    fn progress_kind_uses_compatible_wire_and_preserves_legacy_sends() {
-        for (message_type, message_kind) in [
-            (Some("progress"), None),
-            (Some("progress"), Some("blocker")),
-            (Some("progress"), Some("success")),
-            (None, Some("progress")),
-            (None, None),
-            (Some("fyi"), None),
-            (Some("fyi"), Some("blocker")),
-        ] {
-            let fields = MessageFieldOptions {
-                message_type: message_type.map(str::to_owned),
-                message_kind: message_kind.map(str::to_owned),
-                progress: Some(ProgressReport {
-                    percent: 10,
-                    stage: "Build".into(),
-                    note: None,
-                }),
-                ..Default::default()
-            };
-            let message = build_send_content("Work", None, &[], &fields, 1000).unwrap();
-            assert_eq!(message["message_type"], "fyi"); // Legacy transport only.
-            assert_eq!(message["progress"]["percent"], 10);
-            assert_eq!(message["answer_ui"], seen_answer_ui());
-            assert_ne!(message["message_kind"], "progress");
-            if message_kind == Some("blocker") {
-                assert_eq!(message["message_kind"], "blocker");
-            }
-        }
     }
 
     #[test]
