@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.44"
+version: "0.2.45"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -60,12 +60,10 @@ proven connection the message came through, for example
 `Claude Code · via Build box tool`. Neither the sender name nor a session
 handle grants access.
 
-A separately registered **agent identity** supports search, get and deliberate
-answer through separately scoped person routes on the same mutual-TLS device
-listener. Registration grants it read and answer access to the person's items,
-whatever their sender name. It cannot send a new message. A device enrollment
-does not substitute for agent registration; an agent key does not substitute for the enrolled device
-identity used by `harklight-agent`.
+The `harklight-agent` CLI's person-side commands (`inbox`, `search`,
+`item-get`, `answer`, `seen`, `bulk-seen`, `dismiss` and `person-reply`) act
+as the person on items they received, through the same enrolled device
+identity and device port.
 
 Search's `--sender` filter selects one exact sender name.
 
@@ -87,8 +85,7 @@ starts listening. Use the originating device's existing configuration:
 The private identity directory contains `server.json`, `enrollment.json`,
 `identity.pem` and `identity.key`; the CLI checks the configured CA fingerprint
 and authenticates with the device certificate. The device port, which serves
-client API v2, is distinct from the enrollment, owner and dashboard ports;
-registered agents use the same device port. A new enrollment saves it in
+client API v2, is distinct from the enrollment, owner and dashboard ports. A new enrollment saves it in
 `server.json` as `device_port`.
 
 Preserve the private journal and staged files across restarts. Its default is
@@ -346,9 +343,11 @@ harklight-agent reply --item-id "$HARKLIGHT_ITEM" \
 ```
 
 Discussion is not a terminal answer or an expansion of task authority. A chat
-entry can arrive after the request has ended: chat never closes, and either side
-may reply in every item state, including after an answer or retraction.
-Receiving or replying to that entry does not reopen the request. For a
+entry can arrive after the request has ended: chat stays open for 10 minutes
+after an answer, Seen, Progress done or retraction, then closes. An entry sent
+in that window carries `chat_window` with the minutes left; to continue after
+it closes, send a new Harklight. Receiving or replying to that entry does not
+reopen the request. For a
 payload-bearing answered terminal, retain the exact JSON `terminal.answer`,
 including the distinction between JSON `null` and an absent answer;
 `terminal.outcome` identifies its kind. Apply only the authorized outcome, at
@@ -484,59 +483,37 @@ listener or a delivery integration.
 Use `session end --session HANDLE` only when deliberately reporting that the
 originating session is gone; process exit by itself is not a person answer.
 
-## Separately granted agent search and response
+## Person-side search and response
 
-Use this only when a registered agent identity and compatible server CLI are
-available; the CLI connects to the device port, which serves client API v2. A
-person owner registers the public key created by
-`agent keygen --directory "$AGENT_DIR"` using `owner agent-register`. That
-registration grants the agent read and answer access to the person's items; no
-sender patterns are involved. Registration is a separately authorized
-provisioning operation, not a repair to try after a blocked send.
-
-With connection details and the registered identity supplied for this purpose:
+These commands use the same `harklight-agent` connection as sends.
 
 ```sh
-"$HARKLIGHT_SERVER_CLI" agent search --directory "$AGENT_DIR" \
-  --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender "Claude Code" --q "next step"
-"$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
-  --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --item-id "$ITEM_ID" --entries
-"$HARKLIGHT_SERVER_CLI" agent get --directory "$AGENT_DIR" \
-  --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender "Claude Code" --message request-1
+harklight-agent search --sender "Claude Code" --q "next step"
+harklight-agent item-get --item-id "$ITEM_ID" --entries
+harklight-agent item-get --sender-id "Claude Code" --message-id request-1
 ```
 
-Search (`GET /v2/search`) also accepts `--message`, `--state`, `--limit` and
-`--page` with a previous response's `next_page`. Get (`GET /v2/items/{item_id}`)
-reads the person's item by `--item-id`, or the item an exact `--sender` and
-`--message` name; `--entries` adds its entries page (`--before`, `--limit`).
-Each prints the server's JSON body. To answer an
-open message, use the item's `request_revision` from the same get/search item
-and a file containing one AnswerBody object: at most one of `choice` (an action
-`id`), `comment` or `result`, or `{}` to answer with no comment. A `choice`
-may also carry `comment` as that choice's note. Set
-`REQUEST_REVISION` from that returned field:
+Search (`GET /v2/search`) also accepts `--message-id`, `--state`, `--limit`
+and `--page` with a previous response's `next_page`. `item-get`
+(`GET /v2/items/{item_id}`) reads the person's item by `--item-id`, or the
+item an exact `--sender-id` and `--message-id` name; `--entries` adds its
+entries page (`--before`, `--limit`). Each prints the Server's JSON body. To
+answer an open message, set `REQUEST_REVISION` from the item's
+`request_revision` in the same get or search result:
 
 ```sh
-"$HARKLIGHT_SERVER_CLI" agent answer --directory "$AGENT_DIR" \
-  --connect "$SERVER_ADDRESS" --name "$SERVER_NAME" --port "$DEVICE_PORT" \
-  --ca "$CA_PEM" --sender "Claude Code" --message request-1 \
-  --request-revision "$REQUEST_REVISION" --answer-file answer.json
+harklight-agent answer --sender-id "Claude Code" --message-id request-1 \
+  --request-revision "$REQUEST_REVISION" --choice continue
 ```
 
-`agent respond` is the same command. It is `POST /v2/items/{item_id}/answer`.
-The CLI saves the exact body and an `Idempotency-Key` (`--key UUID`, or a
-generated one) under `operations/` in the agent directory before anything is
-sent. It names its item by `--item-id`, or by an exact `--sender` and
-`--message`. The CLI shows the item, revision, key and exact body and asks for
-`ANSWER` before submission.
-Rerunning the same command resends the same body with the same key; the server
-replays a committed answer (`"replayed": true`) instead of writing a second one.
-Nothing is retried automatically, including after a non-retryable
-`internal_error`. A different body for the same item and revision is refused
-locally (`operation_conflict`). A changed answer is a new deliberate decision
-and may lose to an already committed terminal response. This operation records a response; it
-neither executes the source action nor proves phone display. It is not the
-originating device's request/listen/reply procedure.
+`answer` is `POST /v2/items/{item_id}/answer`. Give `--choice ID` (with
+`--comment TEXT` as that choice's note), `--comment TEXT` alone for a written
+answer, or `--result-json PATH` for a UI/1 result; with none of them the
+answer is "no comment". The CLI saves the exact body and its `Idempotency-Key`
+under an operation ID (`--op-id UUID`, or a generated one) before anything is
+sent. For an unknown outcome (exit 7), `harklight-agent retry --op-id KEY`
+resends the same body with the same key; the Server replays a committed answer
+instead of writing a second one. A changed answer is a new deliberate decision
+and may lose to an already committed terminal response. This operation records
+a response; it neither executes the source action nor proves phone display. It
+is not the originating device's request/listen/reply procedure.
