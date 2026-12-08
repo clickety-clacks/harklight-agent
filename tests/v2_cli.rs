@@ -3659,13 +3659,11 @@ fn setup_resumes_a_waiting_account_for_the_same_invitation() {
     // have ended.
     let approve = Arc::new(AtomicBool::new(false));
     let expired = Arc::new(Mutex::new(HashSet::<String>::new()));
-    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let enrolls = Arc::new(AtomicUsize::new(0));
     let server = answering_setup_server_with(
         {
-            let (approve, expired, seen) = (approve.clone(), expired.clone(), seen.clone());
+            let (approve, expired) = (approve.clone(), expired.clone());
             move |secret| {
-                seen.lock().unwrap().push(secret.to_owned());
                 if expired.lock().unwrap().contains(secret) {
                     json!({"state":"expired"})
                 } else if approve.load(Ordering::SeqCst) {
@@ -3744,10 +3742,15 @@ fn setup_resumes_a_waiting_account_for_the_same_invitation() {
     let second = setup_link_with_token(&server, "second-invitation");
     let shown = interrupted(&second);
     assert!(shown.contains("as the account \"localhost-2\""), "{shown}");
+    // The Server reports the waiting request's status as ended.
+    let pending: Value = serde_json::from_slice(
+        &fs::read(account_dir(&root, "localhost-2").join("pending.json")).unwrap(),
+    )
+    .unwrap();
     expired
         .lock()
         .unwrap()
-        .extend(seen.lock().unwrap().iter().cloned());
+        .insert(pending["status_secret"].as_str().unwrap().to_owned());
     approve.store(true, Ordering::SeqCst);
     let output = setup(&second).output().unwrap();
     assert!(output.status.success(), "{output:?}");
