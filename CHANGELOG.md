@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.18
 
 - One computer can use any number of Harklight accounts, self-hosted or Hosted,
   side by side. When the computer already has a connection, `setup` adds the
