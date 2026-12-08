@@ -17,64 +17,84 @@ def run(j):
     j.stands_in.append("apns")
     sink = Sink()
     j.proxies.append(sink)  # closed with the journey
-    name = j.extra_server("push", "--env", f"ATTENTION_SERVER_PUSH_RELAY_URL={sink.url}")
-    agent, person = j.agent("pushing", server=name), j.device("answering", server=name)
-    tokens = []
+    cases = ["blocker", "ringing", "quiet", "urgent", "chatting", "settled", "removed", "marker"]
+    name = j.extra_server("push", "--env", f"ATTENTION_SERVER_PUSH_RELAY_URL={sink.url}", people=",".join(cases))
 
-    # After one push a phone's later ones are gathered for some minutes, so each
-    # case here is a newly registered phone, which hears at once.
-    def phone():
-        device = j.device("ringing", server=name)
-        token = f"{len(tokens) + 1:064x}"
-        tokens.append(token)
-        status, _ = j.device_request(device, "PUT", "/v2/devices/me/push",
-                                     {"token": token, "environment": "sandbox", "revision": 1}, server=name)
-        j.equal(status, 200, "a phone registers its push address")
-        return device, token
+    # A newly registered phone is at once pushed whatever its person already has,
+    # and later pushes are gathered for some minutes. So each case is a person of
+    # its own, and what its phone hears first is what the case caused.
+    class Case:
+        def __init__(self, label):
+            self.agent = j.agent(f"{label}-agent", server=name, person=label)
+            self.phone = j.device(f"{label}-phone", server=name, person=label)
+            self.token = f"{cases.index(label) + 1:064x}"
 
-    def pushed(token, what):
-        first = wait_until(lambda: sink.to(token), what)[0]
-        j.log(f"push: {json.dumps(first)}")
-        return first
+        def register(self):
+            status, _ = j.device_request(self.phone, "PUT", "/v2/devices/me/push",
+                                         {"token": self.token, "environment": "sandbox", "revision": 1}, server=name)
+            j.equal(status, 200, "a phone registers its push address")
 
-    def shape(push):
-        return (push["environment"], push["kind"], push.get("sound"), push.get("interruption_level"))
+        def heard(self, count, what):
+            pushes = wait_until(lambda: sink.to(self.token)[:count] if len(sink.to(self.token)) >= count else None, what)
+            j.log(f"{what}: {json.dumps(pushes)}")
+            return [(p["environment"], p["kind"], p.get("sound"), p.get("interruption_level"), p.get("badge"))
+                    for p in pushes]
 
-    ringing = ("sandbox", "alert", "default", None)
+    def ringing(badge):
+        return ("sandbox", "alert", "default", None, badge)
 
-    # A new phone's push covers everything waiting, so these run while little is.
-    settled = j.send(agent, "--reply")
-    _, token = phone()
-    person.ok("answer", "--item-id", settled.item, "--request-revision", "1", "--comment", "yes")
-    push = pushed(token, "the push after a request is answered")
-    j.equal((shape(push), push.get("badge")), (("sandbox", "background", None, None), 0),
-            "answering elsewhere updates the count without ringing")
+    case = {label: Case(label) for label in cases}
+    titles = []
 
-    _, token = phone()
-    quiet = j.send(agent, kind="fyi")
-    j.equal(shape(pushed(token, "the push for an ordinary FYI")), ("sandbox", "alert", None, "passive"),
-            "an ordinary FYI arrives without a sound")
+    def send(label, *args, kind="request"):
+        sent = j.send(case[label].agent, *args, kind=kind)
+        titles.append(sent.title)
+        return sent
 
-    _, token = phone()
-    sent = j.send(agent, "--reply")
-    push = pushed(token, "the push for a request")
-    j.equal((shape(push), push.get("badge")), (ringing, 2),
+    case["ringing"].register()
+    send("ringing", "--reply")
+    j.equal(case["ringing"].heard(1, "the push for a request"), [ringing(1)],
             "a request rings the registered address, with the count of what is waiting")
 
-    chat_phone, token = phone()
-    agent.ok("reply", "--item-id", sent.item, "--body", "are you there")
-    j.equal(shape(pushed(token, "the push for the agent's chat")), ringing, "the agent's chat rings")
+    case["quiet"].register()
+    send("quiet", kind="fyi")
+    j.equal(case["quiet"].heard(1, "the push for an ordinary FYI"), [("sandbox", "alert", None, "passive", 1)],
+            "an ordinary FYI arrives without a sound")
 
-    _, token = phone()
-    urgent = j.send(agent, "--importance", "high", kind="fyi")
-    j.equal(shape(pushed(token, "the push for an important FYI")), ringing, "an important FYI rings")
+    case["urgent"].register()
+    send("urgent", "--importance", "high", kind="fyi")
+    j.equal(case["urgent"].heard(1, "the push for an important FYI"), [ringing(1)], "an important FYI rings")
+
+    # The Server sends one push at a time. Holding one keeps it still while the
+    # next two cases are set up, so each is pushed from a settled state.
+    case["blocker"].register()
+    release = sink.hold(case["blocker"].token)
+    send("blocker", "--reply")
+    case["blocker"].heard(1, "the push that is held")
+    case["chatting"].register()
+    chatted = send("chatting", "--reply")
+    case["chatting"].agent.ok("reply", "--item-id", chatted.item, "--body", "are you there")
+    answered = send("settled", "--reply")
+    case["settled"].register()
+    case["settled"].phone.ok("answer", "--item-id", answered.item, "--request-revision", "1", "--comment", "yes")
+    release.set()
+    j.equal(case["chatting"].heard(2, "the pushes for a request and then the agent's chat"), [ringing(1), ringing(1)],
+            "the agent's chat rings, after the request it belongs to")
+    j.equal(case["settled"].heard(1, "the push after a request is answered"),
+            [("sandbox", "background", None, None, 0)], "answering elsewhere updates the count without ringing")
 
     everything = json.dumps(sink.pushes)
-    j.check(not any(text in everything for text in (sent.title, quiet.title, urgent.title, "are you there")),
-            "no push carries a title or message text")
+    j.check(not any(text in everything for text in [*titles, "are you there"]), "no push carries a title or message text")
 
-    status, _ = j.device_request(chat_phone, "DELETE", "/v2/devices/me/push", server=name)
+    # A removed address hears nothing more: a later push to another phone arrives first.
+    case["removed"].register()
+    status, _ = j.device_request(case["removed"].phone, "DELETE", "/v2/devices/me/push", server=name)
     j.equal(status, 200, "a phone removes its push address")
+    send("removed", "--reply")
+    case["marker"].register()
+    send("marker", "--reply")
+    case["marker"].heard(1, "a later push to another phone")
+    j.equal(sink.to(case["removed"].token), [], "nothing is sent to a removed address")
 
 
 JOURNEYS = [Journey("N-01 a push reaches the phone's address", ["push"], run)]

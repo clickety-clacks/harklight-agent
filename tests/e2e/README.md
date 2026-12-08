@@ -49,7 +49,7 @@ has every command the journey ran and what it printed.
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
 | N-01 | push registration; the alerts and count updates sent to the registered address |
-| IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start |
+| IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
 
 AG-11 is this same suite run against the previous Server release; the runner
 chooses the stack.

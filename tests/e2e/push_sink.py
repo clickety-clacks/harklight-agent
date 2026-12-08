@@ -7,6 +7,7 @@ import threading
 class Sink:
     def __init__(self):
         self.pushes = []
+        self.held = {}  # token -> Event; its answer waits, and so does the Server's next push
         sink = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -19,6 +20,8 @@ class Sink:
                     self.reply(201, {"key": f"v1.{body['server']}.signed"})
                 elif self.path == "/push-relay/v1/pushes":
                     sink.pushes.append(body)
+                    if body["token"] in sink.held:
+                        sink.held.pop(body["token"]).wait(15)  # within the Server's attempt time
                     self.reply(200, {"apns_status": 200})
                 else:
                     self.reply(404, {"error": "not_found"})
@@ -38,6 +41,11 @@ class Sink:
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def hold(self, token):
+        """Keep the next push to token unanswered until the returned event is set."""
+        self.held[token] = release = threading.Event()
+        return release
 
     def to(self, token):
         return [p for p in list(self.pushes) if p["token"] == token]

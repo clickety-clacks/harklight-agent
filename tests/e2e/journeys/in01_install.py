@@ -7,6 +7,10 @@ an operator does, inside the journey's own scratch folder, so they need:
   HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE  the release before it, for the upgrade
   HARKLIGHT_E2E_AGENT_ARCHIVE            the Agent release archive under test
 
+Not covered: the installer's rollback to the previous release (it runs when a
+store conversion, the compatibility check or the launcher install fails, which
+real release packages do not do on demand) and the store check refusing a store.
+
 The installer drives `systemctl --user`. It gets a stand-in for that service
 manager, which runs the installed launcher as an ordinary child process, so no
 real service on the host is ever touched.
@@ -179,6 +183,10 @@ def from_package(j):
     with open(f"{install.state}/person-id") as f:
         j.equal(f.read(), person, "the refused bootstrap leaves the person as it was")
 
+    checked = command(j, ["python3", f"{package}/bin/harklight-check-store", f"{install.state}/relay.sqlite3",
+                         f"{package}/BUILD_INFO"], clean_env(install.home))
+    j.equal(checked.returncode, 0, "the package's store check accepts the store its bootstrap wrote")
+
     server = start_foreground(j, install, package)
     try:
         install.ready()
@@ -237,7 +245,7 @@ class Managed:
     def selected(self):
         return os.readlink(f"{self.install.root}/current")
 
-    def run_installer(self, release_archive, label, digest=None, fail_start=False):
+    def run_installer(self, release_archive, label, damage=False, fail_start=False):
         """Run one release's installer the way its download instructions describe."""
         j = self.j
         package = unpack(release_archive, j.path(f"{label}-selected"))
@@ -247,10 +255,13 @@ class Managed:
         name = f"harklight-server-{info['version']}-linux-x86_64.tar.gz"
         named = j.path(f"{label}-assets-{name}")
         shutil.copy(release_archive, named)
+        if damage:  # the bytes on disk no longer match the published digest
+            with open(named, "ab") as f:
+                f.write(b"\0")
         sums = j.path(f"{label}-SHA256SUMS", f"{actual}  {name}\n")
         env = dict(self.env, HARKLIGHT_RELEASE_TAG=f"v{info['version']}",
                    HARKLIGHT_SOURCE_COMMIT=info["source_commit"],
-                   HARKLIGHT_ARCHIVE_SHA256=digest or actual, HARKLIGHT_ARCHIVE_PATH=named,
+                   HARKLIGHT_ARCHIVE_SHA256=actual, HARKLIGHT_ARCHIVE_PATH=named,
                    HARKLIGHT_CHECKSUMS_PATH=sums, HARKLIGHT_GUIDE_PATH=f"{package}/SELF_HOST.md")
         if fail_start:
             env["E2E_SERVICE_FAIL_START"] = f"{self.install.state}/fail-start-once"
@@ -288,8 +299,8 @@ def upgrade(j):
         before = managed.pid()
         j.equal(managed.running_release(), managed.previous_tag, "the previous release is serving before the upgrade")
 
-        code, output, tag = managed.run_installer(server_archive, "wrong-digest", digest="0" * 64)
-        j.check(code != 0 and "checksum" in output, "the installer refuses an archive that differs from its digest")
+        code, output, tag = managed.run_installer(server_archive, "damaged", damage=True)
+        j.check(code != 0 and "archive checksum differs" in output, "the installer refuses an archive that differs from its digest")
         j.check(managed.pid() == before and managed.selected() == f"releases/{managed.previous_tag}"
                 and not managed.backups(), "the refusal changes nothing and leaves the service running")
 
@@ -336,18 +347,19 @@ def failed_start(j):
         j.check(managed.pid() == 0 and managed.selected() == f"releases/{tag}",
                 "the candidate stays selected and stopped")
         j.equal(len(managed.backups()), 1, "the pre-install backup is retained")
+        backup = managed.backups()
         code, output, _ = managed.run_installer(server_archive, "retry")
         j.equal(code, 0, "running the installer again brings the release up")
         install.ready()
         j.equal(managed.running_release(), tag, "the new release is serving")
         j.equal(title(j, phone, sent), sent.title, "no message is lost across the failed start")
-        j.equal(len(managed.backups()), 1, "the original backup is not replaced")
+        j.equal(managed.backups(), backup, "the original backup is not replaced")
     finally:
         managed.stop()
 
 
 JOURNEYS = [
     Journey("IN-01 install and start from the packages", ["install"], from_package),
-    Journey("IN-01b the installer upgrades a running install", ["install", "upgrade"], upgrade),
-    Journey("IN-01c a release that fails to start keeps the state", ["install", "upgrade"], failed_start),
+    Journey("IN-01b the installer upgrades a running install", ["install"], upgrade),
+    Journey("IN-01c a release that fails to start keeps the state", ["install"], failed_start),
 ]
