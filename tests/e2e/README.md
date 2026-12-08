@@ -1,0 +1,60 @@
+# Agent end-to-end suite
+
+The real `harklight-agent` (CLI and MCP) against a real Harklight Server. Python
+3.12 or later, standard library only.
+
+```sh
+e2e/run --stack <stack.json> --select <areas|all> --out <dir>
+```
+
+This is contract C2 of `clickety-clacks/harklight-e2e`. The stack comes from the
+fixture in harklight-server (`scripts/e2e-stack/`). Set:
+
+| Variable | Meaning |
+|---|---|
+| `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
+| `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
+
+`--only AG-03,AG-06b` runs single journeys by hand.
+
+By hand:
+
+```sh
+stack up --root /tmp/hl --server-package harklight-server-<version>-linux-x86_64.tar.gz
+HARKLIGHT_E2E_STACK_TOOL=$(which stack) HARKLIGHT_E2E_AGENT=$PWD/target/debug/harklight-agent \
+  e2e/run --stack /tmp/hl/stack.json --select all --out /tmp/hl-out
+stack down --root /tmp/hl
+```
+
+`<dir>/result.json` has one row per journey. `<dir>/evidence/<journey>/commands.log`
+has every command the journey ran and what it printed.
+
+## Journeys
+
+| Journey | Covers |
+|---|---|
+| AG-01 | setup, enrolment, owner approval and decline, named accounts, capabilities |
+| AG-02 | every kind of message and option; get, list, entries, search, paging |
+| AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
+| AG-04 | the person's inbox and answers, Seen, dismiss; the agent's wake, result and receipt |
+| AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
+| AG-06, AG-06b | the change feed across restarts; lost answers and broken connections |
+| AG-07 | files |
+| AG-08 | focus, Show and priority |
+| AG-09 | shared messages and groups |
+| AG-10 | one MCP session that calls every tool |
+
+AG-11 is this same suite run against the previous Server release; the runner
+chooses the stack.
+
+## How journeys are written
+
+- Everything about a Server comes from `stack.json`; the stack changes only
+  through the fixture's verbs. A journey that needs a start-up setting (shared
+  messages, a short Chat window) starts another Server in the same stack root.
+- Assert what a person or an agent sees.
+- Wait for a condition with a deadline; never sleep for a fixed time.
+- Titles and sender names are unique per run.
+- `proxy.py` sits between the Agent and the Server to lose or cut connections.
+- Where the app does something the Agent has no command for (focus, groups), the
+  journey makes that request with the person's enrolled device identity.
