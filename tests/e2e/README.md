@@ -14,6 +14,11 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 |---|---|
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
+| `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01) |
+| `HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE` | the release before it (IN-01b, IN-01c) |
+| `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
+
+Without an archive the install journeys report `not_run`.
 
 `--only AG-03,AG-06b` runs single journeys by hand.
 
@@ -43,6 +48,8 @@ has every command the journey ran and what it printed.
 | AG-08 | focus, Show, priority, and the advisory for a message left unopened |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
+| N-01 | push registration; the alerts and count updates sent to the registered address |
+| IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
 
 AG-11 is this same suite run against the previous Server release; the runner
 chooses the stack.
@@ -56,5 +63,10 @@ chooses the stack.
 - Wait for a condition with a deadline; never sleep for a fixed time.
 - Titles and sender names are unique per run.
 - `proxy.py` sits between the Agent and the Server to lose or cut connections.
+- `push_sink.py` stands in for the push relay and Apple. N-01 starts its own
+  Server pointed at it.
+- The install journeys start from release archives in their own scratch folder.
+  The installer drives `systemctl --user`; `service_manager.py` stands in for it,
+  so no real service on the host is touched.
 - Where the app does something the Agent has no command for (focus, groups), the
   journey makes that request with the person's enrolled device identity.
