@@ -53,6 +53,18 @@ pub fn setup_host(input: &std::ffi::OsStr) -> Result<String, EnrollmentError> {
     Ok(invitation_endpoint(document["device_url"].as_str(), "device_url", "/")?.address)
 }
 
+/// Whether the request saved in `directory` was made with this invitation.
+pub fn is_saved_setup(directory: &Path, input: &std::ffi::OsStr) -> bool {
+    let Ok(Some(saved)) = saved(Some(directory)) else {
+        return false;
+    };
+    let Ok(document) = setup_input(input).and_then(|input| decode_invitation(&input)) else {
+        return false;
+    };
+    let token = document["invite_token"].as_str();
+    token.is_some() && saved.state.invite_token.as_deref() == token
+}
+
 fn setup_input(input: &std::ffi::OsStr) -> Result<String, EnrollmentError> {
     match input.to_str() {
         Some(link) if link.starts_with("harklight://") || link.starts_with("https://") => {

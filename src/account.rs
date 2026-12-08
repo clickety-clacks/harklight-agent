@@ -65,12 +65,13 @@ pub fn names() -> Vec<String> {
     names
 }
 
-/// The name for a new account on the Server at `host`: `base`, then `base-2`,
-/// `base-3`, ..., skipping names already in use. A name whose enrollment with
-/// the same Server is still waiting for approval is reused, so running setup
-/// again resumes it.
-pub fn free_name(base: &str, host: &str) -> String {
-    (1..)
+/// The name for a new account: `base`, then `base-2`, `base-3`, ..., skipping
+/// names already in use. A name whose enrollment is still waiting for approval
+/// is reused when `resumable` accepts its identity directory, so running setup
+/// again with the same invitation resumes it.
+pub fn free_name(base: &str, resumable: impl Fn(&Path) -> bool) -> Result<String, ConfigError> {
+    let root = accounts_dir()?;
+    Ok((1..)
         .map(|n| {
             if n == 1 {
                 base.to_owned()
@@ -79,13 +80,24 @@ pub fn free_name(base: &str, host: &str) -> String {
             }
         })
         .find(|name| {
-            name != DEFAULT
-                && identity_dir(name).is_ok_and(|path| {
-                    !path.exists()
-                        || (!is_enrolled(&path) && server_host(&path).as_deref() == Some(host))
-                })
+            let path = root.join(name).join("identity");
+            name != DEFAULT && (!path.exists() || (!is_enrolled(&path) && resumable(&path)))
         })
-        .expect("an unused name exists")
+        .expect("an unused name exists"))
+}
+
+/// A word for a shell command line: the text itself when it needs no
+/// quoting, otherwise single-quoted.
+pub fn shell_word(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.,:@%+=/".contains(c))
+    {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 fn is_hosted(host: &str) -> bool {
@@ -180,7 +192,7 @@ impl Listed {
             "purpose": purpose(&self.identity_dir),
             "server": server_host(&self.identity_dir),
             "state": if enrolled { "connected" } else { "waiting_for_approval" },
-            "use": format!("harklight-agent --account {} <command>", self.name),
+            "use": format!("harklight-agent --account {} <command>", shell_word(&self.name)),
         })
     }
 }

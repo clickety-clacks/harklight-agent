@@ -40,75 +40,60 @@ pub(super) fn run(
     purpose: Option<&str>,
 ) {
     let mut directory = identity_dir(cli);
+    // Set when setup chose a name whose request for this invitation is still
+    // waiting, so an ended request can give way to a new one.
+    let mut resumed_base = None;
     if let Some(invitation) = invitation
         && account::is_enrolled(&directory)
     {
         if let Some(account) = &cli.account {
+            let account = account::shell_word(account);
             fail(
                 format!(
-                    "The Harklight account \"{account}\" is already set up. Run `harklight-agent --account {account} setup` to check it, or choose another name with --account."
+                    "The Harklight account {account} is already set up. Run `harklight-agent --account {account} setup` to check it, or choose another name with --account."
                 ),
                 2,
             );
         }
         // Keep the existing connection and add this one beside it.
-        let host = enrollment_value(enrollment::setup_host(invitation));
-        let name = account::free_name(&account::automatic_name(&host), &host);
+        let base = account::automatic_name(&enrollment_value(enrollment::setup_host(invitation)));
+        let name = account::free_name(&base, |path| enrollment::is_saved_setup(path, invitation))
+            .unwrap_or_else(|error| fail(error.to_string(), 1));
         println!(
             "This computer already has a Harklight connection ({}). Adding this one beside it as the account \"{name}\".",
             directory.display()
         );
         selection::use_account(cli, &name);
         directory = identity_dir(cli);
-    }
-    let mut show_code = true;
-    let resume_hint = cli
-        .account
-        .as_ref()
-        .map(|account| format!("harklight-agent --account {account} setup"))
-        .unwrap_or_else(|| "harklight-agent setup".into());
-    let mut waiting = |code: &str| {
-        if show_code {
-            println!("Approve this connection in Devices:");
-            println!("  Code on device:  {code}");
-            println!("Waiting for approval… (if interrupted, run `{resume_hint}` to continue)");
-            io::stdout()
-                .flush()
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
-            show_code = false;
+        if account::identity_dir(&name).is_ok_and(|path| path.exists()) {
+            resumed_base = Some(base);
         }
-    };
+    }
 
     let new_enrollment = if account::is_enrolled(&directory) {
         false
     } else {
-        let state = match enrollment_value(enrollment::resume_setup(&directory, &mut waiting)) {
-            Some(state) => state,
-            None => {
-                let Some(invitation) = invitation else {
-                    println!(
-                        "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
-                    );
-                    list_accounts(cli);
-                    return;
-                };
-                let default_label = label.is_none().then(host_name).flatten();
-                enrollment_value(enrollment::start_setup(
-                    &directory,
-                    invitation,
-                    label.or(default_label.as_deref()),
-                ))
-            }
-        };
-        let mut state = state;
-        while state["state"] == "pending" {
-            waiting(
-                state["approval_code"]
-                    .as_str()
-                    .expect("validated approval code"),
+        let Some(mut state) = enroll(cli, &directory, invitation, label) else {
+            println!(
+                "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
             );
-            thread::sleep(Duration::from_secs(2));
-            state = enrollment_value(enrollment::resume_setup(&directory, &mut waiting))
+            list_accounts(cli);
+            return;
+        };
+        if state["state"] != "approved"
+            && let Some(base) = resumed_base
+        {
+            // The waiting request for this invitation ended; use the
+            // invitation again under the next free name.
+            let name = account::free_name(&base, |_| false)
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            println!(
+                "The earlier request ended ({}). Adding this invitation as the account \"{name}\" instead.",
+                state["state"].as_str().unwrap_or("unknown")
+            );
+            selection::use_account(cli, &name);
+            directory = identity_dir(cli);
+            state = enroll(cli, &directory, invitation, label)
                 .unwrap_or_else(|| fail("The saved enrollment request is missing.".into(), 1));
         }
         if state["state"] != "approved" {
@@ -149,11 +134,67 @@ pub(super) fn run(
     }
 }
 
+/// Resume the request saved in `directory`, or start one with `invitation`,
+/// and wait while it is pending. `None` when there is neither.
+fn enroll(
+    cli: &Cli,
+    directory: &std::path::Path,
+    invitation: Option<&OsStr>,
+    label: Option<&str>,
+) -> Option<Value> {
+    let mut show_code = true;
+    let resume_hint = cli
+        .account
+        .as_ref()
+        .map(|account| {
+            format!(
+                "harklight-agent --account {} setup",
+                account::shell_word(account)
+            )
+        })
+        .unwrap_or_else(|| "harklight-agent setup".into());
+    let mut waiting = |code: &str| {
+        if show_code {
+            println!("Approve this connection in Devices:");
+            println!("  Code on device:  {code}");
+            println!("Waiting for approval… (if interrupted, run `{resume_hint}` to continue)");
+            io::stdout()
+                .flush()
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            show_code = false;
+        }
+    };
+    let mut state = match enrollment_value(enrollment::resume_setup(directory, &mut waiting)) {
+        Some(state) => state,
+        None => {
+            let invitation = invitation?;
+            let default_label = label.is_none().then(host_name).flatten();
+            enrollment_value(enrollment::start_setup(
+                directory,
+                invitation,
+                label.or(default_label.as_deref()),
+            ))
+        }
+    };
+    while state["state"] == "pending" {
+        waiting(
+            state["approval_code"]
+                .as_str()
+                .expect("validated approval code"),
+        );
+        thread::sleep(Duration::from_secs(2));
+        state = enrollment_value(enrollment::resume_setup(directory, &mut waiting))
+            .unwrap_or_else(|| fail("The saved enrollment request is missing.".into(), 1));
+    }
+    Some(state)
+}
+
 fn print_usage(cli: &Cli, directory: &std::path::Path) {
     let name = cli.account.as_deref().unwrap_or(account::DEFAULT);
     println!("Account name: {name}");
     println!(
-        "Agents use this account by adding `--account {name}` to harklight-agent commands, or by passing \"{name}\" as the account argument of the MCP tools."
+        "Agents use this account by adding `--account {}` to harklight-agent commands, or by passing \"{name}\" as the account argument of the MCP tools.",
+        account::shell_word(name)
     );
     println!("For: {}", account::purpose(directory));
     let command = invoked_path().display().to_string();

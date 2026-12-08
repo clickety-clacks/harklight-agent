@@ -38,7 +38,7 @@ Run `harklight-agent setup '<invitation>'` for each account. When the computer a
 has a connection, setup leaves it exactly as it is and adds the new one beside it as a
 named account. It names Hosted accounts `hosted` and others after the Server's host
 name (for example `harklight` for `harklight.example`), adding `-2`, `-3`, … when the
-name is taken or waiting for approval from another Server. Choose the name yourself
+name is taken or still waiting for approval of another invitation. Choose the name yourself
 with `setup --account <name> '<invitation>'`; any name that works as a single directory
 name will do. Setup never takes over an account that is already set up. The computer's
 first connection is the account named `default`.

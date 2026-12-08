@@ -3557,13 +3557,19 @@ fn setup_adds_an_account_beside_an_existing_connection() {
         ]})
     );
 
-    // A request still waiting for approval from another Server keeps its
-    // name; the new invitation gets the next one and is used.
+    // A request still waiting for approval, made with another invitation to
+    // the same Server, keeps its name; the new invitation gets the next one
+    // and is used.
     let waiting = account_dir(&root, "localhost-3");
     fs::create_dir_all(&waiting).unwrap();
     fs::write(
         waiting.join("server.json"),
-        r#"{"device_url":"https://elsewhere.example/"}"#,
+        r#"{"device_url":"https://localhost/"}"#,
+    )
+    .unwrap();
+    fs::write(
+        waiting.join("invitation-enrollment.json"),
+        r#"{"person_id":"person","label":null,"invite_token":"another-invitation","status_secret":"secret"}"#,
     )
     .unwrap();
     let waiting_before = directory_snapshot(&waiting);
@@ -3579,10 +3585,10 @@ fn setup_adds_an_account_beside_an_existing_connection() {
 
     // The MCP entry names the command as it was run, through a link, and the
     // first connection's settings from the environment.
-    let link = root.join("bin/harklight-agent");
-    fs::create_dir_all(link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &link).unwrap();
-    let mut via_link = Command::new(&link);
+    let linked = root.join("bin/harklight-agent");
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &linked).unwrap();
+    let mut via_link = Command::new(&linked);
     let template = with_existing();
     for (key, value) in template.get_envs() {
         match value {
@@ -3601,9 +3607,23 @@ fn setup_adds_an_account_beside_an_existing_connection() {
         existing.display(),
         root.join("existing-ca.pem").display(),
         inherited_state.display(),
-        link.display()
+        linked.display()
     );
     assert!(stdout.contains(&entry), "{stdout}");
+
+    // Without HOME there is nowhere to add an account: setup says so.
+    let output = with_existing()
+        .env_remove("HOME")
+        .env_remove("XDG_DATA_HOME")
+        .arg("setup")
+        .arg(&link)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("HOME is not set"),
+        "{output:?}"
+    );
 }
 
 #[test]
@@ -3774,6 +3794,21 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
     assert_eq!(
         listed["accounts"][0]["use"],
         "harklight-agent --account default <command>"
+    );
+
+    // A name that needs quoting is quoted in the listing.
+    named_account(&fixture, "two words", "spaced");
+    let listed = home_cli(&fixture.0).arg("accounts").output().unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let spaced = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["account"] == "two words")
+        .unwrap();
+    assert_eq!(
+        spaced["use"],
+        "harklight-agent --account 'two words' <command>"
     );
 
     // Setup never takes over an account that is already set up.
