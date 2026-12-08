@@ -4,6 +4,9 @@
 
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.
+- `revise` and `progress` work on a message that was sent with `--supersedes`
+  or `--supersedes-local`. They were refused with `invalid_field`
+  `supersedes`.
 - Caller-owned pending recovery works across every session of an identity.
   `read --all-sessions --pending --prepare` and `--resume TOKEN` serve one
   pending baseline for all sessions, including person Chat on closed items,
