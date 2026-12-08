@@ -1,0 +1,119 @@
+"""AG-03 Change a sent message: revise, retract, supersede, lifecycle, end session."""
+import json
+import uuid
+
+from . import Journey
+
+
+def message_id(agent, item):
+    found = agent.ok("search", "--limit", "100")["items"]
+    return next(m for m in found if m["item_id"] == item)["message"]["message_id"]
+
+
+def run(j):
+    agent, phone = j.agent(), j.device()
+    sender = j.sender()
+
+    def state(item):
+        terminal = j.item(phone, item).get("terminal")
+        return terminal["state"] if terminal else "open"
+
+    # Revise in place.
+    sent = j.send(agent, "--choice", "A", "--choice", "B", "--body", "first", "--stake", "money", sender=sender)
+    title = j.unique("Revised")
+    revised = agent.ok("revise", "--item-id", sent.item, "--base-revision", "1", "--title", title,
+                       "--body", "second", "--choice", "C")
+    j.equal(revised["response"]["message"]["revision"], 2, "revise makes revision 2")
+    now = j.item(phone, sent.item)
+    j.equal((now["message"]["title"], now["message"]["body"], now["request_revision"]),
+            (title, "second", 2), "the person sees the revised message under the same item")
+    j.equal([a["label"] for a in now["message"]["answer_ui"]["actions"]][:1], ["C"], "with the new choices")
+    old = agent.ok("message-get", "--item-id", sent.item, "--revision", "1")
+    j.check(sent.title in json.dumps(old), "revision 1 can still be read")
+
+    stale = agent.refused("revise", "--item-id", sent.item, "--base-revision", "1", "--title", "stale")
+    j.check("revision" in stale.text, "a stale base revision is refused")
+    j.equal(j.item(phone, sent.item)["message"]["title"], title, "and changes nothing")
+    phone.refused("answer", "--item-id", sent.item, "--request-revision", "1", "--choice", "choice-1")
+    j.equal(state(sent.item), "open", "an answer to the old revision is refused")
+
+    whole = j.path("message.json", json.dumps({
+        "title": j.unique("Whole"), "message_type": "request", "created_at": 1796000000000,
+        "answer_ui": {"schema": "attention-client.actions/1",
+                      "actions": [{"id": "ok", "kind": "value", "label": "OK", "value": "OK"}]}}))
+    agent.ok("revise", "--item-id", sent.item, "--base-revision", "2", "--message-json", whole)
+    j.equal(j.item(phone, sent.item)["message"]["answer_ui"]["actions"][0]["id"], "ok",
+            "a whole message from a file replaces the content")
+
+    named = j.path("choices.json", json.dumps([{"id": "yes", "label": "Yes"}]))
+    agent.ok("revise", "--item-id", sent.item, "--base-revision", "3", "--title", title, "--choices-json", named)
+    j.equal(j.item(phone, sent.item)["message"]["answer_ui"]["actions"][0]["id"], "yes",
+            "revise replaces choices with named choices")
+
+    # Retract, by item and by message ID.
+    done = agent.ok("retract", "--item-id", sent.item)
+    j.equal((done["kind"], state(sent.item)), ("committed", "retracted"), "retract closes the message for the person")
+    again = agent.refused("retract", "--item-id", sent.item)
+    j.equal(again.json["error"], "already_retracted", "a second retract is a definite refusal")
+    refused = agent.refused("lifecycle", "--item-id", sent.item, "--action", "cleared")
+    j.equal(refused.json["error"], "already_closed", "lifecycle on a closed message is refused")
+    kept = agent.ok("retry", "--op-id", done["op_id"])
+    j.equal(kept["kind"], "committed", "retrying a committed operation reports the same outcome")
+
+    by_id = j.send(agent, "--reply", sender=sender)
+    agent.ok("retract", "--message-id", message_id(agent, by_id.item))
+    j.equal(state(by_id.item), "retracted", "retract by message ID finds the item")
+    nothing = agent.run("retract", "--message-id", "no-such-message")
+    j.check(nothing.code != 0, "retract of an unknown message ID sends no write")
+
+    # Lifecycle actions set by the sender.
+    for action in ("answered", "cleared", "expired", "superseded"):
+        target = j.send(agent, "--reply", sender=sender)
+        agent.ok("lifecycle", "--item-id", target.item, "--action", action)
+        j.equal(state(target.item), action, f"lifecycle {action} shows on the person's side")
+
+    # Supersede, by the item named and by the journal's own operation.
+    first = j.send(agent, "--reply", sender=sender)
+    second = j.send(agent, "--reply", "--supersedes", first.item, sender=sender)
+    j.equal((state(first.item), state(second.item)), ("superseded", "open"), "--supersedes closes the earlier message")
+    third = j.send(agent, "--reply", "--supersedes-local", second.op, sender=sender)
+    j.equal((state(second.item), state(third.item)), ("superseded", "open"), "--supersedes-local closes the earlier message")
+    found = agent.ok("search", "--sender", sender, "--state", "superseded")["items"]
+    j.check({first.item, second.item} <= {m["item_id"] for m in found}, "search filters by state")
+
+    # Repeating an operation does not apply it twice, and its key cannot carry another change.
+    plain = j.send(agent, "--reply", sender=sender)
+    op = str(uuid.uuid4())
+    agent.ok("revise", "--item-id", plain.item, "--base-revision", "1", "--title", "once", "--op-id", op)
+    replay = agent.ok("retry", "--op-id", op)
+    j.equal(replay["kind"], "committed", "retrying the operation reports it committed")
+    j.equal(j.item(phone, plain.item)["request_revision"], 2, "and does not revise twice")
+    changed = agent.run("revise", "--item-id", plain.item, "--base-revision", "2", "--title", "twice", "--op-id", op)
+    j.check(changed.code != 0, "an operation key cannot carry a different revision")
+
+    # Ending a session.
+    ended = agent.ok("session", "end", "--session", third.session)
+    j.equal((ended["kind"], ended["session_handle"]), ("committed", third.session), "session end commits")
+
+
+def superseding(j):
+    """A message that replaced another can still be changed."""
+    agent, phone = j.agent(), j.device()
+    sender = j.sender()
+    old = j.send(agent, "--reply", sender=sender)
+    new = j.send(agent, "--reply", "--supersedes", old.item, sender=sender)
+    agent.ok("revise", "--item-id", new.item, "--base-revision", "1", "--title", j.unique("Again"))
+    j.equal(j.item(phone, new.item)["request_revision"], 2, "a superseding message can be revised")
+    first = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "progress",
+                     "--title", j.unique("Job"), "--progress", "10", "--progress-stage", "run")
+    second = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "progress",
+                      "--title", j.unique("Job"), "--progress", "10", "--progress-stage", "run",
+                      "--supersedes", first["item_id"])
+    agent.ok("progress", "--session", second["session_handle"], "--request", second["item_id"],
+             "--percent", "50", "--stage", "run")
+    j.equal(j.item(phone, second["item_id"])["message"]["progress"]["percent"], 50,
+            "a superseding Progress message can be updated")
+
+
+JOURNEYS = [Journey("AG-03 change a sent message", ["send"], run),
+            Journey("AG-03b change a message that superseded another", ["send"], superseding)]

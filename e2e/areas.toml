@@ -1,0 +1,42 @@
+# Which end-to-end areas each path belongs to (contract C3 in
+# clickety-clacks/harklight-e2e). A changed path that matches no area and is not
+# ignored selects this repository's whole suite.
+
+[areas.enroll]
+paths = ["src/enrollment.rs", "src/enrollment/**", "src/setup.rs", "src/account.rs", "src/selection.rs", "src/config.rs", "vendor/harklight/SKILL.md"]
+major = true
+
+[areas.send]
+paths = ["src/commands.rs", "src/commands/**", "src/v2/sends.rs", "src/v2/mutations.rs"]
+
+[areas.answer]
+paths = ["src/v2/person.rs", "src/v2/writes.rs"]
+
+[areas.chat]
+paths = ["src/v2/writes.rs", "src/v2/feed/delivery.rs"]
+
+[areas.feed]
+paths = ["src/v2/feed.rs", "src/v2/feed/**", "src/connect.rs"]
+
+[areas.files]
+paths = ["src/files.rs", "src/v2/files.rs", "src/journal/progress_files.rs"]
+
+[areas.inbox]
+paths = ["src/v2/person.rs", "src/v2/reads.rs"]
+
+[areas.mcp]
+paths = ["src/mcp.rs", "src/mcp/**", "vendor/harklight/mcp-tools.json"]
+
+[areas.upgrade]
+paths = ["src/journal.rs", "src/journal/**"]
+major = true
+
+[areas.install]
+paths = [".github/workflows/release.yml", "scripts/install_verified_release.sh", "scripts/write_homebrew_formula.py", "Cargo.toml"]
+major = true
+
+[major]
+paths = ["src/main.rs", "vendor/harklight/mcp-tools.json"]
+
+[ignore]
+paths = ["*.md", "tests/**/*.md", "docs/**", "LICENSE", "ops/**", "scripts/test_fleet_delivery.py", ".gitignore"]
