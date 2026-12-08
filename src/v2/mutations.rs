@@ -186,6 +186,7 @@ pub fn revise(
         .ok_or_else(|| WriteFailure::local("a revision message must be a JSON object"))?;
     content.remove("sender_id");
     content.remove("message_id");
+    content.remove("supersedes");
     let mut body = json!({"message":message});
     if let Some(ids) = revision.file_ids {
         body["file_ids"] = json!(ids);
