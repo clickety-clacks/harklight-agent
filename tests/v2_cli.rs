@@ -3205,100 +3205,28 @@ fn body_of(request: &test_tls::RecordedRequest) -> Value {
 }
 
 #[test]
-fn inbox_reads_a_page_of_the_persons_items() {
-    let (server, identity) =
-        SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
-            json!({"rev":7,"items":[{"item_id":"i1"}],"counts":{"unresolved":1},"next_page":"p2"}),
-        )]);
-    let fixture = CliFixture::new(&server, identity);
-    let output = fixture.run(&["inbox", "--limit", "5", "--page", "p1"]);
-    assert!(output.status.success(), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["items"][0]["item_id"], "i1");
-    assert_eq!(result["next_page"], "p2");
-    let line = server.request_line();
-    assert!(line.starts_with("GET /v2/inbox?"), "{line}");
-    assert!(
-        line.contains("limit=5") && line.contains("page=p1"),
-        "{line}"
-    );
-}
-
-#[test]
-fn answer_sends_each_answer_form_with_its_request_revision() {
-    let answered = || {
-        test_tls::FixtureResponse::json(
-            json!({"rev":9,"item":{"item_id":"item","terminal":{"state":"answered"}}}),
-        )
-    };
+fn answer_selections_are_refused_when_the_server_does_not_advertise_them() {
     let result_path = std::env::temp_dir().join(format!("answer-result-{}.json", Uuid::new_v4()));
     let selections_path =
         std::env::temp_dir().join(format!("answer-selections-{}.json", Uuid::new_v4()));
     fs::write(&result_path, "null").unwrap();
     fs::write(&selections_path, r#"[{"input":"pick","action":"a"}]"#).unwrap();
-    let result_arg = result_path.to_str().unwrap();
-    let selections_arg = selections_path.to_str().unwrap();
-    let base = ["answer", "--item-id", "item", "--request-revision", "3"];
-    let cases: Vec<(Vec<&str>, Value)> = vec![
-        (
-            vec!["--choice", "approve", "--comment", "with a note"],
-            json!({"request_revision":3,"choice":"approve","comment":"with a note"}),
-        ),
-        (
-            vec!["--comment", "Written answer"],
-            json!({"request_revision":3,"comment":"Written answer"}),
-        ),
-        (vec![], json!({"request_revision":3})),
-    ];
-    for (extra, expected) in cases {
-        let (server, identity) = SlowServer::mutual_tls_sequence(vec![answered()]);
-        let fixture = CliFixture::new(&server, identity);
-        let mut args = base.to_vec();
-        args.extend(extra);
-        let result = person_write(&fixture, &args);
-        assert_eq!(result["operation"], "answer");
-        assert_eq!(result["response"]["item"]["item_id"], "item");
-        let request = server.request();
-        assert_eq!(
-            request.line.trim_end(),
-            "POST /v2/items/item/answer HTTP/1.1"
-        );
-        assert_eq!(body_of(&request), expected);
-    }
-
-    // A UI/1 result with selections checks features.ui1_selections first.
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        test_tls::FixtureResponse::json(json!({"features":{"ui1_selections":true}})),
-        answered(),
-    ]);
-    let fixture = CliFixture::new(&server, identity);
-    let mut args = base.to_vec();
-    args.extend([
-        "--result-json",
-        result_arg,
-        "--selections-json",
-        selections_arg,
-    ]);
-    person_write(&fixture, &args);
-    let requests = server.requests();
-    assert_eq!(requests.len(), 2);
-    assert!(
-        requests[0].line.starts_with("GET /v2/me "),
-        "{}",
-        requests[0].line
-    );
-    assert_eq!(
-        body_of(&requests[1]),
-        json!({"request_revision":3,"result":null,"selections":[{"input":"pick","action":"a"}]})
-    );
-
-    // Without the feature, selections are refused before any write.
     let (server, identity) =
         SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
             json!({"features":{}}),
         )]);
     let fixture = CliFixture::new(&server, identity);
-    let output = fixture.run(&args);
+    let output = fixture.run(&[
+        "answer",
+        "--item-id",
+        "item",
+        "--request-revision",
+        "3",
+        "--result-json",
+        result_path.to_str().unwrap(),
+        "--selections-json",
+        selections_path.to_str().unwrap(),
+    ]);
     assert_eq!(output.status.code(), Some(5), "{output:?}");
     let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(refusal["kind"], "unsupported");
@@ -3348,74 +3276,6 @@ fn an_unknown_answer_outcome_retries_the_saved_request() {
 }
 
 #[test]
-fn seen_dismiss_bulk_seen_and_person_reply_use_the_person_routes() {
-    let (server, identity) =
-        SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
-            json!({"rev":4,"item":{"item_id":"item"}}),
-        )]);
-    let fixture = CliFixture::new(&server, identity);
-    person_write(&fixture, &["seen", "--item-id", "item"]);
-    let request = server.request();
-    assert_eq!(request.line.trim_end(), "POST /v2/items/item/seen HTTP/1.1");
-    assert_eq!(body_of(&request), json!({}));
-
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        test_tls::FixtureResponse::json(json!({"features":{"progress_dismissal":true}})),
-        test_tls::FixtureResponse::json(
-            json!({"rev":5,"item":{"item_id":"item","progress_dismissed":true}}),
-        ),
-    ]);
-    let fixture = CliFixture::new(&server, identity);
-    person_write(
-        &fixture,
-        &["dismiss", "--item-id", "item", "--request-revision", "2"],
-    );
-    let requests = server.requests();
-    assert_eq!(
-        requests[1].line.trim_end(),
-        "POST /v2/items/item/dismiss HTTP/1.1"
-    );
-    assert_eq!(body_of(&requests[1]), json!({"request_revision":2}));
-
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        test_tls::FixtureResponse::json(json!({"features":{"bulk_seen":true}})),
-        test_tls::FixtureResponse::json(json!({"results":[
-            {"item_id":"i:1","request_revision":4,"outcome":"marked"},
-            {"item_id":"i2","request_revision":1,"outcome":"stale"}
-        ]})),
-    ]);
-    let fixture = CliFixture::new(&server, identity);
-    let result = person_write(
-        &fixture,
-        &["bulk-seen", "--item", "i:1:4", "--item", "i2:1"],
-    );
-    assert_eq!(result["response"]["results"][1]["outcome"], "stale");
-    let requests = server.requests();
-    assert_eq!(requests[1].line.trim_end(), "POST /v2/items/seen HTTP/1.1");
-    assert_eq!(
-        body_of(&requests[1]),
-        json!({"items":[{"item_id":"i:1","request_revision":4},{"item_id":"i2","request_revision":1}]})
-    );
-
-    let (server, identity) =
-        SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
-            json!({"rev":6,"entry":{"entry_id":"e1","item_id":"item","rev":6,"position":3,
-            "request_revision":1,"kind":"reply","author":"person","text":"Thanks"}}),
-        )]);
-    let fixture = CliFixture::new(&server, identity);
-    person_write(
-        &fixture,
-        &["person-reply", "--item-id", "item", "--text", "Thanks"],
-    );
-    let request = server.request();
-    assert_eq!(
-        request.line.trim_end(),
-        "POST /v2/items/item/replies HTTP/1.1"
-    );
-    assert_eq!(body_of(&request), json!({"text":"Thanks"}));
-}
-
-#[test]
 fn a_person_reply_answered_as_the_agent_is_an_unknown_outcome() {
     let (server, identity) =
         SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
@@ -3437,72 +3297,6 @@ fn bulk_seen_is_refused_when_the_server_does_not_advertise_it() {
     let output = fixture.run(&["bulk-seen", "--item", "i1:2"]);
     assert_eq!(output.status.code(), Some(5), "{output:?}");
     assert_eq!(server.requests().len(), 1);
-}
-
-#[test]
-fn item_get_reads_the_person_view_with_entries() {
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        test_tls::FixtureResponse::json(json!({"rev":3,"item":{"item_id":"i1"}})),
-        test_tls::FixtureResponse::json(json!({"rev":3,"entries":[],"older":false})),
-    ]);
-    let fixture = CliFixture::new(&server, identity);
-    let output = fixture.run(&["item-get", "--item-id", "i1", "--entries", "--limit", "5"]);
-    assert!(output.status.success(), "{output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["item"]["item"]["item_id"], "i1");
-    assert_eq!(result["entries"]["older"], false);
-    let requests = server.requests();
-    assert_eq!(requests[0].line.trim_end(), "GET /v2/items/i1 HTTP/1.1");
-    assert_eq!(
-        requests[1].line.trim_end(),
-        "GET /v2/items/i1/entries?limit=5 HTTP/1.1"
-    );
-}
-
-#[test]
-fn answer_and_seen_resolve_a_sender_and_message_and_carry_a_revision() {
-    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        account_search_response(json!({"rev":2,"items":[{
-            "item_id":"found","rev":2,"sender":"Coder","message":{"message_id":"m1"}
-        }]})),
-        test_tls::FixtureResponse::json(json!({"rev":4,"item":{"item_id":"found"}})),
-    ]);
-    let fixture = CliFixture::new(&server, identity);
-    person_write(
-        &fixture,
-        &[
-            "answer",
-            "--sender-id",
-            "Coder",
-            "--message-id",
-            "m1",
-            "--request-revision",
-            "2",
-            "--choice",
-            "ok",
-        ],
-    );
-    let requests = server.requests();
-    assert!(
-        requests[0].line.starts_with("GET /v2/search?"),
-        "{}",
-        requests[0].line
-    );
-    assert_eq!(
-        requests[1].line.trim_end(),
-        "POST /v2/items/found/answer HTTP/1.1"
-    );
-
-    let (server, identity) =
-        SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
-            json!({"rev":4,"item":{"item_id":"shared_x"}}),
-        )]);
-    let fixture = CliFixture::new(&server, identity);
-    person_write(
-        &fixture,
-        &["seen", "--item-id", "shared_x", "--request-revision", "3"],
-    );
-    assert_eq!(body_of(&server.request()), json!({"request_revision":3}));
 }
 
 /// A command with HOME and the platform data and state directories inside

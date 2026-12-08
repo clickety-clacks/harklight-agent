@@ -45,6 +45,27 @@ def run(j):
     j.check(first.item in [i["item_id"] for i in inbox["items"]], "the request is in the person's inbox")
     page = phone.ok("inbox", "--limit", "1")
     j.equal(len(page["items"]), 1, "the inbox honours a page size")
+    second = ask()
+    page = phone.ok("inbox", "--limit", "1")
+    rest = phone.ok("inbox", "--limit", "1", "--page", page["next_page"])
+    j.check(rest["items"] and rest["items"][0]["item_id"] != page["items"][0]["item_id"],
+            "the next page continues where the first stopped")
+
+    # An item with its conversation, a page at a time.
+    for n in range(2):
+        agent.ok("reply", "--item-id", second.item, "--body", f"more {n}")
+    opened = phone.ok("item-get", "--item-id", second.item, "--entries", "--limit", "1")
+    j.equal((opened["item"]["item"]["item_id"], [e["text"] for e in opened["entries"]["entries"]],
+             opened["entries"]["older"]), (second.item, ["more 1"], True),
+            "item-get --entries returns the item and the newest page of its entries")
+
+    # An answer names the revision the person saw.
+    changed = ask()
+    agent.ok("revise", "--item-id", changed.item, "--base-revision", "1", "--title", changed.title + " v2")
+    stale = phone.refused("answer", "--item-id", changed.item, "--request-revision", "1", "--choice", "choice-1")
+    j.equal(stale.json["error"], "stale_request", "an answer to a revision that has changed is refused")
+    phone.ok("answer", "--item-id", changed.item, "--request-revision", "2", "--choice", "choice-1")
+    j.equal(wake(changed.session, changed.item)["answer"], "Ship", "the answer to the current revision arrives")
 
     # A listener that is already waiting wakes on the answer.
     waiting = agent.stream("listen", "--session", first.session, "--next", "--ack2")
@@ -82,7 +103,9 @@ def run(j):
     # No comment.
     none = ask("--reply")
     phone.ok("answer", "--item-id", none.item, "--request-revision", "1")
-    wake(none.session, none.item)
+    terminal = wake(none.session, none.item)
+    j.equal((terminal["state"], terminal.get("answer"), terminal["outcome"]), ("answered", None, {"kind": "no_comment"}),
+            "No comment answers without words")
     # A custom answer screen: the picture goes with it, and the result comes back unchanged.
     screen = j.path("screen.json", json.dumps(SCREEN))
     picture = j.path("cover.png", PNG)
@@ -95,11 +118,12 @@ def run(j):
     terminal = wake(custom.session, custom.item)
     j.check(terminal["answer"] == value or terminal.get("outcome", {}).get("result") == value,
             "the structured result arrives unchanged")
-    j.check("cover-choice" in json.dumps(terminal), "with the selections")
+    j.equal(terminal.get("selections"), [{"input_id": "cover-choice", "action_id": "blue"}], "with the selections")
     null = ask("--answer-ui", screen, "--file", picture)
     phone.ok("answer", "--item-id", null.item, "--request-revision", "1", "--result-json",
              j.path("null.json", "null"))
-    wake(null.session, null.item)
+    terminal = wake(null.session, null.item)
+    j.check("answer" in terminal and terminal["answer"] is None, "a null result is an answer of its own")
     # By sender and message ID.
     by_id = ask()
     listed = next(i for i in phone.ok("inbox", "--limit", "100")["items"] if i["item_id"] == by_id.item)
@@ -122,6 +146,13 @@ def run(j):
     j.equal(done["kind"], "committed", "bulk Seen commits")
     j.equal([j.item(phone, f.item)["terminal"]["answer"] for f in fyi[1:]], [{"kind": "seen"}] * 2,
             "bulk Seen settles each FYI in the snapshot as Seen")
+
+    old = j.send(agent, kind="fyi", session=session)
+    agent.ok("revise", "--item-id", old.item, "--base-revision", "1", "--title", old.title + " v2")
+    now = j.send(agent, kind="fyi", session=session)
+    done = phone.ok("bulk-seen", "--item", f"{old.item}:1", "--item", f"{now.item}:1")
+    j.equal([r["outcome"] for r in done["response"]["results"]], ["stale", "marked"],
+            "bulk Seen reports each item: a changed one is stale, the others marked")
 
     progress = agent.ok("send", "--session", session, "--sender-id", j.sender(), "--type", "progress",
                         "--title", j.unique("Job"), "--progress", "50", "--progress-stage", "run")
