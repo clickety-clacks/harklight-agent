@@ -1,5 +1,6 @@
 """AG-07 Files: upload, attach, download with its digest, discard, size cap."""
 import hashlib
+import json
 import os
 
 from . import Journey
@@ -66,6 +67,56 @@ def run(j):
     # Revise can keep, replace or clear them.
     agent.ok("revise", "--item-id", sent.item, "--base-revision", "1", "--title", sent.title, "--clear-files")
     j.equal(j.item(phone, sent.item)["files"], [], "revise --clear-files removes them")
+
+    # A file the person uploads keeps its content type, on the entry and the download.
+    picture = j.path("pic.png", b"png bytes")
+    handle = phone.ok("file-upload", "--file", picture, "--content-type", "image/png")["response"]["file_id"]
+    twin = phone.ok("file-upload", "--file", picture)["response"]["file_id"]
+    posted = phone.ok("person-reply", "--item-id", sent.item, "--text", "Picture", f"--file-id={handle}")
+    served = posted["response"]["entry"]["files"][0]
+    j.equal(served["content_type"], "image/png", "the reply carries the uploaded content type")
+    j.check(served["file_id"] != handle, "an attached upload is downloaded under its own ID")
+    entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+    j.equal([(f["file_id"], f["content_type"]) for e in entries if e.get("text") == "Picture" for f in e["files"]],
+            [(served["file_id"], "image/png")], "and so does the conversation")
+    status, got = j.device_request(phone, "GET", f"/v2/files/{served['file_id']}", raw=True)
+    j.equal((status, got, j.response_headers["content-type"], j.response_headers["content-disposition"]),
+            (200, b"png bytes", "image/png", None), "a device downloads it inline, as the type it was uploaded with")
+
+    # An attached upload cannot be discarded, even after a restart; an unused one beside it can.
+    j.fixture("stop")
+    j.fixture("start")
+    closed = phone.refused("discard-uploads", f"--file-id={handle}")
+    j.equal(closed.json["error"], "already_closed", "an attached upload cannot be discarded")
+    j.equal(phone.ok("discard-uploads", f"--file-id={twin}")["kind"], "committed", "an unused upload can")
+    j.equal(download(phone, served["file_id"], "after.png")[1], b"png bytes", "the attached file is still there")
+
+    # A discarded upload is gone: not fetched, not attached, not in the conversation.
+    gone = phone.ok("file-upload", "--file", picture)["response"]["file_id"]
+    phone.ok("discard-uploads", f"--file-id={gone}")
+    phone.refused("file-get", f"--file-id={gone}", "--output", j.path("gone.bin"))
+    phone.refused("person-reply", "--item-id", sent.item, "--text", "With a discarded file", f"--file-id={gone}")
+    entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]
+    j.check(gone not in json.dumps(entries) and "With a discarded file" not in json.dumps(entries),
+            "nothing of it reaches the conversation")
+
+    # A revision answering Chat keeps the current files, can carry them by ID, and can clear them.
+    kept = j.send(agent, "--reply", "--file", note)
+    asked = phone.ok("person-reply", "--item-id", kept.item, "--text", "which version?")["response"]["entry"]["entry_id"]
+    revised = agent.ok("revise", "--item-id", kept.item, "--base-revision", "1", "--title", kept.title + " v2",
+                       f"--in-reply-to={asked}")["response"]
+    j.equal(revised["entry"]["delivery"]["acted"], True, "the Chat it answers is marked acted on")
+    current = [f["file_id"] for f in j.item(phone, kept.item)["files"]]
+    j.equal(len(current), 1, "a revision that names no files keeps them")
+    j.equal(download(phone, current[0], "kept.txt")[1], b"beside it", "and they download")
+    entries = phone.ok("item-get", "--item-id", kept.item, "--entries")["entries"]["entries"]
+    j.equal([[f["file_id"] for f in e["files"]] for e in entries if e["kind"] == "revision"], [current],
+            "the revision in the conversation carries them")
+    agent.ok("revise", "--item-id", kept.item, "--base-revision", "2", "--title", kept.title + " v3",
+             f"--file-id={current[0]}")
+    j.equal([f["name"] for f in j.item(phone, kept.item)["files"]], ["note.txt"], "a revision carries a file by its ID")
+    agent.ok("revise", "--item-id", kept.item, "--base-revision", "3", "--title", kept.title + " v4", "--clear-files")
+    j.equal(j.item(phone, kept.item)["files"], [], "and can clear them")
 
     # Discarding an upload that was never attached.
     spare = agent.ok("file-upload", "--file", note)["response"]["file_id"]
