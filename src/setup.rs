@@ -25,8 +25,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    Cli, device_identity, device_journal, fail, first_identity_dir, identity_dir, selection,
-    write_failure,
+    Cli, device_identity, device_journal, fail, first_connection_args, first_identity_dir,
+    identity_dir, invoked_path, selection, write_failure,
 };
 
 /// The friendly sender label on setup's test question. The Server accepts any
@@ -53,7 +53,7 @@ pub(super) fn run(
         }
         // Keep the existing connection and add this one beside it.
         let host = enrollment_value(enrollment::setup_host(invitation));
-        let name = account::free_name(&account::automatic_name(&host));
+        let name = account::free_name(&account::automatic_name(&host), &host);
         println!(
             "This computer already has a Harklight connection ({}). Adding this one beside it as the account \"{name}\".",
             directory.display()
@@ -150,26 +150,27 @@ pub(super) fn run(
 }
 
 fn print_usage(cli: &Cli, directory: &std::path::Path) {
-    if let Some(name) = &cli.account {
-        println!("Account name: {name}");
-        println!(
-            "Agents use this account by adding `--account {name}` to every harklight-agent command, or the account argument of the MCP tools."
-        );
-    }
+    let name = cli.account.as_deref().unwrap_or(account::DEFAULT);
+    println!("Account name: {name}");
+    println!(
+        "Agents use this account by adding `--account {name}` to harklight-agent commands, or by passing \"{name}\" as the account argument of the MCP tools."
+    );
     println!("For: {}", account::purpose(directory));
-    let command = env::current_exe()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| "harklight-agent".into());
-    let first = first_identity_dir(cli);
-    let args = if Some(&first) == default_identity_dir().ok().as_ref() {
-        vec!["mcp".to_owned()]
+    let command = invoked_path().display().to_string();
+    let first = &cli.first;
+    let mut args: Vec<String> = if Some(first_identity_dir(cli)) == default_identity_dir().ok()
+        && first.ca_file.is_none()
+        && first.device_port.is_none()
+        && first.state_dir.is_none()
+    {
+        Vec::new()
     } else {
-        vec![
-            "--identity-dir".to_owned(),
-            first.display().to_string(),
-            "mcp".to_owned(),
-        ]
+        first_connection_args(cli)
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
     };
+    args.push("mcp".into());
     let entry = serde_json::json!({ "command": command, "args": args });
     println!("MCP server entry for desktop agents (mcpServers):");
     println!("  \"harklight\": {entry}");
@@ -181,18 +182,16 @@ fn list_accounts(cli: &Cli) {
     if listed.is_empty() {
         return;
     }
+    let this_one = cli.account.as_deref().unwrap_or(account::DEFAULT);
     println!("Accounts on this computer (`harklight-agent accounts`):");
     for entry in listed {
-        let name = entry
-            .name
-            .as_deref()
-            .unwrap_or("(first, used without --account)");
+        let name = &entry.name;
         let waiting = if account::is_enrolled(&entry.identity_dir) {
             ""
         } else {
             " [waiting for approval]"
         };
-        let current = if entry.name.is_some() && entry.name == cli.account {
+        let current = if entry.name == this_one {
             " (this one)"
         } else {
             ""
@@ -250,13 +249,14 @@ const ACCOUNTS_SECTION: &str = "
 ## Accounts
 
 This computer may be connected to more than one Harklight account. Run
-`harklight-agent accounts` to list them. Each has a name, a line saying what it
-is for, and `\"default\": true` on the account a command uses without
-`--account`. Choose the account that fits the person and the work. For any
-account other than the default, add `--account <name>` to every command, for
-example `harklight-agent --account hosted send ...`, and keep using the same
-account for every command about the same message or session. With the MCP
-tools, pass the account's name as the `account` argument.
+`harklight-agent accounts` to list them. Each has a name and a line saying what
+it is for; the computer's first connection is named `default`. Choose the
+account that fits the person and the work, and name it on every command with
+`--account <name>`, for example `harklight-agent --account hosted send ...`.
+Keep using the same account for every command about the same message or
+session. A command without `--account` uses the account listed with
+`\"default\": true`. With the MCP tools, pass the account's name as the
+`account` argument.
 ";
 
 /// The skill setup installs: the vendored skill, setup's marker and how to

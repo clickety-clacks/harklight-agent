@@ -3529,7 +3529,7 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     );
     assert!(
         stdout.contains(
-            "Accounts on this computer (`harklight-agent accounts`):\n  (first, used without --account): Harklight\n  localhost: Harklight Server at localhost\n  localhost-2: Harklight Server at localhost (this one)\n"
+            "Accounts on this computer (`harklight-agent accounts`):\n  default: Harklight\n  localhost: Harklight Server at localhost\n  localhost-2: Harklight Server at localhost (this one)\n"
         ),
         "{stdout}"
     );
@@ -3546,8 +3546,8 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     assert_eq!(
         listed,
         json!({"accounts":[
-            {"account":null,"default":true,"purpose":"Harklight","server":null,
-                "state":"connected","use":"harklight-agent <command>"},
+            {"account":"default","default":true,"purpose":"Harklight","server":null,
+                "state":"connected","use":"harklight-agent --account default <command>"},
             {"account":"localhost","default":false,"purpose":"Harklight Server at localhost",
                 "server":"localhost","state":"connected",
                 "use":"harklight-agent --account localhost <command>"},
@@ -3556,6 +3556,54 @@ fn setup_adds_an_account_beside_an_existing_connection() {
                 "use":"harklight-agent --account localhost-2 <command>"},
         ]})
     );
+
+    // A request still waiting for approval from another Server keeps its
+    // name; the new invitation gets the next one and is used.
+    let waiting = account_dir(&root, "localhost-3");
+    fs::create_dir_all(&waiting).unwrap();
+    fs::write(
+        waiting.join("server.json"),
+        r#"{"device_url":"https://elsewhere.example/"}"#,
+    )
+    .unwrap();
+    let waiting_before = directory_snapshot(&waiting);
+    let third = setup();
+    assert!(third.status.success(), "{third:?}");
+    let stdout = String::from_utf8(third.stdout).unwrap();
+    assert!(
+        stdout.contains("as the account \"localhost-4\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
+    assert_eq!(directory_snapshot(&waiting), waiting_before);
+
+    // The MCP entry names the command as it was run, through a link, and the
+    // first connection's settings from the environment.
+    let link = root.join("bin/harklight-agent");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &link).unwrap();
+    let mut via_link = Command::new(&link);
+    let template = with_existing();
+    for (key, value) in template.get_envs() {
+        match value {
+            Some(value) => via_link.env(key, value),
+            None => via_link.env_remove(key),
+        };
+    }
+    let output = via_link
+        .args(["--account", "localhost", "setup"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let entry = format!(
+        r#""harklight": {{"args":["--identity-dir","{}","--ca-file","{}","--state-dir","{}","--device-port","1","mcp"],"command":"{}"}}"#,
+        existing.display(),
+        root.join("existing-ca.pem").display(),
+        inherited_state.display(),
+        link.display()
+    );
+    assert!(stdout.contains(&entry), "{stdout}");
 }
 
 #[test]
@@ -3650,11 +3698,7 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
             None,
             "no Harklight account named \"personal\" on this computer. Named accounts: work.",
         ),
-        (
-            &["journal-id"][..],
-            Some("Work_Account"),
-            "not a valid account name",
-        ),
+        (&["journal-id"][..], Some("a/b"), "not a valid account name"),
     ] {
         let mut command = home_cli(&fixture.0);
         if let Some(name) = account_env {
@@ -3697,6 +3741,41 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
     assert_eq!(work["default"], true);
     assert_eq!(work["purpose"], "Questions about the team's work");
 
+    // The first connection is the account named `default`, reachable by name
+    // where HARKLIGHT_ACCOUNT chooses another account.
+    #[cfg(target_os = "macos")]
+    let first = default_state_root(&fixture.0).join("identity");
+    #[cfg(target_os = "linux")]
+    let first = fixture.0.join("data/harklight-agent/identity");
+    fs::create_dir_all(&first).unwrap();
+    for file in ["identity.key", "identity.pem", "server.json"] {
+        fs::copy(env_identity.join(file), first.join(file)).unwrap();
+    }
+    fs::copy(fixture.0.join("ca.pem"), first.join("invitation-ca.pem")).unwrap();
+    fs::write(first.join("enrollment.json"), r#"{"device_id":"first"}"#).unwrap();
+    let output = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .args(["--account", "default", "setup"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Account name: default"),
+        "{output:?}"
+    );
+    assert_eq!(device(output), "first");
+    let listed = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("accounts")
+        .output()
+        .unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["accounts"][0]["account"], "default");
+    assert_eq!(listed["accounts"][0]["default"], false);
+    assert_eq!(
+        listed["accounts"][0]["use"],
+        "harklight-agent --account default <command>"
+    );
+
     // Setup never takes over an account that is already set up.
     let before = directory_snapshot(&account);
     let output = home_cli(&fixture.0)
@@ -3712,18 +3791,25 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
 
 #[test]
 fn mcp_tools_take_an_account_and_run_on_that_account() {
-    let (server, identity) = SlowServer::mutual_tls(
-        r#"{"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}}"#,
+    let body = json!({"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}});
+    let (server, identity) = SlowServer::mutual_tls_sequence(
+        (0..3)
+            .map(|_| test_tls::FixtureResponse::json(body.clone()))
+            .collect(),
     );
     let fixture = CliFixture::new(&server, identity);
     named_account(&fixture, "work", "named");
-    // The server's own connection is elsewhere; inherited settings for it
-    // must not reach a call for the named account.
+    // The server's first connection is given on the command line. Inherited
+    // settings for another connection must not reach a call for the named
+    // account.
     let mut command = home_cli(&fixture.0);
     command
         .env("HARKLIGHT_IDENTITY_DIR", fixture.0.join("other-identity"))
         .env("HARKLIGHT_CA_FILE", fixture.0.join("other-ca.pem"))
-        .env("HARKLIGHT_DEVICE_PORT", "1")
+        .arg("--identity-dir")
+        .arg(fixture.0.join("identity"))
+        .arg("--ca-file")
+        .arg(fixture.0.join("ca.pem"))
         .arg("mcp");
     let mut mcp = McpClient::spawn(command);
     let init = mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
@@ -3739,29 +3825,35 @@ fn mcp_tools_take_an_account_and_run_on_that_account() {
     for tool in tools["result"]["tools"].as_array().unwrap() {
         let account = &tool["inputSchema"]["properties"]["account"];
         assert_eq!(account["type"], "string", "{tool}");
+        let description = account["description"].as_str().unwrap();
         assert!(
-            account["description"]
-                .as_str()
-                .unwrap()
-                .contains("work: Harklight Server at "),
+            description.contains(&format!(
+                "default: Harklight Server at {TLS_NAME} (used when account is omitted); work: Harklight Server at "
+            )),
             "{account}"
         );
     }
-    let result = mcp.exchange(
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
-        "name":"message_get","arguments":{"item_id":"opaque/item","revision":2,"account":"work"}}}),
-    );
-    assert_eq!(result["result"].get("isError"), None, "{result}");
-    assert_eq!(
-        server.request_line().trim_end(),
-        "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
-    );
+    // An empty account is the same as none; `work` and `default` name the
+    // accounts.
+    for (id, account) in [(3, json!("")), (4, json!("work")), (5, json!("default"))] {
+        let result = mcp.exchange(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "name":"message_get","arguments":{"item_id":"opaque/item","revision":2,"account":account}}}));
+        assert_eq!(result["result"].get("isError"), None, "{account}: {result}");
+    }
     let unknown = mcp.exchange(
-        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+        json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
         "name":"message_get","arguments":{"item_id":"opaque/item","account":"personal"}}}),
     );
     assert_eq!(unknown["result"]["isError"], true, "{unknown}");
     mcp.finish();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        assert_eq!(
+            request.line.trim_end(),
+            "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
+        );
+    }
 }
 
 #[test]

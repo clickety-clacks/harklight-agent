@@ -6,7 +6,8 @@
   side by side. When the computer already has a connection, `setup` adds the
   new account beside it under its own name (`hosted` for Hosted, otherwise
   from the Server's host name; `--account <name>` chooses it) instead of
-  refusing, and never takes over an existing account.
+  refusing, and never takes over an existing account. The first connection is
+  the account named `default`.
 - `--account <name>` and `HARKLIGHT_ACCOUNT` select a named account. Existing
   `HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_CA_FILE`, `HARKLIGHT_DEVICE_PORT` and
   `HARKLIGHT_AGENT_STATE_DIR` settings work as before and take precedence over

@@ -38,26 +38,29 @@ Run `harklight-agent setup '<invitation>'` for each account. When the computer a
 has a connection, setup leaves it exactly as it is and adds the new one beside it as a
 named account. It names Hosted accounts `hosted` and others after the Server's host
 name (for example `harklight` for `harklight.example`), adding `-2`, `-3`, … when the
-name is taken. Choose the name yourself with `setup --account <name> '<invitation>'`.
-Names use lowercase letters, digits and hyphens. Setup never takes over an account that
-is already set up.
+name is taken or waiting for approval from another Server. Choose the name yourself
+with `setup --account <name> '<invitation>'`; any name that works as a single directory
+name will do. Setup never takes over an account that is already set up. The computer's
+first connection is the account named `default`.
 
 Each account has a line saying what it is for, which agents read to choose an
 account. Setup fills it in from the Server (for example
 `Harklight Hosted (app.harklight.net)` or `Harklight Server at harklight.example`);
 change it with `setup --account <name> --purpose "Questions about the team's work"`
-(or without `--account` for the first connection).
+(or `--account default` for the first connection).
 
 Agents use one `harklight` skill and one `harklight` MCP entry for every account:
 
 - `harklight-agent accounts` lists the accounts as JSON: each account's name, what
   it is for, its Server, whether it is still waiting for approval, which one
   commands use by default, and how to run a command on it.
-- A command without `--account` uses the computer's first connection, as before.
-  `harklight-agent --account <name> <command>` uses a named account. An agent keeps
-  using the same account for a message and its replies.
+- `harklight-agent --account <name> <command>` uses that account, from any project.
+  A command without `--account` uses the first connection, as before, or the account
+  `HARKLIGHT_ACCOUNT` names. An agent keeps using the same account for a message and
+  its replies.
 - Every MCP tool takes an optional `account` argument, with the accounts and what
-  each is for listed in its description. Without it, tools use the first connection.
+  each is for listed in its description. Without it (or with an empty one), tools use
+  the MCP server's own connection.
 - Setup installs the skill and refreshes it when setup installed it before. It leaves
   any other skill named `harklight` unchanged and says so.
 
@@ -73,7 +76,8 @@ A command chooses its identity in this order:
 4. the default identity directory.
 
 `HARKLIGHT_ACCOUNT` set for a project makes that account the one its commands use
-without `--account`. A named account uses the Server, CA and device port it saved at
+without `--account`. `--account default` selects the first connection, from 2 or 4, with
+its settings. Any other account uses the Server, CA and device port it saved at
 setup and keeps its journal in the default state directory. Inherited `HARKLIGHT_CA_FILE`,
 `HARKLIGHT_DEVICE_PORT` and `HARKLIGHT_AGENT_STATE_DIR` values describe another
 identity and don't apply to it; the matching command-line options still do. An

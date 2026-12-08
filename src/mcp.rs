@@ -68,11 +68,23 @@ pub trait Runner: Sync {
 pub struct CliRunner {
     exe: PathBuf,
     global: Vec<OsString>,
+    first: Vec<OsString>,
 }
 
 impl CliRunner {
     pub fn new(exe: PathBuf, global: Vec<OsString>) -> Self {
-        Self { exe, global }
+        Self {
+            exe,
+            first: global.clone(),
+            global,
+        }
+    }
+
+    /// The global options that select the computer's first connection, the
+    /// account named `default`.
+    pub fn with_first(mut self, first: Vec<OsString>) -> Self {
+        self.first = first;
+        self
     }
 }
 
@@ -82,12 +94,15 @@ fn is_change(value: &Value) -> bool {
 
 impl Runner for CliRunner {
     fn run(&self, args: &[OsString], wait: &Wait<'_>) -> Run {
-        // A call for a named account selects it by name instead of the
-        // server's own connection options.
-        let global: &[OsString] = if args.first().is_some_and(|arg| arg == "--account") {
-            &[]
-        } else {
-            &self.global
+        // A call for an account selects it instead of the server's own
+        // connection: the first connection by its options, another account by
+        // name.
+        let (global, args): (&[OsString], &[OsString]) = match args {
+            [flag, name, rest @ ..] if flag == "--account" && name == crate::account::DEFAULT => {
+                (self.first.as_slice(), rest)
+            }
+            [flag, ..] if flag == "--account" => (&[][..], args),
+            _ => (self.global.as_slice(), args),
         };
         let mut child = match Command::new(&self.exe)
             .args(global)
@@ -370,7 +385,10 @@ impl<R: Runner> Server<R> {
             .get("sender")
             .and_then(Value::as_str)
             .is_some_and(|sender| !sender.is_empty());
-        let account = arguments.get("account").and_then(Value::as_str);
+        let account = arguments
+            .get("account")
+            .and_then(Value::as_str)
+            .filter(|account| !account.is_empty());
         let sender = if name == "send" && !given {
             self.default_sender(account)
         } else {

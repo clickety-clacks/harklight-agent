@@ -1,10 +1,11 @@
 //! Named Harklight accounts on this computer.
 //!
-//! The computer's first connection is the identity a command uses without
-//! `--account` (the default identity directory, or one named by option or
-//! environment). Named accounts live in `accounts/<name>/identity` next to the
-//! default identity directory. Each account has a line saying what it is for,
-//! which agents read to choose an account.
+//! The computer's first connection, named `default`, is the identity a command
+//! uses without `--account` or `HARKLIGHT_ACCOUNT` (the default identity
+//! directory, or one named by option or environment). Other accounts live in
+//! `accounts/<name>/identity` next to the default identity directory. Each
+//! account has a line saying what it is for, which agents read to choose an
+//! account.
 
 use std::{
     fs,
@@ -14,6 +15,9 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::config::{ConfigError, default_identity_dir};
+
+/// The name of the computer's first connection.
+pub const DEFAULT: &str = "default";
 
 /// The file in an identity directory that keeps its account's description.
 const ACCOUNT_FILE: &str = "account.json";
@@ -33,15 +37,9 @@ pub fn identity_dir(name: &str) -> Result<PathBuf, ConfigError> {
     Ok(accounts_dir()?.join(name).join("identity"))
 }
 
-/// An account name is used as a directory name and on the command line:
-/// lowercase letters, digits and hyphens, starting with a letter or digit.
+/// An account name is used as a single directory name.
 pub fn is_valid_name(name: &str) -> bool {
-    name.chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
 /// Whether an identity directory holds a completed enrollment.
@@ -61,16 +59,17 @@ pub fn names() -> Vec<String> {
         .flatten()
         .filter(|entry| entry.path().join("identity").is_dir())
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_valid_name(name))
+        .filter(|name| is_valid_name(name) && name != DEFAULT)
         .collect();
     names.sort();
     names
 }
 
-/// The first free name for a new account: `base`, then `base-2`, `base-3`, ...
-/// A name whose enrollment is still waiting for approval is reused, so running
-/// setup again resumes it.
-pub fn free_name(base: &str) -> String {
+/// The name for a new account on the Server at `host`: `base`, then `base-2`,
+/// `base-3`, ..., skipping names already in use. A name whose enrollment with
+/// the same Server is still waiting for approval is reused, so running setup
+/// again resumes it.
+pub fn free_name(base: &str, host: &str) -> String {
     (1..)
         .map(|n| {
             if n == 1 {
@@ -79,7 +78,13 @@ pub fn free_name(base: &str) -> String {
                 format!("{base}-{n}")
             }
         })
-        .find(|name| !identity_dir(name).is_ok_and(|path| is_enrolled(&path)))
+        .find(|name| {
+            name != DEFAULT
+                && identity_dir(name).is_ok_and(|path| {
+                    !path.exists()
+                        || (!is_enrolled(&path) && server_host(&path).as_deref() == Some(host))
+                })
+        })
         .expect("an unused name exists")
 }
 
@@ -159,8 +164,8 @@ pub fn set_purpose(identity_dir: &Path, purpose: &str) -> std::io::Result<()> {
 
 /// One account in the listing.
 pub struct Listed {
-    /// `None` for the computer's first connection, used without `--account`.
-    pub name: Option<String>,
+    /// `default` for the computer's first connection.
+    pub name: String,
     pub identity_dir: PathBuf,
     /// Commands without `--account` use this account.
     pub default: bool,
@@ -175,25 +180,23 @@ impl Listed {
             "purpose": purpose(&self.identity_dir),
             "server": server_host(&self.identity_dir),
             "state": if enrolled { "connected" } else { "waiting_for_approval" },
-            "use": match &self.name {
-                Some(name) => format!("harklight-agent --account {name} <command>"),
-                None => "harklight-agent <command>".into(),
-            },
+            "use": format!("harklight-agent --account {} <command>", self.name),
         })
     }
 }
 
 /// This computer's accounts: the first connection (when it is enrolled), then
-/// the named accounts. `first` is the identity commands use without
-/// `--account`, apart from a `HARKLIGHT_ACCOUNT` selection, which is
-/// `selected`.
+/// the named accounts. `first` is the first connection's identity and
+/// `selected` the account commands use without `--account`, if one is chosen
+/// by `HARKLIGHT_ACCOUNT`.
 pub fn list(first: &Path, selected: Option<&str>) -> Vec<Listed> {
+    let selected = selected.unwrap_or(DEFAULT);
     let mut listed = Vec::new();
     if is_enrolled(first) {
         listed.push(Listed {
-            name: None,
+            name: DEFAULT.into(),
             identity_dir: first.to_path_buf(),
-            default: selected.is_none(),
+            default: selected == DEFAULT,
         });
     }
     for name in names() {
@@ -204,8 +207,8 @@ pub fn list(first: &Path, selected: Option<&str>) -> Vec<Listed> {
             continue;
         }
         listed.push(Listed {
-            default: selected == Some(name.as_str()),
-            name: Some(name),
+            default: selected == name,
+            name,
             identity_dir,
         });
     }
