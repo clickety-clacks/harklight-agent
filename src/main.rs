@@ -51,7 +51,7 @@ enum Command {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
         /// Name shown for this computer in Connections (defaults to its host name).
-        /// Recommended, for example --label 'My agents on <computer>'.
+        /// Recommended: choose a name you will recognise there.
         #[arg(long)]
         label: Option<String>,
         /// What this account is for, shown to agents by `harklight-agent accounts`.

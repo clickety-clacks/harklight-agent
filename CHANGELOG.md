@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The README and setup help recommend giving your own agents a separate
-  connection named `agents`, with a `--label`, and not reusing Tightbeam's.
+  named connection, with a `--label`, and not reusing Tightbeam's.
 - Setup of a connection in folders chosen with `--identity-dir` or
   `HARKLIGHT_IDENTITY_DIR` no longer prints an account name or a desktop agent
   entry to copy; it says how to set up your own agents.
