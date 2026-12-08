@@ -73,7 +73,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
+                "This computer is not connected. Create an invitation in Connections and run `harklight-agent setup <invitation>`."
             );
             list_accounts(cli);
             return;
@@ -98,7 +98,7 @@ pub(super) fn run(
         if state["state"] != "approved" {
             fail(
                 format!(
-                    "This enrollment request ended ({}). Move the identity directory at {} aside, create a new invitation in Devices, and run setup again.",
+                    "This enrollment request ended ({}). Move the identity directory at {} aside, create a new invitation in Connections, and run setup again.",
                     state["state"].as_str().unwrap_or("unknown"),
                     directory.display()
                 ),
@@ -154,7 +154,7 @@ fn enroll(
         .unwrap_or_else(|| "harklight-agent setup".into());
     let mut waiting = |code: &str| {
         if show_code {
-            println!("Approve this connection in Devices:");
+            println!("Approve this connection in Connections:");
             println!("  Code on device:  {code}");
             println!("Waiting for approval… (if interrupted, run `{resume_hint}` to continue)");
             io::stdout()

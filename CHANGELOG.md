@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Setup, enrollment messages, command help and the README now send you to
+  **Connections**, the new name of Harklight's Devices page.
 - Caller-owned pending recovery works across every session of an identity.
   `read --all-sessions --pending --prepare` and `--resume TOKEN` serve one
   pending baseline for all sessions, including person Chat on closed items,

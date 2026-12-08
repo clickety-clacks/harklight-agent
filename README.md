@@ -7,7 +7,7 @@ that serves the v2 Agent API.
 
 ## Quick start
 
-Join your Harklight account in the iPhone app first. In **Devices**, create an invitation and
+Join your Harklight account in the iPhone app first. In **Connections**, create an invitation and
 choose **Copy full link**. On the computer that runs Claude Code or Codex:
 
 ```sh
@@ -15,7 +15,7 @@ brew install clickety-clacks/tap/harklight-agent
 harklight-agent setup 'harklight://join#…'
 ```
 
-In **Devices**, choose **Review exact request**, match the displayed code, check the
+In **Connections**, choose **Review exact request**, match the displayed code, check the
 **Connection name** and approve the connection. The connection name names this computer's
 agent tool, which several agents can share; each agent picks its own sender name on its
 messages. Answer the test question on your phone to finish.
