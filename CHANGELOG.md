@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Setup also installs the `harklight` skill for Antigravity, at
+  `~/.gemini/config/skills/harklight/SKILL.md`, when the Antigravity CLI is
+  installed. It leaves a skill it didn't install unchanged.
 - The README and setup help recommend giving each agent app its own named
   connection, with a `--label`, and not reusing Tightbeam's.
 - Setup of a connection in folders chosen with `--identity-dir` or

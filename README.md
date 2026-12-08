@@ -192,9 +192,8 @@ Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed thro
 
 Give Antigravity its own connection too, with `setup --account antigravity`.
 
-The Antigravity CLI (`agy`) reads skills from `~/.agents/skills`. Setup installs the
-Harklight skill there when Codex is present; otherwise copy `~/.claude/skills/harklight`
-there, or the skill from a Server package. In Antigravity, ask “Ask me through Harklight
+Setup installs the Harklight skill at `~/.gemini/config/skills/harklight/SKILL.md` when
+`~/.gemini/antigravity-cli` exists. In Antigravity, ask “Ask me through Harklight
 whether to proceed, then wait for my answer.”
 
 **Waking on a reply: supported.** After sending, the agent runs

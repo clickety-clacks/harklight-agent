@@ -1849,6 +1849,41 @@ fn setup_reads_sender_names_when_an_older_server_refuses_without_grants() {
     assert_eq!(retry["sender"], "app:agent/setup");
 }
 
+#[test]
+fn setup_installs_the_antigravity_skill_only_where_it_may() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
+    let fixture = CliFixture::new(&server, identity);
+    let skill = fixture.0.join(".gemini/config/skills/harklight/SKILL.md");
+    let setup = || {
+        let output = fixture.run(&["setup"]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    // Without Antigravity's own directory, nothing is written for it.
+    fs::create_dir(fixture.0.join(".claude")).unwrap();
+    setup();
+    assert!(!fixture.0.join(".gemini").exists());
+
+    fs::create_dir_all(fixture.0.join(".gemini/antigravity-cli")).unwrap();
+    let stdout = setup();
+    assert!(stdout.contains(skill.to_str().unwrap()), "{stdout}");
+    assert_installed_skill(&fs::read_to_string(&skill).unwrap());
+
+    // A skill setup did not install stays as it is.
+    fs::write(&skill, "someone else's skill").unwrap();
+    let stdout = setup();
+    assert!(
+        stdout.contains(&format!(
+            "Left the Harklight skill at {} unchanged",
+            skill.display()
+        )),
+        "{stdout}"
+    );
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "someone else's skill");
+    assert!(server.requests().is_empty());
+}
+
 /// The skill setup installs: the vendored skill, setup's marker, and how to
 /// list and choose accounts.
 fn assert_installed_skill(installed: &str) {
