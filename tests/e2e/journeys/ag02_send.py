@@ -123,6 +123,15 @@ def run(j):
     missing = agent.refused("message-get", "--item-id", "i999999999")
     j.equal(missing.json["error"], "not_found", "an unknown item is a definite not_found")
 
+    # IDs and tokens are opaque and can start with a hyphen.
+    for args in (["message-get", "--item-id", "-x1"], ["message-get", "--message-id", "-x1"],
+                 ["item-get", "--message-id", "-x1", "--sender-id", sender], ["retract", "--message-id", "-x1"],
+                 ["search", "--sender", sender, "--page", "-x1"],
+                 ["read", "--session", request.session, "--pending", "--resume", "-x1"]):
+        result = agent.run(*args)
+        j.check(result.code != 0 and "unexpected argument" not in result.text,
+                f"a value starting with a hyphen is taken as the value: {' '.join(args[:3])}")
+
     # Another agent of the same account reads it as an account view.
     other = j.agent("other")
     foreign = other.ok("message-get", "--item-id", request.item)

@@ -114,7 +114,7 @@ enum Command {
             help = "Add a text Reply action; no longer needed with choices on Servers that add Other"
         )]
         reply: bool,
-        #[arg(long = "supersedes", action = clap::ArgAction::Append, value_name = "MESSAGE_ID")]
+        #[arg(allow_hyphen_values = true, long = "supersedes", action = clap::ArgAction::Append, value_name = "MESSAGE_ID")]
         supersedes: Vec<String>,
         /// Supersede a committed send operation from the same journal and sender.
         #[arg(long = "supersedes-local")]
@@ -201,7 +201,7 @@ enum Command {
     Progress {
         #[arg(long)]
         session: Uuid,
-        #[arg(
+        #[arg(allow_hyphen_values = true, 
             long,
             value_name = "MESSAGE_ID",
             help = "The Progress message to update"
@@ -227,11 +227,11 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: Option<String>,
         #[arg(long, requires = "message_id")]
         sender_id: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         message_id: Option<String>,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         revision: Option<u64>,
@@ -258,9 +258,9 @@ enum Command {
         #[arg(long)]
         sender: Option<String>,
         /// Only the message with this legacy message ID.
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         message_id: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         page: Option<String>,
     },
     /// Search retained messages across the account, newest first.
@@ -269,11 +269,11 @@ enum Command {
         session: Option<Uuid>,
         #[arg(long)]
         sender: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         message_id: Option<String>,
         #[arg(long, value_parser = ["open", "answered", "cleared", "expired", "superseded", "retracted"])]
         state: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         page: Option<String>,
         /// Text to search for.
         #[arg(long)]
@@ -291,9 +291,9 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         message_id: Option<String>,
         #[arg(long)]
         before: Option<String>,
@@ -307,7 +307,7 @@ enum Command {
     },
     /// Ask a Harklight client to open a message or its chat.
     Show {
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         chat: bool,
@@ -320,7 +320,7 @@ enum Command {
     },
     /// Acknowledge an advisory delivered on the change feed.
     AdvisoryAck {
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         advisory_id: String,
@@ -339,7 +339,7 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
         /// The next_page token from the previous page.
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         page: Option<String>,
     },
     /// Read an item in the person's view, by item ID or by an exact sender and message ID.
@@ -351,9 +351,9 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: Option<String>,
-        #[arg(long, requires = "sender_id")]
+        #[arg(allow_hyphen_values = true, long, requires = "sender_id")]
         message_id: Option<String>,
         #[arg(long, requires = "message_id")]
         sender_id: Option<String>,
@@ -380,10 +380,10 @@ enum Command {
         /// Answer a group item.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: Option<String>,
         /// With --sender-id: the item an exact sender and message ID name.
-        #[arg(long, requires = "sender_id")]
+        #[arg(allow_hyphen_values = true, long, requires = "sender_id")]
         message_id: Option<String>,
         #[arg(long, requires = "message_id")]
         sender_id: Option<String>,
@@ -413,7 +413,7 @@ enum Command {
         /// Mark a group item.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         /// The item's request revision; the Server requires it for shared items.
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
@@ -443,7 +443,7 @@ enum Command {
         /// Dismiss a group item.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         /// The displayed Progress item's request revision.
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
@@ -459,7 +459,7 @@ enum Command {
         /// Reply on a group item.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         text: String,
@@ -479,7 +479,7 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         entry_id: Option<String>,
@@ -500,7 +500,7 @@ enum Command {
         /// Close chat on a group message.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         op_id: Option<Uuid>,
@@ -516,7 +516,7 @@ enum Command {
         /// Notify only this participant while keeping the reply visible to everyone.
         #[arg(long, requires = "scope")]
         notify_person_id: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         in_reply_to: Option<String>,
@@ -539,7 +539,7 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         base_revision: u64,
@@ -617,9 +617,9 @@ enum Command {
         /// Include group conversations.
         #[arg(long)]
         groups: bool,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: Option<String>,
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         message_id: Option<String>,
         #[arg(long)]
         in_reply_to: Option<String>,
@@ -627,7 +627,7 @@ enum Command {
         op_id: Option<Uuid>,
     },
     Lifecycle {
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long, value_enum)]
         action: LifecycleAction,
@@ -635,7 +635,7 @@ enum Command {
         op_id: Option<Uuid>,
     },
     Result {
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long, value_enum)]
         status: ResultStatus,
@@ -700,7 +700,7 @@ enum Command {
     #[command(group(ArgGroup::new("file-outcome").required(true).multiple(true)
         .args(["used","unusable","transferred","not_transferred"])))]
     FileUse {
-        #[arg(long)]
+        #[arg(allow_hyphen_values = true, long)]
         item_id: String,
         #[arg(long)]
         entry_id: String,
@@ -767,7 +767,7 @@ struct FeedArgs {
     /// Include group conversations with a group-scoped continuation.
     #[arg(long)]
     groups: bool,
-    #[arg(long, requires_all = ["scope", "after"])]
+    #[arg(allow_hyphen_values = true, long, requires_all = ["scope", "after"])]
     continuation: Option<String>,
     /// Take waiting work for this session only.
     #[arg(long, value_name = "UUID")]
@@ -794,7 +794,7 @@ struct ReadArgs {
     pending: bool,
     #[arg(long, requires = "pending")]
     prepare: bool,
-    #[arg(long, requires = "pending", value_name = "TOKEN")]
+    #[arg(allow_hyphen_values = true, long, requires = "pending", value_name = "TOKEN")]
     resume: Option<String>,
 }
 

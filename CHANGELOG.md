@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An item ID, message ID or page or resume token that starts with `-` can be
+  given as `--message-id <id>` and the like. It was read as an unknown option.
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.
 - `revise` and `progress` work on a message that was sent with `--supersedes`
