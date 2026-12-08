@@ -327,7 +327,7 @@ class Journey:
         self.proxies.append(faulty)
         return client.with_env(HARKLIGHT_DEVICE_PORT=str(faulty.port)), faulty
 
-    def device_request(self, client, method, path, body=None, headers=None, server="main"):
+    def device_request(self, client, method, path, body=None, headers=None, server="main", raw=False):
         """One HTTPS request as the person's enrolled device, for what the app does
         and the Agent has no command for (push registration, focus, groups)."""
         srv = self.server(server)
@@ -349,6 +349,8 @@ class Journey:
         finally:
             connection.close()
         self.log(f"$ [{client.name}] {method} {path} {json.dumps(body)}\n  {response.status} {data[:2000]!r}")
+        if raw:  # a download: the bytes, with the headers in self.response_headers
+            return response.status, data
         return response.status, json.loads(data) if data else None
 
     # ---- shared steps
