@@ -44,13 +44,22 @@ pub fn start_setup(
     input: &std::ffi::OsStr,
     label: Option<&str>,
 ) -> Result<Value, EnrollmentError> {
-    let input = match input.to_str() {
+    start_with_input(Some(directory), &setup_input(input)?, label)
+}
+
+/// The Server host a setup invitation names, read without contacting it.
+pub fn setup_host(input: &std::ffi::OsStr) -> Result<String, EnrollmentError> {
+    let document = decode_invitation(&setup_input(input)?)?;
+    Ok(invitation_endpoint(document["device_url"].as_str(), "device_url", "/")?.address)
+}
+
+fn setup_input(input: &std::ffi::OsStr) -> Result<String, EnrollmentError> {
+    match input.to_str() {
         Some(link) if link.starts_with("harklight://") || link.starts_with("https://") => {
-            link.to_owned()
+            Ok(link.to_owned())
         }
-        _ => read_invitation(Path::new(input))?,
-    };
-    start_with_input(Some(directory), &input, label)
+        _ => read_invitation(Path::new(input)),
+    }
 }
 
 pub fn resume_setup(
@@ -77,26 +86,7 @@ fn start_with_input(
     label: Option<&str>,
 ) -> Result<Value, EnrollmentError> {
     let invalid = || EnrollmentError::local("invalid Harklight join invitation");
-    let input = input.trim();
-    if input.starts_with("https://") {
-        return Err(EnrollmentError::local(
-            "This is a short invitation link. Use Copy full link in Devices and run setup again.",
-        ));
-    }
-    let document: Value = if let Some(fragment) = input.strip_prefix("harklight://join#") {
-        let decoded = URL_SAFE_NO_PAD.decode(fragment).map_err(|_| invalid())?;
-        serde_json::from_slice(&decoded).map_err(|_| invalid())?
-    } else {
-        serde_json::from_str(input).map_err(|_| invalid())?
-    };
-    if document["v"] == 1 {
-        return Err(EnrollmentError::local(
-            "this invitation is from an older Server; ask for a new one",
-        ));
-    }
-    if document["v"] != 2 {
-        return Err(invalid());
-    }
+    let document = decode_invitation(input)?;
     let device = invitation_endpoint(document["device_url"].as_str(), "device_url", "/")?;
     let invitation: Invitation = serde_json::from_value(document).map_err(|_| invalid())?;
     let endpoint = invitation_endpoint(
@@ -131,6 +121,31 @@ fn start_with_input(
     atomic_write(&directory, CA_FILE, &context.ca_pem)?;
     write_json_private(&directory, INVITATION_STATE, &state)?;
     SavedInvitation { directory, state }.redeem(&transport, &context.endpoint)
+}
+
+fn decode_invitation(input: &str) -> Result<Value, EnrollmentError> {
+    let invalid = || EnrollmentError::local("invalid Harklight join invitation");
+    let input = input.trim();
+    if input.starts_with("https://") {
+        return Err(EnrollmentError::local(
+            "This is a short invitation link. Use Copy full link in Devices and run setup again.",
+        ));
+    }
+    let document: Value = if let Some(fragment) = input.strip_prefix("harklight://join#") {
+        let decoded = URL_SAFE_NO_PAD.decode(fragment).map_err(|_| invalid())?;
+        serde_json::from_slice(&decoded).map_err(|_| invalid())?
+    } else {
+        serde_json::from_str(input).map_err(|_| invalid())?
+    };
+    if document["v"] == 1 {
+        return Err(EnrollmentError::local(
+            "this invitation is from an older Server; ask for a new one",
+        ));
+    }
+    if document["v"] != 2 {
+        return Err(invalid());
+    }
+    Ok(document)
 }
 
 fn invitation_endpoint(

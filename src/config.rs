@@ -261,6 +261,32 @@ pub fn default_identity_dir() -> Result<PathBuf, ConfigError> {
     Err(ConfigError::Invalid("unsupported host platform".into()))
 }
 
+/// The directory that holds named accounts, next to the default identity.
+pub fn accounts_dir() -> Result<PathBuf, ConfigError> {
+    let identity = default_identity_dir()?;
+    Ok(identity
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or(identity)
+        .join("accounts"))
+}
+
+/// The identity directory of a named account.
+pub fn account_identity_dir(name: &str) -> Result<PathBuf, ConfigError> {
+    Ok(accounts_dir()?.join(name).join("identity"))
+}
+
+/// An account name is used as a directory and skill name: lowercase letters,
+/// digits and hyphens, starting with a letter or digit.
+pub fn is_account_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 pub fn default_state_root() -> Result<PathBuf, ConfigError> {
     #[cfg(target_os = "macos")]
     {

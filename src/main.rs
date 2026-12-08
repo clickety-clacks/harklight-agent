@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use uuid::Uuid;
 
 use harklight_agent::{
@@ -11,6 +11,7 @@ use harklight_agent::{
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
 };
 
+mod accounts;
 mod setup;
 
 #[derive(Debug, Parser)]
@@ -29,6 +30,12 @@ struct Cli {
     device_port: Option<u16>,
     #[arg(long, global = true, env = "HARKLIGHT_AGENT_STATE_DIR")]
     state_dir: Option<PathBuf>,
+    /// Use a named Harklight account on this computer (see `harklight-agent setup`).
+    #[arg(long, global = true, env = "HARKLIGHT_ACCOUNT")]
+    account: Option<String>,
+    /// Which connection options were given on the command line.
+    #[arg(skip)]
+    explicit: accounts::Explicit,
     #[command(subcommand)]
     command: Command,
 }
@@ -850,7 +857,14 @@ impl From<ResultStatus> for &'static str {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    accounts::select(&mut cli, &matches);
+    if let Command::Setup { invitation, label } = &cli.command {
+        let (invitation, label) = (invitation.clone(), label.clone());
+        setup::run(&mut cli, invitation.as_deref(), label.as_deref());
+        return;
+    }
     if let Command::Enroll { action } = &cli.command {
         let result = match action {
             EnrollCommand::Start {
@@ -897,9 +911,7 @@ fn main() {
 
     match &cli.command {
         Command::Mcp => std::process::exit(run_mcp(&cli)),
-        Command::Setup { invitation, label } => {
-            setup::run(&cli, invitation.as_deref(), label.as_deref())
-        }
+        Command::Setup { .. } => unreachable!("setup runs before other commands"),
         Command::Read(args) if args.pending => run_pending_read(&cli, args),
         Command::Read(args) => run_device_feed(&cli, Some(&args.feed), feed::Mode::Read),
         Command::Listen(args) => run_device_feed(
@@ -937,8 +949,17 @@ fn run_mcp(cli: &Cli) -> i32 {
     let exe = std::env::current_exe()
         .unwrap_or_else(|error| fail(format!("could not locate harklight-agent: {error}"), 1));
     let mut global: Vec<std::ffi::OsString> = Vec::new();
+    // A named account is passed on by name, so each tool call selects it the
+    // same way and ignores inherited connection settings.
+    let identity_dir = match &cli.account {
+        Some(account) => {
+            global.extend(["--account".into(), account.into()]);
+            None
+        }
+        None => cli.identity_dir.clone(),
+    };
     for (flag, path) in [
-        ("--identity-dir", &cli.identity_dir),
+        ("--identity-dir", &identity_dir),
         ("--ca-file", &cli.ca_file),
         ("--state-dir", &cli.state_dir),
     ] {
