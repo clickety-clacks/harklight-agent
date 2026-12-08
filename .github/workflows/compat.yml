@@ -8,7 +8,7 @@ name: Compatibility
 # Run it alone with workflow_dispatch: it builds the Linux binary from the selected ref first.
 # Pull requests that change it run it too.
 #
-# The tightbeam commit below is pinned in three places (the window checkout, the cell workflow and
+# The tightbeam commit below is pinned in four places (the window and declare checkouts, the cell workflow and
 # its harness_ref); move them together.
 
 on:
