@@ -148,7 +148,7 @@ fn decode_invitation(input: &str) -> Result<Value, EnrollmentError> {
     let input = input.trim();
     if input.starts_with("https://") {
         return Err(EnrollmentError::local(
-            "This is a short invitation link. Use Copy full link in Devices and run setup again.",
+            "This is a short invitation link. Use Copy full link in Connections and run setup again.",
         ));
     }
     let document: Value = if let Some(fragment) = input.strip_prefix("harklight://join#") {

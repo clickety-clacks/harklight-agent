@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Setup, enrollment messages, command help and the README now send you to
+  **Connections**, the new name of Harklight's Devices page.
 - `revise` and `progress` work on a message that was sent with `--supersedes`
   or `--supersedes-local`. They were refused with `invalid_field`
   `supersedes`.

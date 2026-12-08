@@ -729,7 +729,7 @@ fn print_pending(pending: &PendingFile) -> Result<(), EnrollmentError> {
 
 fn print_approval_guidance() {
     eprintln!(
-        "Approve this connection in Devices using this code, then run `harklight-agent enroll status`."
+        "Approve this connection in Connections using this code, then run `harklight-agent enroll status`."
     );
 }
 

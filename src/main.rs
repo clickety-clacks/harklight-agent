@@ -50,7 +50,7 @@ enum Command {
     Setup {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
-        /// Name shown for this computer in Devices (defaults to its host name).
+        /// Name shown for this computer in Connections (defaults to its host name).
         #[arg(long)]
         label: Option<String>,
         /// What this account is for, shown to agents by `harklight-agent accounts`.
