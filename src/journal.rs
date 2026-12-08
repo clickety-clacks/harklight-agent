@@ -148,19 +148,22 @@ impl JournalStore {
         let directory = state_root.join(identity_scope);
         create_private_directory(&directory)?;
         // Keep the original database and lock paired for existing 0.2 state.
-        // An older process may still use both names during an upgrade.
+        // An older process may still use both names during an upgrade. A
+        // journal this Agent already created stays in use even if an older
+        // Agent later adds an `origin-feed` database beside it.
         let existing_path = directory.join("origin-feed.sqlite3");
-        let store = if existing_path.try_exists()? {
-            Self {
-                journal_path: existing_path,
-                journal_lock_path: directory.join("origin-feed.lock"),
-            }
-        } else {
-            Self {
-                journal_path: directory.join("journal.sqlite3"),
-                journal_lock_path: directory.join("journal.lock"),
-            }
-        };
+        let store =
+            if !directory.join("journal.sqlite3").try_exists()? && existing_path.try_exists()? {
+                Self {
+                    journal_path: existing_path,
+                    journal_lock_path: directory.join("origin-feed.lock"),
+                }
+            } else {
+                Self {
+                    journal_path: directory.join("journal.sqlite3"),
+                    journal_lock_path: directory.join("journal.lock"),
+                }
+            };
         store.initialize()?;
         store.maintain_progress_material(session_handle)?;
         Ok(store)

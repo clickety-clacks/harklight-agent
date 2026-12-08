@@ -109,7 +109,7 @@ jobs:
           name="harklight-agent-$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/harklight-agent" "dist/$name/"
-          cp README.md THIRD_PARTY_NOTICES.txt "dist/$name/"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.txt "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           rm -r "dist/$name"
           ls -l dist

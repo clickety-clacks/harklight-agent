@@ -29,6 +29,63 @@ skill. Setup also accepts an invitation file and an optional
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
 
+## More than one Harklight account
+
+One computer can connect to any number of Harklight accounts, on self-hosted Servers
+or Hosted, side by side. Each account has its own identity and its own journal.
+
+Run `harklight-agent setup '<invitation>'` for each account. When the computer already
+has a connection, setup leaves it exactly as it is and adds the new one beside it as a
+named account. It names Hosted accounts `hosted` and others after the Server's host
+name (for example `harklight` for `harklight.example`), adding `-2`, `-3`, … when the
+name is taken or still waiting for approval of another invitation. Choose the name yourself
+with `setup --account <name> '<invitation>'`; any name that works as a single directory
+name will do. Setup never takes over an account that is already set up. The computer's
+first connection is the account named `default`.
+
+Each account has a line saying what it is for, which agents read to choose an
+account. Setup fills it in from the Server (for example
+`Harklight Hosted (app.harklight.net)` or `Harklight Server at harklight.example`);
+change it with `setup --account <name> --purpose "Questions about the team's work"`
+(or `--account default` for the first connection).
+
+Agents use one `harklight` skill and one `harklight` MCP entry for every account:
+
+- `harklight-agent accounts` lists the accounts as JSON: each account's name, what
+  it is for, its Server, whether it is still waiting for approval, which one
+  commands use by default, and how to run a command on it.
+- `harklight-agent --account <name> <command>` uses that account, from any project.
+  A command without `--account` uses the first connection, as before, or the account
+  `HARKLIGHT_ACCOUNT` names. An agent keeps using the same account for a message and
+  its replies.
+- Every MCP tool takes an optional `account` argument, with the accounts and what
+  each is for listed in its description. Without it (or with an empty one), tools use
+  the MCP server's own connection.
+- Setup installs the skill and refreshes it when setup installed it before. It leaves
+  any other skill named `harklight` unchanged and says so.
+
+`harklight-agent setup` with no arguments shows the connection, lists the accounts
+and refreshes the skill.
+
+A command chooses its identity in this order:
+
+1. `--identity-dir` or `--account` on the command line (not both);
+2. `HARKLIGHT_IDENTITY_DIR` in the environment, together with `HARKLIGHT_CA_FILE`,
+   `HARKLIGHT_DEVICE_PORT` and `HARKLIGHT_AGENT_STATE_DIR`, exactly as before;
+3. `HARKLIGHT_ACCOUNT` in the environment, for example set for one project;
+4. the default identity directory.
+
+`HARKLIGHT_ACCOUNT` set for a project makes that account the one its commands use
+without `--account`. `--account default` selects the first connection, from 2 or 4, with
+its settings. Any other account uses the Server, CA and device port it saved at
+setup and keeps its journal in the default state directory. Inherited `HARKLIGHT_CA_FILE`,
+`HARKLIGHT_DEVICE_PORT` and `HARKLIGHT_AGENT_STATE_DIR` values describe another
+identity and don't apply to it; the matching command-line options still do. An
+unknown account name is refused (exit 2). Named accounts live in
+`~/.local/share/harklight-agent/accounts/<name>/identity` on Linux (under
+`$XDG_DATA_HOME` when set) and `~/Library/Application Support/Harklight/Agent/accounts/<name>/identity`
+on macOS.
+
 ## Claude Code
 
 Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
@@ -160,8 +217,10 @@ Desktop apps don't read your shell's `PATH`, so use the full path that
 }
 ```
 
-Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. If setup used a
-non-default identity or state directory, add them to the entry with `env`, for example
+Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. One entry reaches
+every account on the computer: each tool takes an optional `account` argument naming
+one from `harklight-agent accounts`, and uses the first connection without it. If setup used
+a non-default identity or state directory, add them to the entry with `env`, for example
 `"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
 Restart the desktop app after changing its configuration.
 
@@ -186,6 +245,26 @@ Or download the archive for your platform and
 `SHA256SUMS` from the
 [latest release](https://github.com/clickety-clacks/harklight-agent/releases/latest),
 verify the checksum and put the `harklight-agent` binary on your `PATH`.
+
+### Upgrading while agents are running
+
+Homebrew upgrades safely while `harklight-agent` processes are running. With a downloaded
+archive, extract each version into its own directory and switch a link to it in one
+step, for example:
+
+```sh
+ln -sfn ~/.local/share/harklight-agent/releases/vX.Y.Z/harklight-agent ~/.local/bin/harklight-agent.new
+mv -T ~/.local/bin/harklight-agent.new ~/.local/bin/harklight-agent
+```
+
+Running processes keep their version and new commands use the new one. Don't copy a
+new binary over the installed file: Linux refuses while it is running, and on macOS
+overwriting a running signed binary in place is unsafe. Identities, journals and
+`HARKLIGHT_*` settings carry over unchanged.
+
+Don't run Agent 0.2.6 or older on an identity whose journal a newer Agent created:
+the older Agent starts a separate journal, so operations saved in the newer journal
+can't be retried from it.
 
 ## Build
 

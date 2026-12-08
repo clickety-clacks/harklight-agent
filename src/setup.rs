@@ -10,7 +10,9 @@ use std::{
 };
 
 use harklight_agent::{
+    account,
     commands::MessageFieldOptions,
+    config::default_identity_dir,
     enrollment::{self, EnrollmentError},
     journal::JournalStore,
     v2::{
@@ -19,65 +21,78 @@ use harklight_agent::{
     },
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Cli, device_identity, device_journal, fail, identity_dir, write_failure};
+use crate::{
+    Cli, device_identity, device_journal, fail, first_connection_args, first_identity_dir,
+    identity_dir, invoked_path, selection, write_failure,
+};
 
 /// The friendly sender label on setup's test question. The Server accepts any
 /// label; it never reads `/v2/me` `sender_names`.
 const SETUP_SENDER: &str = "Harklight Agent setup";
 
-pub(super) fn run(cli: &Cli, invitation: Option<&OsStr>, label: Option<&str>) {
-    let directory = identity_dir(cli);
-    let mut show_code = true;
-    let mut waiting = |code: &str| {
-        if show_code {
-            println!("Approve this connection in Devices:");
-            println!("  Code on device:  {code}");
-            println!("Waiting for approval…");
-            io::stdout()
-                .flush()
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
-            show_code = false;
-        }
-    };
-
-    let new_enrollment = if directory.join("enrollment.json").is_file() {
-        if invitation.is_some() {
+pub(super) fn run(
+    cli: &mut Cli,
+    invitation: Option<&OsStr>,
+    label: Option<&str>,
+    purpose: Option<&str>,
+) {
+    let mut directory = identity_dir(cli);
+    // Set when setup chose a name whose request for this invitation is still
+    // waiting, so an ended request can give way to a new one.
+    let mut resumed = false;
+    if let Some(invitation) = invitation
+        && account::is_enrolled(&directory)
+    {
+        if let Some(account) = &cli.account {
+            let account = account::shell_word(account);
             fail(
-                "This computer already has an enrollment. Run `harklight-agent setup` to check it."
-                    .into(),
+                format!(
+                    "The Harklight account {account} is already set up. Run `harklight-agent --account {account} setup` to check it, or choose another name with --account."
+                ),
                 2,
             );
         }
+        // Keep the existing connection and add this one beside it.
+        let base = account::automatic_name(&enrollment_value(enrollment::setup_host(invitation)));
+        let name = account::free_name(&base, |path| enrollment::is_saved_setup(path, invitation))
+            .unwrap_or_else(|error| fail(error.to_string(), 1));
+        println!(
+            "This computer already has a Harklight connection ({}). Adding this one beside it as the account \"{name}\".",
+            directory.display()
+        );
+        selection::use_account(cli, &name);
+        directory = identity_dir(cli);
+        resumed = directory.exists();
+    }
+
+    let new_enrollment = if account::is_enrolled(&directory) {
         false
     } else {
-        let state = match enrollment_value(enrollment::resume_setup(&directory, &mut waiting)) {
-            Some(state) => state,
-            None => {
-                let Some(invitation) = invitation else {
-                    println!(
-                        "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
-                    );
-                    return;
-                };
-                let default_label = label.is_none().then(host_name).flatten();
-                enrollment_value(enrollment::start_setup(
-                    &directory,
-                    invitation,
-                    label.or(default_label.as_deref()),
-                ))
-            }
-        };
-        let mut state = state;
-        while state["state"] == "pending" {
-            waiting(
-                state["approval_code"]
-                    .as_str()
-                    .expect("validated approval code"),
+        let Some(mut state) = enroll(cli, &directory, invitation, label) else {
+            println!(
+                "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
             );
-            thread::sleep(Duration::from_secs(2));
-            state = enrollment_value(enrollment::resume_setup(&directory, &mut waiting))
+            list_accounts(cli);
+            return;
+        };
+        if state["state"] != "approved" && resumed {
+            // The waiting request setup made for this invitation ended: remove
+            // it and start again with the invitation under the same name.
+            let account_dir = directory.parent().unwrap_or(&directory).to_path_buf();
+            fs::remove_dir_all(&account_dir).unwrap_or_else(|error| {
+                fail(
+                    format!("Could not remove {}: {error}", account_dir.display()),
+                    1,
+                )
+            });
+            println!(
+                "The earlier request with this invitation ended ({}). Starting again.",
+                state["state"].as_str().unwrap_or("unknown")
+            );
+            state = enroll(cli, &directory, invitation, label)
                 .unwrap_or_else(|| fail("The saved enrollment request is missing.".into(), 1));
         }
         if state["state"] != "approved" {
@@ -97,16 +112,139 @@ pub(super) fn run(cli: &Cli, invitation: Option<&OsStr>, label: Option<&str>) {
     let client =
         AgentClient::new(identity.clone()).unwrap_or_else(|error| fail(error.to_string(), 1));
     println!("Server: {}:{}", identity.name, identity.port);
-    if let Some(person_id) = identity.person_id {
+    if let Some(person_id) = &identity.person_id {
         println!("Account: {person_id}");
     }
     println!("Device: {}", identity.device_id);
+    if let Some(purpose) = purpose {
+        account::set_purpose(&directory, purpose).unwrap_or_else(|error| {
+            fail(
+                format!("Could not save what this account is for: {error}"),
+                1,
+            )
+        });
+    }
     install_skill();
+    print_usage(cli, &directory);
+    list_accounts(cli);
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
         test_connection(&client.with_ack2(true), &mut journal);
     }
 }
+
+/// Resume the request saved in `directory`, or start one with `invitation`,
+/// and wait while it is pending. `None` when there is neither.
+fn enroll(
+    cli: &Cli,
+    directory: &std::path::Path,
+    invitation: Option<&OsStr>,
+    label: Option<&str>,
+) -> Option<Value> {
+    let mut show_code = true;
+    let resume_hint = cli
+        .account
+        .as_ref()
+        .map(|account| {
+            format!(
+                "harklight-agent --account {} setup",
+                account::shell_word(account)
+            )
+        })
+        .unwrap_or_else(|| "harklight-agent setup".into());
+    let mut waiting = |code: &str| {
+        if show_code {
+            println!("Approve this connection in Devices:");
+            println!("  Code on device:  {code}");
+            println!("Waiting for approval… (if interrupted, run `{resume_hint}` to continue)");
+            io::stdout()
+                .flush()
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            show_code = false;
+        }
+    };
+    let mut state = match enrollment_value(enrollment::resume_setup(directory, &mut waiting)) {
+        Some(state) => state,
+        None => {
+            let invitation = invitation?;
+            let default_label = label.is_none().then(host_name).flatten();
+            enrollment_value(enrollment::start_setup(
+                directory,
+                invitation,
+                label.or(default_label.as_deref()),
+            ))
+        }
+    };
+    while state["state"] == "pending" {
+        waiting(
+            state["approval_code"]
+                .as_str()
+                .expect("validated approval code"),
+        );
+        thread::sleep(Duration::from_secs(2));
+        state = enrollment_value(enrollment::resume_setup(directory, &mut waiting))
+            .unwrap_or_else(|| fail("The saved enrollment request is missing.".into(), 1));
+    }
+    Some(state)
+}
+
+fn print_usage(cli: &Cli, directory: &std::path::Path) {
+    let name = cli.account.as_deref().unwrap_or(account::DEFAULT);
+    println!("Account name: {name}");
+    println!(
+        "Agents use this account by adding `--account {}` to harklight-agent commands, or by passing \"{name}\" as the account argument of the MCP tools.",
+        account::shell_word(name)
+    );
+    println!("For: {}", account::purpose(directory));
+    let command = invoked_path().display().to_string();
+    let first = &cli.first;
+    let mut args: Vec<String> = if Some(first_identity_dir(cli)) == default_identity_dir().ok()
+        && first.ca_file.is_none()
+        && first.device_port.is_none()
+        && first.state_dir.is_none()
+    {
+        Vec::new()
+    } else {
+        first_connection_args(cli)
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    };
+    args.push("mcp".into());
+    let entry = serde_json::json!({ "command": command, "args": args });
+    println!("MCP server entry for desktop agents (mcpServers):");
+    println!("  \"harklight\": {entry}");
+}
+
+/// List this computer's accounts, as `harklight-agent accounts` does.
+fn list_accounts(cli: &Cli) {
+    let listed = account::list(&first_identity_dir(cli), None);
+    if listed.is_empty() {
+        return;
+    }
+    let this_one = cli.account.as_deref().unwrap_or(account::DEFAULT);
+    println!("Accounts on this computer (`harklight-agent accounts`):");
+    for entry in listed {
+        let name = &entry.name;
+        let waiting = if account::is_enrolled(&entry.identity_dir) {
+            ""
+        } else {
+            " [waiting for approval]"
+        };
+        let current = if entry.name == this_one {
+            " (this one)"
+        } else {
+            ""
+        };
+        println!(
+            "  {name}: {}{waiting}{current}",
+            account::purpose(&entry.identity_dir)
+        );
+    }
+}
+
+/// The frontmatter line that marks a skill as installed by setup.
+const SKILL_MARKER: &str = "installed-by: harklight-agent setup";
 
 fn enrollment_value<T>(result: Result<T, EnrollmentError>) -> T {
     result.unwrap_or_else(|error| fail(error.message, error.exit_code))
@@ -146,9 +284,66 @@ fn granted_sender(client: &AgentClient, refusal: Option<&Value>) -> Option<Strin
     })
 }
 
-fn install_skill() {
+/// How agents find and choose an account. The same on every computer.
+const ACCOUNTS_SECTION: &str = "
+## Accounts
+
+This computer may be connected to more than one Harklight account. Run
+`harklight-agent accounts` to list them. Each has a name and a line saying what
+it is for; the computer's first connection is named `default`. Choose the
+account that fits the person and the work, and name it on every command with
+`--account <name>`, for example `harklight-agent --account hosted send ...`.
+Keep using the same account for every command about the same message or
+session. A command without `--account` uses the account listed with
+`\"default\": true`. With the MCP tools, pass the account's name as the
+`account` argument.
+";
+
+/// The skill setup installs: the vendored skill, setup's marker and how to
+/// choose an account.
+fn skill_text() -> String {
     const SKILL: &str = include_str!("../vendor/harklight/SKILL.md");
 
+    let (frontmatter, body) = SKILL
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .expect("the vendored skill starts with frontmatter");
+    format!("---\n{frontmatter}\n{SKILL_MARKER}\n---\n{body}{ACCOUNTS_SECTION}")
+}
+
+/// Whether setup may write this skill file: it's missing, or setup installed it.
+/// SHA-256 of each Harklight skill that setup installed before it marked its
+/// skills. Setup replaces these with the current skill.
+const EARLIER_SKILLS: &[&str] = &[
+    "005a6e4064f14f4bab0bf6eb68543830a2be6508d74c6050410b72b6db539406",
+    "0203f9dac4d42ae388707b41bd8c0a6a3005d9167c3f32d999565d067f78d611",
+    "14c27b9ec1359609da924964d3921c749367856a67e6d9453258f708cf1bfcaf",
+    "605a50edef605d1b11daf23e8f8107a534579244033c7011050ae41655641df8",
+    "630f655b2e5cd4cfabbea0d4055a0af4b48b621dc14e1f3e24bc66f9f76e81fe",
+    "6ccbd2faf8f837668d77cb661b77332e269829f0ae43a3b916a6c531c6f53631",
+    "8a6d23cd49fc0eae6a33900ae35a4c4d161ad7774c64ffbef52fdd6acd2df0b2",
+    "8e34b8303dc895fa8d011605fba0cbcfb5f764fb4e43beaf89dd9e526ec9595c",
+    "8faa1b84f6c271aad944c54445b7982a712ed75a9eeb4484744f4a2c01d0b9f8",
+    "9907645155f62cca8c2f5e6166a373f8bb11459decbd830332dbdac61cbd0c3f",
+    "9ef09c754c3977073bc7b9928223b6c842272bf404bf92e0fc59283f48433294",
+    "c1d8dd7f0cfd35d65217b3ba5412e703a63947c1ec8581383726323179ff1ec2",
+    "ccd364934b5565677a98b1793fa96b4c82916647bd509e31be1eaa4662839a09",
+    "faa95ecd91af579d8bf77e90a919103bd7585615ed6bc921c4a4ab9b5fd8ddae",
+];
+
+fn owns_skill(path: &std::path::Path) -> bool {
+    let Ok(existing) = fs::read_to_string(path) else {
+        return !path.exists();
+    };
+    let digest = hex::encode(Sha256::digest(existing.as_bytes()));
+    EARLIER_SKILLS.contains(&digest.as_str())
+        || existing
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == SKILL_MARKER))
+}
+
+fn install_skill() {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -174,12 +369,20 @@ fn install_skill() {
         }
         return;
     }
+    let text = skill_text();
     for (present, directory) in destinations {
         if present {
             let path = directory.join("SKILL.md");
+            if !owns_skill(&path) {
+                println!(
+                    "Left the Harklight skill at {} unchanged: setup did not install it.",
+                    path.display()
+                );
+                continue;
+            }
             let temporary = directory.join(format!(".SKILL-{}.tmp", Uuid::new_v4()));
             if let Err(error) = fs::create_dir_all(&directory)
-                .and_then(|()| fs::write(&temporary, SKILL))
+                .and_then(|()| fs::write(&temporary, &text))
                 .and_then(|()| fs::rename(&temporary, &path))
             {
                 let _ = fs::remove_file(&temporary);

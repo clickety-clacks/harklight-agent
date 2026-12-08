@@ -1572,63 +1572,7 @@ fn caller_pending_prepare_preserves_only_a_string_answer_capability() {
 
 #[test]
 fn setup_resumes_approval_and_records_the_test_answer() {
-    use std::sync::Mutex;
-    use test_tls::FixtureResponse;
-
-    let message = Mutex::new(Value::Null);
-    let server = SlowServer::respond_to(move |request| {
-        let resource = request.line.split_whitespace().nth(1).unwrap();
-        let (path, _) = resource.split_once('?').unwrap_or((resource, ""));
-        let mut message = message.lock().unwrap();
-        let body = || serde_json::from_slice::<Value>(&request.body).unwrap();
-        let response = match path {
-            "/enroll" => json!({"state":"pending","approval_code":"ABCDEFG234"}),
-            "/enroll/status" => {
-                assert!(body()["status_secret"].is_string());
-                json!({"state":"approved","person_id":"person","device_id":"device"})
-            }
-            "/v2/agent/messages" => {
-                let sent = body();
-                assert_eq!(sent["sender"], "Harklight Agent setup");
-                assert_eq!(sent["message"]["title"], "Harklight is connected");
-                assert_eq!(sent["message"]["answer_ui"]["actions"][0]["id"], "reply");
-                *message = json!({
-                    "rev":1,"item_id":"test-item","sender":sent["sender"],
-                    "session":sent["session"],"revision":1,"message":sent["message"],
-                    "seen":false,"files":[],"terminal":null
-                });
-                json!({"rev":1,"message":*message})
-            }
-            "/v2/agent/changes" => {
-                assert!(resource.contains("after=1"));
-                assert!(resource.contains(message["session"].as_str().unwrap()));
-                assert!(
-                    request
-                        .headers
-                        .iter()
-                        .any(|(name, value)| { name == "harklight-ack2" && value == "true" })
-                );
-                message["rev"] = 2.into();
-                message["terminal"] = json!({"state":"answered","answer":"Ready"});
-                json!({"rev":2,"more":false,
-                    "changes":[{"kind":"message","rev":2,"data":*message}]})
-            }
-            "/v2/agent/messages/test-item/receipt" => {
-                assert_eq!(body()["outcome"], "handed");
-                json!({"rev":3,"status":"recorded","stage_outcome":"handed","message":*message})
-            }
-            "/v2/agent/messages/test-item/result" => {
-                assert_eq!(body()["status"], "applied");
-                json!({"rev":4,"message":*message,"entry":{
-                    "entry_id":"result","item_id":"test-item","rev":4,"position":1,
-                    "request_revision":1,"kind":"result","author":"origin"
-                }})
-            }
-            "/stop-test" => return None,
-            _ => panic!("unexpected request to {resource}"),
-        };
-        Some(FixtureResponse::json(response))
-    });
+    let server = answering_setup_server();
     let (fixture, link) = setup_fixture(&server);
     let claude_home = fixture.0.join(".claude");
     let codex_home = fixture.0.join("custom-codex-home");
@@ -1658,16 +1602,24 @@ fn setup_resumes_approval_and_records_the_test_answer() {
     assert!(!stdout.contains("Sender IDs"), "{stdout}");
     assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
 
-    let vendored = include_str!("../vendor/harklight/SKILL.md");
+    let installed = fs::read_to_string(&claude_skill).unwrap();
+    assert_installed_skill(&installed);
     for skill in [&claude_skill, &codex_skill] {
         assert!(stdout.contains(skill.to_str().unwrap()), "{stdout}");
-        assert_eq!(fs::read_to_string(skill).unwrap(), vendored);
-        fs::write(skill, "earlier skill version").unwrap();
+        assert_eq!(fs::read_to_string(skill).unwrap(), installed);
     }
+    // Skills an earlier setup installed: one marked, and one from before setup
+    // marked its skills.
+    fs::write(
+        &claude_skill,
+        installed.replace("\n# Harklight\n", "\n# Earlier\n"),
+    )
+    .unwrap();
+    fs::write(&codex_skill, include_str!("../vendor/harklight/SKILL.md")).unwrap();
     let refresh = setup().output().unwrap();
     assert!(refresh.status.success(), "{refresh:?}");
     for skill in [&claude_skill, &codex_skill] {
-        assert_eq!(fs::read_to_string(skill).unwrap(), vendored);
+        assert_eq!(fs::read_to_string(skill).unwrap(), installed);
     }
     let stdout = String::from_utf8(refresh.stdout).unwrap();
     assert!(stdout.contains("Account: person"), "{stdout}");
@@ -1791,23 +1743,125 @@ fn setup_reads_sender_names_when_an_older_server_refuses_without_grants() {
     assert_eq!(retry["sender"], "app:agent/setup");
 }
 
-fn setup_fixture(server: &SlowServer) -> (CliFixture, String) {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+/// The skill setup installs: the vendored skill, setup's marker, and how to
+/// list and choose accounts.
+fn assert_installed_skill(installed: &str) {
+    let vendored = include_str!("../vendor/harklight/SKILL.md");
+    let (frontmatter, body) = vendored
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap();
+    assert!(
+        installed.starts_with(&format!(
+            "---\n{frontmatter}\ninstalled-by: harklight-agent setup\n---\n{body}"
+        )),
+        "{installed}"
+    );
+    assert!(
+        installed.contains("`harklight-agent accounts`"),
+        "{installed}"
+    );
+    assert!(installed.contains("--account <name>"), "{installed}");
+}
 
+/// A Server that approves setup's enrollment and answers its test question.
+fn answering_setup_server() -> SlowServer {
+    answering_setup_server_with(
+        |_| json!({"state":"approved","person_id":"person","device_id":"device"}),
+        Default::default(),
+    )
+}
+
+/// A setup Server whose enrollment status for each status secret comes from
+/// `status`, counting enrollment requests in `enrolls`.
+fn answering_setup_server_with(
+    status: impl Fn(&str) -> Value + Send + Sync + 'static,
+    enrolls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> SlowServer {
+    use std::sync::Mutex;
+    use test_tls::FixtureResponse;
+
+    let message = Mutex::new(Value::Null);
+    SlowServer::respond_to(move |request| {
+        let resource = request.line.split_whitespace().nth(1).unwrap();
+        let (path, _) = resource.split_once('?').unwrap_or((resource, ""));
+        let mut message = message.lock().unwrap();
+        let body = || serde_json::from_slice::<Value>(&request.body).unwrap();
+        let response = match path {
+            "/enroll" => {
+                enrolls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                json!({"state":"pending","approval_code":"ABCDEFG234"})
+            }
+            "/enroll/status" => status(body()["status_secret"].as_str().unwrap()),
+            "/v2/agent/messages" => {
+                let sent = body();
+                assert_eq!(sent["sender"], "Harklight Agent setup");
+                assert_eq!(sent["message"]["title"], "Harklight is connected");
+                assert_eq!(sent["message"]["answer_ui"]["actions"][0]["id"], "reply");
+                *message = json!({
+                    "rev":1,"item_id":"test-item","sender":sent["sender"],
+                    "session":sent["session"],"revision":1,"message":sent["message"],
+                    "seen":false,"files":[],"terminal":null
+                });
+                json!({"rev":1,"message":*message})
+            }
+            "/v2/agent/changes" => {
+                assert!(resource.contains("after=1"));
+                assert!(resource.contains(message["session"].as_str().unwrap()));
+                assert!(
+                    request
+                        .headers
+                        .iter()
+                        .any(|(name, value)| { name == "harklight-ack2" && value == "true" })
+                );
+                message["rev"] = 2.into();
+                message["terminal"] = json!({"state":"answered","answer":"Ready"});
+                json!({"rev":2,"more":false,
+                    "changes":[{"kind":"message","rev":2,"data":*message}]})
+            }
+            "/v2/agent/messages/test-item/receipt" => {
+                assert_eq!(body()["outcome"], "handed");
+                json!({"rev":3,"status":"recorded","stage_outcome":"handed","message":*message})
+            }
+            "/v2/agent/messages/test-item/result" => {
+                assert_eq!(body()["status"], "applied");
+                json!({"rev":4,"message":*message,"entry":{
+                    "entry_id":"result","item_id":"test-item","rev":4,"position":1,
+                    "request_revision":1,"kind":"result","author":"origin"
+                }})
+            }
+            "/stop-test" => return None,
+            _ => panic!("unexpected request to {resource}"),
+        };
+        Some(FixtureResponse::json(response))
+    })
+}
+
+fn setup_fixture(server: &SlowServer) -> (CliFixture, String) {
     let root = std::env::temp_dir().join(format!("harklight-setup-{}", Uuid::new_v4()));
     fs::create_dir(&root).unwrap();
+    (CliFixture(root), setup_link(server))
+}
+
+fn setup_link(server: &SlowServer) -> String {
+    setup_link_with_token(server, "synthetic-invite")
+}
+
+fn setup_link_with_token(server: &SlowServer, token: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
     let mut invitation = join_fixture(
         server.port,
         2,
         &format!("https://localhost:{}", server.port),
     );
+    invitation["invite_token"] = token.into();
     invitation["ca_sha256"] = hex::encode(Sha256::digest(invitation_ca_der(&server.ca_pem))).into();
     invitation["ca_pem"] = server.ca_pem.clone().into();
-    let link = format!(
+    format!(
         "harklight://join#{}",
         URL_SAFE_NO_PAD.encode(invitation.to_string())
-    );
-    (CliFixture(root), link)
+    )
 }
 
 fn setup_cli(fixture: &CliFixture) -> Command {
@@ -2762,10 +2816,14 @@ struct McpClient {
 
 impl McpClient {
     fn start(fixture: &CliFixture) -> Self {
+        let mut command = fixture.command();
+        command.arg("mcp");
+        Self::spawn(command)
+    }
+
+    fn spawn(mut command: Command) -> Self {
         use std::process::Stdio;
-        let mut child = fixture
-            .command()
-            .arg("mcp")
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -3339,4 +3397,663 @@ fn answer_and_seen_resolve_a_sender_and_message_and_carry_a_revision() {
         &["seen", "--item-id", "shared_x", "--request-revision", "3"],
     );
     assert_eq!(body_of(&server.request()), json!({"request_revision":3}));
+}
+
+/// A command with HOME and the platform data and state directories inside
+/// `root`, and no connection settings of its own.
+fn home_cli(root: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_harklight-agent"));
+    command
+        .env("HOME", root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state-home"));
+    for name in [
+        "CODEX_HOME",
+        "HARKLIGHT_IDENTITY_DIR",
+        "HARKLIGHT_CA_FILE",
+        "HARKLIGHT_DEVICE_PORT",
+        "HARKLIGHT_AGENT_STATE_DIR",
+        "HARKLIGHT_ACCOUNT",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// Where a named account's identity lives under `root` as HOME.
+fn account_dir(root: &std::path::Path, name: &str) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let accounts = root.join("Library/Application Support/Harklight/Agent/accounts");
+    #[cfg(target_os = "linux")]
+    let accounts = root.join("data/harklight-agent/accounts");
+    accounts.join(name).join("identity")
+}
+
+/// The default state root under `root` as HOME.
+fn default_state_root(root: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    return root.join("Library/Application Support/Harklight/Agent");
+    #[cfg(target_os = "linux")]
+    return root.join("state-home/harklight-agent");
+}
+
+/// A named account holding a copy of the fixture's identity under its own
+/// device ID, saved the way setup saves an invitation enrollment.
+fn named_account(fixture: &CliFixture, name: &str, device: &str) -> PathBuf {
+    let directory = account_dir(&fixture.0, name);
+    fs::create_dir_all(&directory).unwrap();
+    for file in ["identity.key", "identity.pem", "server.json"] {
+        fs::copy(fixture.0.join("identity").join(file), directory.join(file)).unwrap();
+    }
+    fs::copy(
+        fixture.0.join("ca.pem"),
+        directory.join("invitation-ca.pem"),
+    )
+    .unwrap();
+    fs::write(
+        directory.join("enrollment.json"),
+        json!({"device_id":device}).to_string(),
+    )
+    .unwrap();
+    directory
+}
+
+fn directory_snapshot(directory: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn setup_adds_an_account_beside_an_existing_connection() {
+    let server = answering_setup_server();
+    let root = std::env::temp_dir().join(format!("harklight-accounts-{}", Uuid::new_v4()));
+    let _cleanup = CliFixture(root.clone());
+    fs::create_dir(&root).unwrap();
+    let link = setup_link(&server);
+
+    // An existing connection named by inherited settings, as a gateway's
+    // environment names its own, and a skill setup did not install.
+    let existing = root.join("existing-identity");
+    fs::create_dir(&existing).unwrap();
+    fs::write(
+        existing.join("enrollment.json"),
+        r#"{"device_id":"existing"}"#,
+    )
+    .unwrap();
+    fs::write(existing.join("server.json"), "{}").unwrap();
+    let before = directory_snapshot(&existing);
+    let custom = root.join(".claude/skills/harklight/SKILL.md");
+    fs::create_dir_all(custom.parent().unwrap()).unwrap();
+    fs::write(&custom, "skill for the existing connection").unwrap();
+    let inherited_state = root.join("existing-state");
+
+    let with_existing = || {
+        let mut command = home_cli(&root);
+        command
+            .env("HARKLIGHT_IDENTITY_DIR", &existing)
+            .env("HARKLIGHT_CA_FILE", root.join("existing-ca.pem"))
+            .env("HARKLIGHT_DEVICE_PORT", "1")
+            .env("HARKLIGHT_AGENT_STATE_DIR", &inherited_state);
+        command
+    };
+    let setup = || with_existing().arg("setup").arg(&link).output().unwrap();
+    let first = setup();
+    assert!(first.status.success(), "{first:?}");
+    let stdout = String::from_utf8(first.stdout).unwrap();
+    assert!(stdout.contains("as the account \"localhost\""), "{stdout}");
+    assert!(stdout.contains("Account name: localhost"), "{stdout}");
+    assert!(stdout.contains("adding `--account localhost`"), "{stdout}");
+    assert!(
+        stdout.contains("For: Harklight Server at localhost"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
+    assert!(stdout.contains(r#""harklight": {"args":["#), "{stdout}");
+    assert!(stdout.contains("Left the Harklight skill at"), "{stdout}");
+    assert!(
+        account_dir(&root, "localhost")
+            .join("enrollment.json")
+            .is_file()
+    );
+    assert_eq!(directory_snapshot(&existing), before);
+    assert_eq!(
+        fs::read_to_string(&custom).unwrap(),
+        "skill for the existing connection"
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".claude/skills")).unwrap().count(),
+        1
+    );
+    assert!(!inherited_state.exists());
+    assert!(default_state_root(&root).is_dir());
+
+    // Another invitation on the same computer becomes another account; the
+    // earlier account and the existing connection are unchanged.
+    let second = setup();
+    assert!(second.status.success(), "{second:?}");
+    let stdout = String::from_utf8(second.stdout).unwrap();
+    assert!(
+        stdout.contains("as the account \"localhost-2\""),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "Accounts on this computer (`harklight-agent accounts`):\n  default: Harklight\n  localhost: Harklight Server at localhost\n  localhost-2: Harklight Server at localhost (this one)\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(directory_snapshot(&existing), before);
+    assert_eq!(
+        fs::read_to_string(&custom).unwrap(),
+        "skill for the existing connection"
+    );
+
+    // Agents list the accounts and what each is for.
+    let listed = with_existing().arg("accounts").output().unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(
+        listed,
+        json!({"accounts":[
+            {"account":"default","default":true,"purpose":"Harklight","server":null,
+                "state":"connected","use":"harklight-agent --account default <command>"},
+            {"account":"localhost","default":false,"purpose":"Harklight Server at localhost",
+                "server":"localhost","state":"connected",
+                "use":"harklight-agent --account localhost <command>"},
+            {"account":"localhost-2","default":false,"purpose":"Harklight Server at localhost",
+                "server":"localhost","state":"connected",
+                "use":"harklight-agent --account localhost-2 <command>"},
+        ]})
+    );
+
+    // A request still waiting for approval, made with another invitation to
+    // the same Server, keeps its name; the new invitation gets the next one
+    // and is used.
+    let waiting = account_dir(&root, "localhost-3");
+    fs::create_dir_all(&waiting).unwrap();
+    fs::write(
+        waiting.join("server.json"),
+        r#"{"device_url":"https://localhost/"}"#,
+    )
+    .unwrap();
+    fs::write(
+        waiting.join("invitation-enrollment.json"),
+        r#"{"person_id":"person","label":null,"invite_token":"another-invitation","status_secret":"secret"}"#,
+    )
+    .unwrap();
+    let waiting_before = directory_snapshot(&waiting);
+    let third = setup();
+    assert!(third.status.success(), "{third:?}");
+    let stdout = String::from_utf8(third.stdout).unwrap();
+    assert!(
+        stdout.contains("as the account \"localhost-4\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
+    assert_eq!(directory_snapshot(&waiting), waiting_before);
+
+    // The MCP entry names the command as it was run, through a link, and the
+    // first connection's settings from the environment.
+    let linked = root.join("bin/harklight-agent");
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &linked).unwrap();
+    let mut via_link = Command::new(&linked);
+    let template = with_existing();
+    for (key, value) in template.get_envs() {
+        match value {
+            Some(value) => via_link.env(key, value),
+            None => via_link.env_remove(key),
+        };
+    }
+    let output = via_link
+        .args(["--account", "localhost", "setup"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let entry = format!(
+        r#""harklight": {{"args":["--identity-dir","{}","--ca-file","{}","--state-dir","{}","--device-port","1","mcp"],"command":"{}"}}"#,
+        existing.display(),
+        root.join("existing-ca.pem").display(),
+        inherited_state.display(),
+        linked.display()
+    );
+    assert!(stdout.contains(&entry), "{stdout}");
+
+    // Without HOME there is nowhere to add an account: setup says so.
+    let output = with_existing()
+        .env_remove("HOME")
+        .env_remove("XDG_DATA_HOME")
+        .arg("setup")
+        .arg(&link)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("HOME is not set"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn setup_resumes_a_waiting_account_for_the_same_invitation() {
+    use std::{
+        collections::HashSet,
+        io::{BufRead, BufReader},
+        process::Stdio,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+    };
+
+    // Requests wait until `approve` is set; status secrets in `expired`
+    // have ended.
+    let approve = Arc::new(AtomicBool::new(false));
+    let expired = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let enrolls = Arc::new(AtomicUsize::new(0));
+    let server = answering_setup_server_with(
+        {
+            let (approve, expired) = (approve.clone(), expired.clone());
+            move |secret| {
+                if expired.lock().unwrap().contains(secret) {
+                    json!({"state":"expired"})
+                } else if approve.load(Ordering::SeqCst) {
+                    json!({"state":"approved","person_id":"person","device_id":"device"})
+                } else {
+                    json!({"state":"pending"})
+                }
+            }
+        },
+        enrolls.clone(),
+    );
+    let root = std::env::temp_dir().join(format!("harklight-resume-{}", Uuid::new_v4()));
+    let _cleanup = CliFixture(root.clone());
+    fs::create_dir(&root).unwrap();
+    let existing = root.join("existing-identity");
+    fs::create_dir(&existing).unwrap();
+    fs::write(
+        existing.join("enrollment.json"),
+        r#"{"device_id":"existing"}"#,
+    )
+    .unwrap();
+    let setup = |link: &str| {
+        let mut command = home_cli(&root);
+        command
+            .env("HARKLIGHT_IDENTITY_DIR", &existing)
+            .arg("setup")
+            .arg(link);
+        command
+    };
+    // Start setup and interrupt it once it shows the approval code.
+    let interrupted = |link: &str| {
+        let mut child = setup(link).stdout(Stdio::piped()).spawn().unwrap();
+        let mut shown = String::new();
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            let line = line.unwrap();
+            shown.push_str(&line);
+            shown.push('\n');
+            if line.contains("Code on device") {
+                break;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        shown
+    };
+
+    let first = setup_link_with_token(&server, "first-invitation");
+    let shown = interrupted(&first);
+    assert!(shown.contains("as the account \"localhost\""), "{shown}");
+    assert!(
+        !account_dir(&root, "localhost")
+            .join("enrollment.json")
+            .exists()
+    );
+
+    // The same invitation again resumes the waiting request instead of
+    // making another.
+    approve.store(true, Ordering::SeqCst);
+    let output = setup(&first).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("as the account \"localhost\""), "{stdout}");
+    assert!(stdout.contains("ABCDEFG234"), "{stdout}");
+    assert!(stdout.contains("Connected."), "{stdout}");
+    assert_eq!(enrolls.load(Ordering::SeqCst), 1);
+    assert!(
+        account_dir(&root, "localhost")
+            .join("enrollment.json")
+            .is_file()
+    );
+    assert!(!account_dir(&root, "localhost-2").exists());
+
+    // A waiting request that has ended gives way: setup starts again with
+    // the same invitation under the same name.
+    approve.store(false, Ordering::SeqCst);
+    let second = setup_link_with_token(&server, "second-invitation");
+    let shown = interrupted(&second);
+    assert!(shown.contains("as the account \"localhost-2\""), "{shown}");
+    // The Server reports the waiting request's status as ended.
+    let pending: Value = serde_json::from_slice(
+        &fs::read(account_dir(&root, "localhost-2").join("pending.json")).unwrap(),
+    )
+    .unwrap();
+    expired
+        .lock()
+        .unwrap()
+        .insert(pending["status_secret"].as_str().unwrap().to_owned());
+    approve.store(true, Ordering::SeqCst);
+    let output = setup(&second).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("as the account \"localhost-2\""),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .contains("The earlier request with this invitation ended (expired). Starting again."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Connected."), "{stdout}");
+    assert_eq!(enrolls.load(Ordering::SeqCst), 3);
+    assert!(
+        account_dir(&root, "localhost-2")
+            .join("enrollment.json")
+            .is_file()
+    );
+    assert!(!account_dir(&root, "localhost-3").exists());
+}
+
+#[test]
+fn named_accounts_follow_the_command_line_then_the_environment() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
+    let fixture = CliFixture::new(&server, identity);
+    let account = named_account(&fixture, "work", "named");
+    let env_identity = fixture.0.join("identity");
+    let custom = fixture.0.join(".claude/skills/harklight/SKILL.md");
+    fs::create_dir_all(custom.parent().unwrap()).unwrap();
+    fs::write(&custom, "skill setup did not install").unwrap();
+
+    let device = |output: Output| {
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("Device: "))
+            .unwrap()
+            .to_owned()
+    };
+    let with_env_identity = || {
+        let mut command = home_cli(&fixture.0);
+        command
+            .env("HARKLIGHT_IDENTITY_DIR", &env_identity)
+            .env("HARKLIGHT_CA_FILE", fixture.0.join("ca.pem"));
+        command
+    };
+    // An identity directory in the environment wins over HARKLIGHT_ACCOUNT.
+    let output = with_env_identity()
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("setup")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Left the Harklight skill"));
+    assert_eq!(device(output), "fixture");
+    assert_eq!(
+        fs::read_to_string(&custom).unwrap(),
+        "skill setup did not install"
+    );
+    assert_eq!(
+        fs::read_dir(fixture.0.join(".claude/skills"))
+            .unwrap()
+            .count(),
+        1
+    );
+    // --account on the command line wins, and inherited settings for the other
+    // identity do not apply to the account.
+    let output = with_env_identity()
+        .env("HARKLIGHT_DEVICE_PORT", "1")
+        .args(["--account", "work", "setup"])
+        .output()
+        .unwrap();
+    assert_eq!(device(output), "named");
+    let output = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("setup")
+        .output()
+        .unwrap();
+    assert_eq!(device(output), "named");
+
+    // The account keeps its journal in the default state root, not in an
+    // inherited state directory.
+    let inherited_state = fixture.0.join("inherited-state");
+    let output = with_env_identity()
+        .env("HARKLIGHT_AGENT_STATE_DIR", &inherited_state)
+        .args(["--account", "work", "journal-id"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!inherited_state.exists());
+    assert!(
+        default_state_root(&fixture.0)
+            .join(hex::encode(Sha256::digest(b"named")))
+            .is_dir()
+    );
+
+    for (args, account_env, message) in [
+        (
+            &[
+                "--account",
+                "work",
+                "--identity-dir",
+                "/elsewhere",
+                "journal-id",
+            ][..],
+            None,
+            "either --account or --identity-dir",
+        ),
+        (
+            &["--account", "personal", "journal-id"][..],
+            None,
+            "no Harklight account named \"personal\" on this computer. Named accounts: work.",
+        ),
+        (&["journal-id"][..], Some("a/b"), "not a valid account name"),
+    ] {
+        let mut command = home_cli(&fixture.0);
+        if let Some(name) = account_env {
+            command.env("HARKLIGHT_ACCOUNT", name);
+        }
+        let output = command.args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{output:?}"
+        );
+    }
+
+    // What an account is for can be changed, and HARKLIGHT_ACCOUNT makes it
+    // the default for commands.
+    let output = home_cli(&fixture.0)
+        .args([
+            "--account",
+            "work",
+            "setup",
+            "--purpose",
+            "Questions about the team's work",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(device(output), "named");
+    let listed = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("accounts")
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let work = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["account"] == "work")
+        .unwrap();
+    assert_eq!(work["default"], true);
+    assert_eq!(work["purpose"], "Questions about the team's work");
+
+    // The first connection is the account named `default`, reachable by name
+    // where HARKLIGHT_ACCOUNT chooses another account.
+    #[cfg(target_os = "macos")]
+    let first = default_state_root(&fixture.0).join("identity");
+    #[cfg(target_os = "linux")]
+    let first = fixture.0.join("data/harklight-agent/identity");
+    fs::create_dir_all(&first).unwrap();
+    for file in ["identity.key", "identity.pem", "server.json"] {
+        fs::copy(env_identity.join(file), first.join(file)).unwrap();
+    }
+    fs::copy(fixture.0.join("ca.pem"), first.join("invitation-ca.pem")).unwrap();
+    fs::write(first.join("enrollment.json"), r#"{"device_id":"first"}"#).unwrap();
+    let output = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .args(["--account", "default", "setup"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Account name: default"),
+        "{output:?}"
+    );
+    assert_eq!(device(output), "first");
+    let listed = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("accounts")
+        .output()
+        .unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["accounts"][0]["account"], "default");
+    assert_eq!(listed["accounts"][0]["default"], false);
+    assert_eq!(
+        listed["accounts"][0]["use"],
+        "harklight-agent --account default <command>"
+    );
+
+    // A name that needs quoting is quoted in the listing.
+    named_account(&fixture, "two words", "spaced");
+    let listed = home_cli(&fixture.0).arg("accounts").output().unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let spaced = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["account"] == "two words")
+        .unwrap();
+    assert_eq!(
+        spaced["use"],
+        "harklight-agent --account 'two words' <command>"
+    );
+
+    // Setup never takes over an account that is already set up.
+    let before = directory_snapshot(&account);
+    let output = home_cli(&fixture.0)
+        .args(["--account", "work", "setup"])
+        .arg(setup_link(&server))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("already set up"));
+    assert_eq!(directory_snapshot(&account), before);
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn mcp_tools_take_an_account_and_run_on_that_account() {
+    let body = json!({"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}});
+    let (server, identity) = SlowServer::mutual_tls_sequence(
+        (0..3)
+            .map(|_| test_tls::FixtureResponse::json(body.clone()))
+            .collect(),
+    );
+    let fixture = CliFixture::new(&server, identity);
+    named_account(&fixture, "work", "named");
+    // The server's first connection is given on the command line. Inherited
+    // settings for another connection must not reach a call for the named
+    // account.
+    let mut command = home_cli(&fixture.0);
+    command
+        .env("HARKLIGHT_IDENTITY_DIR", fixture.0.join("other-identity"))
+        .env("HARKLIGHT_CA_FILE", fixture.0.join("other-ca.pem"))
+        .arg("--identity-dir")
+        .arg(fixture.0.join("identity"))
+        .arg("--ca-file")
+        .arg(fixture.0.join("ca.pem"))
+        .arg("mcp");
+    let mut mcp = McpClient::spawn(command);
+    let init = mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}));
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("account"),
+        "{init}"
+    );
+    let tools = mcp.exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        let account = &tool["inputSchema"]["properties"]["account"];
+        assert_eq!(account["type"], "string", "{tool}");
+        let description = account["description"].as_str().unwrap();
+        assert!(
+            description.contains(&format!(
+                "default: Harklight Server at {TLS_NAME} (used when account is omitted); work: Harklight Server at "
+            )),
+            "{account}"
+        );
+    }
+    // An empty account is the same as none; `work` and `default` name the
+    // accounts.
+    for (id, account) in [(3, json!("")), (4, json!("work")), (5, json!("default"))] {
+        let result = mcp.exchange(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "name":"message_get","arguments":{"item_id":"opaque/item","revision":2,"account":account}}}));
+        assert_eq!(result["result"].get("isError"), None, "{account}: {result}");
+    }
+    let unknown = mcp.exchange(
+        json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
+        "name":"message_get","arguments":{"item_id":"opaque/item","account":"personal"}}}),
+    );
+    assert_eq!(unknown["result"]["isError"], true, "{unknown}");
+    mcp.finish();
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        assert_eq!(
+            request.line.trim_end(),
+            "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
+        );
+    }
+}
+
+#[test]
+fn journal_stays_in_use_when_an_older_agent_adds_its_database() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
+    let fixture = CliFixture::new(&server, identity);
+    let first = fixture.run(&["journal-id"]);
+    assert!(first.status.success(), "{first:?}");
+    let journal = fixture
+        .0
+        .join("state")
+        .join(hex::encode(Sha256::digest(b"fixture")));
+    assert!(journal.join("journal.sqlite3").is_file());
+    // Agent 0.2.6 and older open origin-feed.sqlite3 in the same directory.
+    fs::write(journal.join("origin-feed.sqlite3"), b"").unwrap();
+    let second = fixture.run(&["journal-id"]);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(first.stdout, second.stdout);
+    assert!(server.requests().is_empty());
 }

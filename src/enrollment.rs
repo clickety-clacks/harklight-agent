@@ -26,7 +26,7 @@ use crate::connect::{ConnectAddressResolver, resolve_configured_address};
 
 mod invitation;
 pub use invitation::start_invitation;
-pub use invitation::{resume_setup, start_setup};
+pub use invitation::{is_saved_setup, resume_setup, setup_host, start_setup};
 
 const EXIT_LOCAL: i32 = 1;
 const EXIT_REFUSED: i32 = 2;

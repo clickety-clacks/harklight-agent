@@ -1,5 +1,35 @@
 # Release notes
 
+## Unreleased
+
+- One computer can use any number of Harklight accounts, self-hosted or Hosted,
+  side by side. When the computer already has a connection, `setup` adds the
+  new account beside it under its own name (`hosted` for Hosted, otherwise
+  from the Server's host name; `--account <name>` chooses it) instead of
+  refusing, and never takes over an existing account. The first connection is
+  the account named `default`.
+- `--account <name>` and `HARKLIGHT_ACCOUNT` select a named account. Existing
+  `HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_CA_FILE`, `HARKLIGHT_DEVICE_PORT` and
+  `HARKLIGHT_AGENT_STATE_DIR` settings work as before and take precedence over
+  `HARKLIGHT_ACCOUNT`; `--account` on the command line takes precedence over
+  them. An unknown account name is refused.
+- `harklight-agent accounts` lists the computer's accounts and what each is
+  for. Setup fills in what an account is for from its Server; `setup --purpose`
+  changes it.
+- The one `harklight` skill tells agents how to list accounts and choose one
+  with `--account`, and every MCP tool takes an optional `account` argument.
+  Without an account, commands and tools use the first connection as before.
+- Setup marks the skill it installs and refreshes only a skill it installed
+  (including the unmarked skills earlier versions installed). It leaves any
+  other `harklight` skill unchanged and says so.
+- A journal created by this Agent stays in use when an older Agent adds its
+  `origin-feed` database beside it. Agent 0.2.6 and older still start their own
+  journal on such an identity, so don't run them on it.
+- Release archives include `LICENSE`.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
 ## 0.2.17
 
 - The person's side of Harklight, from the CLI and the local MCP: `inbox`,

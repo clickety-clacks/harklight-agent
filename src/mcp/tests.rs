@@ -68,7 +68,7 @@ impl Runner for Fake {
 
 /// A Server that doesn't report the connection name.
 fn unnamed() -> ConnectionName {
-    Box::new(|| Ok(None))
+    Box::new(|_| Ok(None))
 }
 
 const OP: &str = "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4";
@@ -947,7 +947,7 @@ fn the_default_sender_is_the_connection_name_read_once() {
             committed("send", json!({})),
             committed("send", json!({})),
         ]),
-        Box::new(move || {
+        Box::new(move |_| {
             // The first read fails (Server unreachable); later reads succeed.
             match counter.fetch_add(1, Ordering::SeqCst) {
                 0 => Err("unreachable".into()),
