@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 
-from harness import wait_until
+from harness import Failed, wait_until
 from proxy import CUT_LARGE, DOWN, DROP_REQUESTS, HOLD_RESPONSES, PASS
 
 from . import Journey
@@ -151,7 +151,15 @@ def lose_response(j, faulty, client, args, applied, what):
     """Run a write, let the Server apply it, then break the connection before the answer."""
     faulty.set(HOLD_RESPONSES)
     running = client.stream(*args)
-    wait_until(applied, f"the Server to apply {what}")
+    def seen_applied():
+        try:
+            return applied()
+        except Failed as busy:
+            if "retry_later" in str(busy):  # a busy Server asks to be polled again
+                return None
+            raise
+
+    wait_until(seen_applied, f"the Server to apply {what}")
     faulty.set(PASS)
     faulty.cut()
     return unresolved(j, running.wait())
@@ -268,11 +276,15 @@ def lost(j):
     following = through.stream("listen", "--session", sent.session, "--follow", "--after", start)
     phone.ok("person-reply", "--item-id", sent.item, "--text", "before the cut")
     following.event(chat("before the cut"), "the first chat")
+    # Cut only after its delivered mark arrives, so that a replay would show.
+    following.event(lambda l: chat("before the cut")(l) and l["data"]["delivery"]["delivered"], "its delivered mark")
     faulty.set(DOWN)
     phone.ok("person-reply", "--item-id", sent.item, "--text", "during the cut")
     faulty.set(PASS)
     following.event(chat("during the cut"), "the chat sent while the connection was down")
-    j.equal(new_chats(following), ["before the cut", "during the cut"], "nothing is lost")
+    # The Server may have marked the second chat delivered on the cut connection, so either copy counts.
+    heard = texts([json.loads(l) for l in following.seen if l.startswith("{")])
+    j.equal(list(dict.fromkeys(heard)), ["before the cut", "during the cut"], "nothing is lost")
     j.check(forward_only(following), "and no change is delivered a second time")
 
 

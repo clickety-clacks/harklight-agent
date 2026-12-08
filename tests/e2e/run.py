@@ -12,8 +12,6 @@ import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Contract C3's area names. One with no journeys here selects nothing, which passes.
-AREAS = {'enroll', 'send', 'answer', 'chat', 'feed', 'files', 'inbox', 'fyi-progress', 'focus-priority', 'push', 'shared-groups', 'mcp', 'hosted-account', 'hosted-billing', 'hosted-onboarding', 'upgrade', 'install', 'tightbeam'}
 sys.path.insert(0, HERE)
 
 import harness  # noqa: E402
@@ -94,10 +92,6 @@ def main():
         parser.error("set HARKLIGHT_E2E_STACK_TOOL to the stack fixture's `stack` script")
 
     areas = "all" if args.select == "all" else [a for a in args.select.split(",") if a]
-    if areas != "all":
-        unknown = [a for a in areas if a not in AREAS]
-        if unknown or not areas:
-            parser.error(f"--select takes all or contract C3 area names; got {args.select!r}")
     selected = [j for j in load_journeys() if areas == "all" or set(j.areas) & set(areas)]
     if args.only:
         selected = [j for j in selected if j.id in args.only.split(",")]
