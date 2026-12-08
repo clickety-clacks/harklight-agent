@@ -345,6 +345,7 @@ class Journey:
             connection.request(method, path, None if body is None else json.dumps(body), headers)
             response = connection.getresponse()
             data = response.read()
+            self.response_headers = response.headers
         finally:
             connection.close()
         self.log(f"$ [{client.name}] {method} {path} {json.dumps(body)}\n  {response.status} {data[:2000]!r}")

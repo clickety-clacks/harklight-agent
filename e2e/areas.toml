@@ -3,7 +3,7 @@
 # ignored selects this repository's whole suite.
 
 [areas.enroll]
-paths = ["src/enrollment.rs", "src/enrollment/**", "src/setup.rs", "src/account.rs", "src/selection.rs", "src/config.rs"]
+paths = ["src/enrollment.rs", "src/enrollment/**", "src/setup.rs", "src/account.rs", "src/selection.rs", "src/config.rs", "vendor/harklight/SKILL.md"]
 major = true
 
 [areas.send]
@@ -39,4 +39,4 @@ major = true
 paths = ["src/main.rs", "vendor/harklight/mcp-tools.json"]
 
 [ignore]
-paths = ["**/*.md", "docs/**", "LICENSE", "ops/**", "scripts/test_fleet_delivery.py", ".gitignore"]
+paths = ["*.md", "tests/**/*.md", "docs/**", "LICENSE", "ops/**", "scripts/test_fleet_delivery.py", ".gitignore"]

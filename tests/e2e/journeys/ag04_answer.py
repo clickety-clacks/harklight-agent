@@ -68,12 +68,17 @@ def run(j):
 
     # Other: the request offers it, and it is answered with the person's own words.
     other = ask()
+    offered = j.item(phone, other.item)["message"]["answer_ui"]["actions"][-1]
+    j.equal(offered, {"id": "harklight:other", "kind": "text", "label": "Other"},
+            "a request with choices also offers Other")
     phone.ok("answer", "--item-id", other.item, "--request-revision", "1", "--comment", "neither")
-    j.check("neither" in json.dumps(wake(other.session, other.item)), "Other carries the written answer")
+    terminal = wake(other.session, other.item)
+    j.equal((terminal["outcome"], terminal["answer"]), ({"kind": "reply", "text": "neither"}, "neither"),
+            "the agent hears a written answer in place of a choice")
     # A written answer.
     written = ask("--reply")
     phone.ok("answer", "--item-id", written.item, "--request-revision", "1", "--comment", "In words")
-    j.check("In words" in json.dumps(wake(written.session, written.item)), "a written answer arrives")
+    j.equal(wake(written.session, written.item)["answer"], "In words", "a written answer arrives")
     # No comment.
     none = ask("--reply")
     phone.ok("answer", "--item-id", none.item, "--request-revision", "1")

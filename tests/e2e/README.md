@@ -40,7 +40,7 @@ has every command the journey ran and what it printed.
 | AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
 | AG-06, AG-06b | the change feed across restarts; lost answers and broken connections |
 | AG-07 | files |
-| AG-08 | focus, Show and priority |
+| AG-08 | focus, Show, priority, and the advisory for a message left unopened |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
 

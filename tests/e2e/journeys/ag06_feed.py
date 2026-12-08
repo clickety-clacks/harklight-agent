@@ -25,6 +25,13 @@ def new_chats(stream):
             if l.get("kind") == "entry" and "text" in l["data"] and not l["data"]["delivery"]["delivered"]]
 
 
+def forward_only(stream):
+    """A replayed entry comes again at a revision already seen, delivered mark or not."""
+    lines = [json.loads(l) for l in stream.seen if l.startswith("{")]
+    revs = [l["rev"] for l in lines if l.get("kind") == "entry"]
+    return revs == sorted(set(revs))
+
+
 def position(lines):
     return [l for l in lines if l.get("kind") == "caught_up"][-1]["rev"]
 
@@ -50,8 +57,8 @@ def run(j):
     after = agent.lines("read", *scope, "--after", start)
     j.equal(texts(after), ["one", "two"], "--after returns exactly what came later, in order")
     marked = agent.lines("read", *scope, "--after", position(after))
-    j.check(all(l["data"]["delivery"]["delivered"] for l in marked if l.get("kind") == "entry"),
-            "delivering them marks them delivered")
+    marks = {l["data"]["text"]: l["data"]["delivery"]["delivered"] for l in marked if l.get("kind") == "entry"}
+    j.equal(marks, {"one": True, "two": True}, "delivering them marks them delivered")
     empty = agent.lines("read", *scope, "--after", position(marked))
     j.equal((texts(empty), position(empty)), ([], position(marked)), "nothing new keeps the position")
 
@@ -90,12 +97,15 @@ def run(j):
     j.equal(texts(agent.lines("read", *scope, "--after", start)), ["in first"], "one session sees only its own")
 
     # A caller-owned pending baseline, which needs no Agent journal.
+    say("still pending")
     stateless = agent.with_env(HARKLIGHT_AGENT_STATE_DIR=j.path("never-created"))
     prepared = stateless.ok("read", "--pending", "--prepare", *scope)
     j.equal(prepared["kind"], "baseline_prepared", "read --pending --prepare returns a token")
     resumed = stateless.lines("read", "--pending", "--resume", prepared["token"], *scope)
     again = stateless.lines("read", "--pending", "--resume", prepared["token"], *scope)
+    j.check(texts(resumed), "the baseline holds the pending work")
     j.equal(texts(resumed), texts(again), "resuming the same token repeats the same baseline")
+    j.check(not os.path.exists(j.path("never-created")), "and no Agent journal is created")
     wrong = stateless.run("read", "--pending", "--resume", "not-a-token", *scope)
     j.check(wrong.code != 0 and not texts(wrong.lines), "a bad token never starts a fresh baseline")
 
@@ -111,6 +121,7 @@ def run(j):
     say("after restart")
     following.event(chat("after restart"), "a chat after the Server restarted")
     j.equal(new_chats(following), ["live", "after restart"], "following survives the restart and repeats nothing")
+    j.check(forward_only(following), "and no change is delivered a second time")
     following.stop()
 
     # Work that arrived while nothing was listening is there after a restart.
@@ -208,7 +219,8 @@ def lost(j):
     op = lose_response(j, faulty, through, args,
                        lambda: j.item(phone, item)["message"]["title"] == title, "the revision")
     second = through.run(*args)
-    j.check(second.code != 0, "the same revision is not started again under a new key while one is unresolved")
+    j.check(second.code == 7 and op in second.text,
+            "the same revision is not started again under a new key: the unresolved one is named")
     j.equal(through.ok("retry", "--op-id", op)["kind"], "committed", "retry confirms the revision")
     j.equal(j.item(phone, item)["request_revision"], 2, "one new revision")
 
@@ -260,7 +272,8 @@ def lost(j):
     phone.ok("person-reply", "--item-id", sent.item, "--text", "during the cut")
     faulty.set(PASS)
     following.event(chat("during the cut"), "the chat sent while the connection was down")
-    j.equal(new_chats(following), ["before the cut", "during the cut"], "nothing is repeated or lost")
+    j.equal(new_chats(following), ["before the cut", "during the cut"], "nothing is lost")
+    j.check(forward_only(following), "and no change is delivered a second time")
 
 
 JOURNEYS = [Journey("AG-06 the feed keeps its place", ["feed"], run),

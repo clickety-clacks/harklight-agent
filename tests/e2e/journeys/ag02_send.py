@@ -36,6 +36,12 @@ def run(j):
     j.equal(labels(shown)[:3], ["Ship", "Hold", "--not-yet"], "choices keep their order and exact text")
     j.equal(shown["by_when"], 1925085845000, "an RFC 3339 by-when arrives as the same instant")
     j.equal((shown["stake"], shown["thread"]), ("the release", "release-1"), "stake and thread arrive")
+    j.equal(shown["urgency"], "high", "the importance estimate arrives")
+    j.equal(shown["display_name"], "Release bot", "the display name arrives")
+    j.equal(shown["default"], {"value": "Ship", "at": 1925089445000}, "the default and when it applies arrive")
+    # The Server currently holds choice styles back from clients, so this is what the Agent sends.
+    j.equal(request.output["prepared"]["message"]["choice_styles"], {"choice-2": "destructive"},
+            "the choice style is sent for the choice it names")
 
     # Named choices from a file.
     choices = j.path("choices.json", json.dumps([{"id": "go", "label": "Go"}, {"id": "stop", "label": "Stop"}]))

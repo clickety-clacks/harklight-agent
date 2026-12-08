@@ -113,7 +113,8 @@ def run(j):
     j.check("error" in missing or missing["result"].get("isError"), "a missing required field is refused")
 
     # Reads.
-    j.equal(mcp.ok("message_get", item_id=item).get("message", {}).get("item_id", item), item, "message_get")
+    got = mcp.ok("message_get", item_id=item)
+    j.equal(got.get("message", got)["item_id"], item, "message_get")
     j.check(item in json.dumps(mcp.ok("messages", session=session)), "messages")
     j.check(item in json.dumps(mcp.ok("search", q=message["title"])), "search")
     j.check(item in json.dumps(phone.ok("inbox", limit=100)), "inbox")

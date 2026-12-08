@@ -102,7 +102,9 @@ def run(j):
     # One decider.
     decided = shared_send("--person-id", people["alice"], "--person-id", people["bob"],
                           "--decider-id", people["bob"])["item_id"]
-    refused = alice.refused("answer", "--item-id", theirs(alice, decided), "--shared", "--request-revision", "1",
+    hers = theirs(alice, decided)
+    j.check(hers, "the person who is not the decider still receives the request")
+    refused = alice.refused("answer", "--item-id", hers, "--shared", "--request-revision", "1",
                             "--choice", "choice-1")
     j.check(refused.json["error"], "only the decider may settle the request")
     bob.ok("answer", "--item-id", theirs(bob, decided), "--shared", "--request-revision", "1",

@@ -54,7 +54,7 @@ def run(j):
 
     # An invalid invitation is refused before anything is created.
     short = computer.run("setup", "https://example.test/join#short")
-    j.check(short.code != 0, "setup refuses a short link")
+    j.check(short.code != 0 and "short invitation link" in short.text, "setup refuses a short link")
 
     first = invitation(j, "first")
     done = setup_and_answer(j, computer, phone, ["setup", first, "--label", j.unique("Computer")])
