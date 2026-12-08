@@ -18,7 +18,7 @@ def run(j):
             "upload reports the name, size and digest of the exact bytes")
 
     note = j.path("note.txt", "beside it")
-    sent = j.send(agent, "--reply", "--file-id", uploaded["file_id"], "--file", note)
+    sent = j.send(agent, "--reply", f"--file-id={uploaded['file_id']}", "--file", note)
     files = j.item(phone, sent.item)["files"]
     j.equal([f["name"] for f in files], ["report.bin", "note.txt"],
             "an existing upload attaches before the files sent with the message")
@@ -26,7 +26,7 @@ def run(j):
 
     def download(client, file_id, name):
         out = j.path(name)
-        got = client.ok("file-get", "--file-id", file_id, "--output", out)
+        got = client.ok("file-get", f"--file-id={file_id}", "--output", out)
         with open(out, "rb") as f:
             return got, f.read()
 
@@ -47,7 +47,7 @@ def run(j):
     _, bytes_ = download(agent, attached["file_id"], "received.bin")
     j.equal(bytes_, b"person bytes", "the agent downloads the person's file")
     used = agent.ok("file-use", "--item-id", sent.item, "--entry-id", line["data"]["entry_id"],
-                    "--file-id", attached["file_id"], "--transferred", "--used")
+                    f"--file-id={attached['file_id']}", "--transferred", "--used")
     j.equal(used["kind"], "committed", "file-use reports transfer and use")
 
     # The agent replies with a file.
@@ -69,15 +69,15 @@ def run(j):
 
     # Discarding an upload that was never attached.
     spare = agent.ok("file-upload", "--file", note)["response"]["file_id"]
-    done = agent.ok("discard-uploads", "--file-id", spare)
+    done = agent.ok("discard-uploads", f"--file-id={spare}")
     j.equal(done["kind"], "committed", "an unattached upload is discarded")
     refused = agent.run("send", "--session", "new", "--sender-id", j.sender(), "--type", "fyi",
-                        "--title", j.unique("Gone"), "--file-id", spare)
+                        "--title", j.unique("Gone"), f"--file-id={spare}")
     j.check(refused.code != 0, "a discarded upload cannot be attached")
     kept = agent.ok("send", "--session", "new", "--sender-id", j.sender(), "--type", "fyi",
                     "--title", j.unique("Kept"), "--file", note)
     attached = j.item(phone, kept["item_id"])["files"][0]["file_id"]
-    agent.run("discard-uploads", "--file-id", attached)
+    agent.run("discard-uploads", f"--file-id={attached}")
     j.equal(download(phone, attached, "still.txt")[1], b"beside it", "discarding does not remove an attached file")
 
     # A Server with an upload size cap refuses one file over it.

@@ -55,6 +55,7 @@ chooses the stack.
 - Assert what a person or an agent sees.
 - Wait for a condition with a deadline; never sleep for a fixed time.
 - Titles and sender names are unique per run.
+- Pass IDs and tokens the Server made as `--flag=value`: they can start with `-`.
 - `proxy.py` sits between the Agent and the Server to lose or cut connections.
 - Where the app does something the Agent has no command for (focus, groups), the
   journey makes that request with the person's enrolled device identity.

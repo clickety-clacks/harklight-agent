@@ -61,7 +61,7 @@ def run(j):
     j.equal(kept["kind"], "committed", "retrying a committed operation reports the same outcome")
 
     by_id = j.send(agent, "--reply", sender=sender)
-    agent.ok("retract", "--message-id", message_id(agent, by_id.item))
+    agent.ok("retract", f"--message-id={message_id(agent, by_id.item)}")
     j.equal(state(by_id.item), "retracted", "retract by message ID finds the item")
     nothing = agent.run("retract", "--message-id", "no-such-message")
     j.check(nothing.code != 0, "retract of an unknown message ID sends no write")

@@ -65,7 +65,7 @@ def run(j):
     alice.ok("answer", "--item-id", for_alice, "--shared", "--request-revision", "1", "--choice", "choice-1")
     got = agent.ok("message-get", "--item-id", item, "--shared")
     j.check(people["alice"] in json.dumps(got), "the sender sees who answered")
-    resumed = agent.lines("read", "--session", session, "--shared", "--pending", "--resume", place["token"])
+    resumed = agent.lines("read", "--session", session, "--shared", "--pending", f"--resume={place['token']}")
     j.equal(resumed[-1]["kind"], "baseline_complete", "the pending baseline resumes")
     cursor = {"after": place["rev"], "continuation": place["continuation"]}
 
@@ -74,7 +74,7 @@ def run(j):
         end = time.monotonic() + DEADLINE
         while time.monotonic() < end:
             lines = j.next_changes(agent, "--session", session, "--shared", "--ack2",
-                                   "--after", cursor["after"], "--continuation", cursor["continuation"],
+                                   "--after", cursor["after"], f"--continuation={cursor['continuation']}",
                                    deadline=max(1, end - time.monotonic()))
             for line in lines:
                 cursor["after"] = line.get("rev", cursor["after"])

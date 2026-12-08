@@ -95,7 +95,7 @@ def run(j):
 
     seen, page, pages = [], None, 0
     while True:
-        found = agent.ok("search", "--sender", sender, "--limit", "2", *(["--page", page] if page else []))
+        found = agent.ok("search", "--sender", sender, "--limit", "2", *([f"--page={page}"] if page else []))
         seen += [m["item_id"] for m in found["items"]]
         pages += 1
         page = found.get("next_page")
@@ -108,7 +108,7 @@ def run(j):
 
     message_id = next(m for m in agent.ok("search", "--sender", sender)["items"]
                       if m["item_id"] == request.item)["message"]["message_id"]
-    by_id = agent.ok("message-get", "--message-id", message_id, "--sender-id", sender)
+    by_id = agent.ok("message-get", f"--message-id={message_id}", "--sender-id", sender)
     j.equal((by_id["item"]["item_id"], by_id["view"]), (request.item, "account"),
             "message-get finds a message by sender and message ID")
 
