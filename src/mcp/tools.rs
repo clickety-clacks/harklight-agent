@@ -73,6 +73,29 @@ pub fn tool_list() -> &'static [Value] {
     })
 }
 
+/// The tools as served here: the shared definitions, each with an optional
+/// `account` argument naming one of this computer's Harklight accounts.
+pub fn with_account_argument(accounts: Option<&str>) -> Vec<Value> {
+    let mut description = "The Harklight account to use, by name. Omit it for this computer's default account. Pass the same account to every call about a message or session.".to_owned();
+    if let Some(accounts) = accounts.filter(|text| !text.is_empty()) {
+        description.push_str(" Accounts on this computer: ");
+        description.push_str(accounts);
+    }
+    tool_list()
+        .iter()
+        .cloned()
+        .map(|mut tool| {
+            if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
+                properties.insert(
+                    "account".into(),
+                    json!({"type": "string", "description": description}),
+                );
+            }
+            tool
+        })
+        .collect()
+}
+
 fn tool(name: &str) -> Option<&'static Value> {
     tool_list().iter().find(|tool| tool["name"] == name)
 }
@@ -466,8 +489,13 @@ impl Call<'_, '_> {
     }
 
     fn run_waiting(&self, argv: &Argv, timeout: Option<Duration>) -> Run {
+        let mut args: Vec<OsString> = Vec::new();
+        if let Some(account) = self.args.str("account") {
+            args.extend(["--account".into(), account.into()]);
+        }
+        args.extend(argv.0.iter().cloned());
         self.context.runner.run(
-            &argv.0,
+            &args,
             &Wait {
                 timeout,
                 cancel: self.context.cancel,
@@ -496,6 +524,15 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         .find(|field| !args.given(field))
     {
         return Err(refuse(format!("{missing} is required"), missing));
+    }
+    if args
+        .get("account")
+        .is_some_and(|account| account.as_str().is_none_or(str::is_empty))
+    {
+        return Err(refuse(
+            "account must be the name of one of this computer's Harklight accounts",
+            "account",
+        ));
     }
     let mut call = Call {
         context,

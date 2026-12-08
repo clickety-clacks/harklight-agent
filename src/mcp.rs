@@ -15,7 +15,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -30,7 +30,7 @@ pub use tools::tool_list;
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Harklight reaches the person who connected you. send asks or informs them; listen waits for their answer or Chat and returns it. Call listen again to keep waiting.";
+const INSTRUCTIONS: &str = "Harklight reaches the person who connected you. send asks or informs them; listen waits for their answer or Chat and returns it. Call listen again to keep waiting. This computer may have more than one Harklight account: the account argument's description lists them. Pass the same account to every tool call about a message or session; omit it for the default account.";
 
 /// How often a waiting `listen` reports progress when the client gave a token.
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -82,8 +82,15 @@ fn is_change(value: &Value) -> bool {
 
 impl Runner for CliRunner {
     fn run(&self, args: &[OsString], wait: &Wait<'_>) -> Run {
+        // A call for a named account selects it by name instead of the
+        // server's own connection options.
+        let global: &[OsString] = if args.first().is_some_and(|arg| arg == "--account") {
+            &[]
+        } else {
+            &self.global
+        };
         let mut child = match Command::new(&self.exe)
-            .args(&self.global)
+            .args(global)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -183,17 +190,23 @@ impl Runner for CliRunner {
     }
 }
 
-/// Reads this computer's connection name (`GET /v2/me` `principal.connection_name`).
-/// `Err` when it couldn't be read; `Ok(None)` when the Server doesn't report it.
-pub type ConnectionName = Box<dyn Fn() -> Result<Option<String>, String> + Send + Sync>;
+/// Reads a connection's name (`GET /v2/me` `principal.connection_name`): the
+/// default connection's, or a named account's. `Err` when it couldn't be read;
+/// `Ok(None)` when the Server doesn't report it.
+pub type ConnectionName = Box<dyn Fn(Option<&str>) -> Result<Option<String>, String> + Send + Sync>;
+
+/// Describes this computer's accounts for the tools' `account` argument.
+pub type AccountsNote = Box<dyn Fn() -> String + Send + Sync>;
 
 /// The MCP server: protocol handling over a CLI runner.
 pub struct Server<R: Runner> {
     runner: R,
     /// The default sender label is the connection's name, as on Hosted.
     connection_name: ConnectionName,
-    /// The connection name once a read succeeded, including "not reported".
-    known_connection_name: OnceLock<Option<String>>,
+    /// Each connection's name once a read succeeded, including "not reported".
+    known_connection_names: Mutex<HashMap<Option<String>, Option<String>>>,
+    /// This computer's accounts, for the `account` argument's description.
+    accounts_note: Option<AccountsNote>,
     /// The client's name from `initialize`, for Servers that don't report
     /// the connection name.
     client_name: Mutex<Option<String>>,
@@ -222,19 +235,41 @@ impl<R: Runner> Server<R> {
         Self {
             runner,
             connection_name,
-            known_connection_name: OnceLock::new(),
+            known_connection_names: Mutex::default(),
+            accounts_note: None,
             client_name: Mutex::new(None),
         }
     }
 
-    /// The connection's name, read once; then the desktop client's name.
-    fn default_sender(&self) -> String {
-        let known = match self.known_connection_name.get() {
-            Some(known) => known.clone(),
+    /// Describe this computer's accounts in the tools' `account` argument.
+    pub fn with_accounts(mut self, note: AccountsNote) -> Self {
+        self.accounts_note = Some(note);
+        self
+    }
+
+    /// The connection's name, read once per account; then the desktop
+    /// client's name.
+    fn default_sender(&self, account: Option<&str>) -> String {
+        let key = account.map(str::to_owned);
+        let cached = self
+            .known_connection_names
+            .lock()
+            .unwrap()
+            .get(&key)
+            .cloned();
+        let known = match cached {
+            Some(known) => known,
             // A failed read isn't kept, so the next send asks again.
-            None => (self.connection_name)()
+            None => (self.connection_name)(account)
                 .ok()
-                .map(|name| self.known_connection_name.get_or_init(|| name).clone())
+                .map(|name| {
+                    self.known_connection_names
+                        .lock()
+                        .unwrap()
+                        .entry(key)
+                        .or_insert(name)
+                        .clone()
+                })
                 .unwrap_or_default(),
         };
         known
@@ -291,7 +326,10 @@ impl<R: Runner> Server<R> {
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": tool_list()}),
+            "tools/list" => {
+                let note = self.accounts_note.as_ref().map(|note| note());
+                json!({"tools": tools::with_account_argument(note.as_deref())})
+            }
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str);
                 let arguments = params
@@ -332,8 +370,9 @@ impl<R: Runner> Server<R> {
             .get("sender")
             .and_then(Value::as_str)
             .is_some_and(|sender| !sender.is_empty());
+        let account = arguments.get("account").and_then(Value::as_str);
         let sender = if name == "send" && !given {
-            self.default_sender()
+            self.default_sender(account)
         } else {
             String::new()
         };
@@ -369,8 +408,12 @@ fn request_key(id: &Value) -> String {
 }
 
 /// Serve MCP on stdin and stdout until stdin closes. Returns the exit code.
-pub fn serve<R: Runner + Send + 'static>(runner: R, connection_name: ConnectionName) -> i32 {
-    let server = Arc::new(Server::new(runner, connection_name));
+pub fn serve<R: Runner + Send + 'static>(
+    runner: R,
+    connection_name: ConnectionName,
+    accounts: AccountsNote,
+) -> i32 {
+    let server = Arc::new(Server::new(runner, connection_name).with_accounts(accounts));
     let out: Out = Arc::new(Mutex::new(io::stdout()));
     let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     let mut calls = Vec::new();

@@ -12,11 +12,15 @@
   `HARKLIGHT_AGENT_STATE_DIR` settings work as before and take precedence over
   `HARKLIGHT_ACCOUNT`; `--account` on the command line takes precedence over
   them. An unknown account name is refused.
-- Each named account gets its own skill, `harklight-<name>`, whose commands
-  name the account, and setup prints its MCP entry. Setup installs and
-  refreshes only skills it installed for the same account, and leaves other
-  skills unchanged. A skill installed by an earlier setup is left as it is;
-  remove it and run setup to get the current one.
+- `harklight-agent accounts` lists the computer's accounts and what each is
+  for. Setup fills in what an account is for from its Server; `setup --purpose`
+  changes it.
+- The one `harklight` skill tells agents how to list accounts and choose one
+  with `--account`, and every MCP tool takes an optional `account` argument.
+  Without an account, commands and tools use the first connection as before.
+- Setup marks the skill it installs and refreshes only a skill it installed
+  (including the unmarked skills earlier versions installed). It leaves any
+  other `harklight` skill unchanged and says so.
 - A journal created by this Agent stays in use when an older Agent adds its
   `origin-feed` database beside it. Agent 0.2.6 and older still start their own
   journal on such an identity, so don't run them on it.

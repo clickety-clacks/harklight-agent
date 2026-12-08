@@ -10,6 +10,7 @@ use std::{
 };
 
 use harklight_agent::{
+    account,
     commands::MessageFieldOptions,
     config::default_identity_dir,
     enrollment::{self, EnrollmentError},
@@ -20,18 +21,27 @@ use harklight_agent::{
     },
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Cli, accounts, device_identity, device_journal, fail, identity_dir, write_failure};
+use crate::{
+    Cli, device_identity, device_journal, fail, first_identity_dir, identity_dir, selection,
+    write_failure,
+};
 
 /// The friendly sender label on setup's test question. The Server accepts any
 /// label; it never reads `/v2/me` `sender_names`.
 const SETUP_SENDER: &str = "Harklight Agent setup";
 
-pub(super) fn run(cli: &mut Cli, invitation: Option<&OsStr>, label: Option<&str>) {
+pub(super) fn run(
+    cli: &mut Cli,
+    invitation: Option<&OsStr>,
+    label: Option<&str>,
+    purpose: Option<&str>,
+) {
     let mut directory = identity_dir(cli);
     if let Some(invitation) = invitation
-        && accounts::enrolled(&directory)
+        && account::is_enrolled(&directory)
     {
         if let Some(account) = &cli.account {
             fail(
@@ -43,12 +53,12 @@ pub(super) fn run(cli: &mut Cli, invitation: Option<&OsStr>, label: Option<&str>
         }
         // Keep the existing connection and add this one beside it.
         let host = enrollment_value(enrollment::setup_host(invitation));
-        let name = accounts::free_name(&accounts::automatic_name(&host));
+        let name = account::free_name(&account::automatic_name(&host));
         println!(
             "This computer already has a Harklight connection ({}). Adding this one beside it as the account \"{name}\".",
             directory.display()
         );
-        accounts::use_account(cli, &name);
+        selection::use_account(cli, &name);
         directory = identity_dir(cli);
     }
     let mut show_code = true;
@@ -69,7 +79,7 @@ pub(super) fn run(cli: &mut Cli, invitation: Option<&OsStr>, label: Option<&str>
         }
     };
 
-    let new_enrollment = if accounts::enrolled(&directory) {
+    let new_enrollment = if account::is_enrolled(&directory) {
         false
     } else {
         let state = match enrollment_value(enrollment::resume_setup(&directory, &mut waiting)) {
@@ -79,7 +89,7 @@ pub(super) fn run(cli: &mut Cli, invitation: Option<&OsStr>, label: Option<&str>
                     println!(
                         "This computer is not connected. Create an invitation in Devices and run `harklight-agent setup <invitation>`."
                     );
-                    list_accounts(cli.account.as_deref());
+                    list_accounts(cli);
                     return;
                 };
                 let default_label = label.is_none().then(host_name).flatten();
@@ -122,105 +132,80 @@ pub(super) fn run(cli: &mut Cli, invitation: Option<&OsStr>, label: Option<&str>
         println!("Account: {person_id}");
     }
     println!("Device: {}", identity.device_id);
-    let target = match &cli.account {
-        Some(account) => Target::Account(account.clone()),
-        None if Some(&directory) == default_identity_dir().ok().as_ref() => Target::Default,
-        None => Target::Directory(directory.clone()),
-    };
-    install_skill(&target, &identity.name);
-    print_usage(&target);
-    // Refresh the skills of this computer's other accounts too.
-    for name in accounts::names() {
-        if cli.account.as_deref() != Some(name.as_str()) && accounts::is_enrolled(&name) {
-            let server = accounts::server_host(&accounts::identity_path(&name))
-                .unwrap_or_else(|| "its Server".into());
-            install_skill(&Target::Account(name), &server);
-        }
+    if let Some(purpose) = purpose {
+        account::set_purpose(&directory, purpose).unwrap_or_else(|error| {
+            fail(
+                format!("Could not save what this account is for: {error}"),
+                1,
+            )
+        });
     }
-    list_accounts(cli.account.as_deref());
+    install_skill();
+    print_usage(cli, &directory);
+    list_accounts(cli);
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
         test_connection(&client.with_ack2(true), &mut journal);
     }
 }
 
-/// The connection a skill and MCP entry reach.
-enum Target {
-    /// The default identity directory: the plain `harklight` skill.
-    Default,
-    /// An identity directory given by option or environment.
-    Directory(PathBuf),
-    /// A named account: the `harklight-<name>` skill.
-    Account(String),
-}
-
-impl Target {
-    fn skill_name(&self) -> String {
-        match self {
-            Target::Account(name) => format!("harklight-{name}"),
-            _ => "harklight".into(),
-        }
-    }
-
-    /// The value of the ownership marker setup writes into its skills.
-    fn marker(&self) -> String {
-        match self {
-            Target::Account(name) => name.clone(),
-            _ => "(default)".into(),
-        }
-    }
-
-    fn mcp_args(&self) -> Vec<String> {
-        match self {
-            Target::Default => vec!["mcp".into()],
-            Target::Directory(path) => vec![
-                "--identity-dir".into(),
-                path.display().to_string(),
-                "mcp".into(),
-            ],
-            Target::Account(name) => vec!["--account".into(), name.clone(), "mcp".into()],
-        }
-    }
-}
-
-fn print_usage(target: &Target) {
-    if let Target::Account(name) = target {
+fn print_usage(cli: &Cli, directory: &std::path::Path) {
+    if let Some(name) = &cli.account {
         println!("Account name: {name}");
         println!(
-            "Agents reach this account with the skill {} or with `harklight-agent --account {name} …`.",
-            target.skill_name()
+            "Agents use this account by adding `--account {name}` to every harklight-agent command, or the account argument of the MCP tools."
         );
     }
+    println!("For: {}", account::purpose(directory));
     let command = env::current_exe()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| "harklight-agent".into());
-    let entry = serde_json::json!({ "command": command, "args": target.mcp_args() });
+    let first = first_identity_dir(cli);
+    let args = if Some(&first) == default_identity_dir().ok().as_ref() {
+        vec!["mcp".to_owned()]
+    } else {
+        vec![
+            "--identity-dir".to_owned(),
+            first.display().to_string(),
+            "mcp".to_owned(),
+        ]
+    };
+    let entry = serde_json::json!({ "command": command, "args": args });
     println!("MCP server entry for desktop agents (mcpServers):");
-    println!("  \"{}\": {entry}", target.skill_name());
+    println!("  \"harklight\": {entry}");
 }
 
-/// List this computer's named accounts when there are any.
-fn list_accounts(current: Option<&str>) {
-    let names = accounts::names();
-    if names.is_empty() {
+/// List this computer's accounts, as `harklight-agent accounts` does.
+fn list_accounts(cli: &Cli) {
+    let listed = account::list(&first_identity_dir(cli), None);
+    if listed.is_empty() {
         return;
     }
-    println!("Named accounts on this computer:");
-    for name in names {
-        let path = accounts::identity_path(&name);
-        let status = if accounts::enrolled(&path) {
-            accounts::server_host(&path).unwrap_or_else(|| "unknown Server".into())
+    println!("Accounts on this computer (`harklight-agent accounts`):");
+    for entry in listed {
+        let name = entry
+            .name
+            .as_deref()
+            .unwrap_or("(first, used without --account)");
+        let waiting = if account::is_enrolled(&entry.identity_dir) {
+            ""
         } else {
-            "waiting for approval".into()
+            " [waiting for approval]"
         };
-        let mark = if current == Some(name.as_str()) {
+        let current = if entry.name.is_some() && entry.name == cli.account {
             " (this one)"
         } else {
             ""
         };
-        println!("  {name}: {status}{mark}");
+        println!(
+            "  {name}: {}{waiting}{current}",
+            account::purpose(&entry.identity_dir)
+        );
     }
 }
+
+/// The frontmatter line that marks a skill as installed by setup.
+const SKILL_MARKER: &str = "installed-by: harklight-agent setup";
 
 fn enrollment_value<T>(result: Result<T, EnrollmentError>) -> T {
     result.unwrap_or_else(|error| fail(error.message, error.exit_code))
@@ -260,60 +245,65 @@ fn granted_sender(client: &AgentClient, refusal: Option<&Value>) -> Option<Strin
     })
 }
 
-/// The frontmatter key that marks a skill as installed by setup for one account.
-const SKILL_MARKER: &str = "harklight-agent-account:";
+/// How agents find and choose an account. The same on every computer.
+const ACCOUNTS_SECTION: &str = "
+## Accounts
 
-/// The skill text setup installs for a connection.
-fn skill_text(target: &Target, server: &str) -> String {
+This computer may be connected to more than one Harklight account. Run
+`harklight-agent accounts` to list them. Each has a name, a line saying what it
+is for, and `\"default\": true` on the account a command uses without
+`--account`. Choose the account that fits the person and the work. For any
+account other than the default, add `--account <name>` to every command, for
+example `harklight-agent --account hosted send ...`, and keep using the same
+account for every command about the same message or session. With the MCP
+tools, pass the account's name as the `account` argument.
+";
+
+/// The skill setup installs: the vendored skill, setup's marker and how to
+/// choose an account.
+fn skill_text() -> String {
     const SKILL: &str = include_str!("../vendor/harklight/SKILL.md");
 
     let (frontmatter, body) = SKILL
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
         .expect("the vendored skill starts with frontmatter");
-    let marker = format!("{SKILL_MARKER} \"{}\"", target.marker());
-    let Target::Account(name) = target else {
-        return format!("---\n{frontmatter}\n{marker}\n---\n{body}");
-    };
-    let frontmatter = frontmatter
-        .replacen("name: harklight\n", &format!("name: harklight-{name}\n"), 1)
-        .replacen(
-            "description: >-\n",
-            &format!("description: >-\n  For the Harklight account \"{name}\" on {server} only.\n"),
-            1,
-        );
-    // Every command in the skill names the account, so it reaches this
-    // account whatever connection settings the agent inherited.
-    let mut rewritten = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(index) = rest.find("harklight-agent ") {
-        let (before, after) = rest.split_at(index + "harklight-agent ".len());
-        rewritten.push_str(before);
-        if after.starts_with(|c: char| c.is_ascii_lowercase()) {
-            rewritten.push_str(&format!("--account {name} "));
-        }
-        rest = after;
-    }
-    rewritten.push_str(rest);
-    format!(
-        "---\n{frontmatter}\n{marker}\n---\n\nThis skill reaches the Harklight account `{name}` on {server}. Run every command as `harklight-agent --account {name} …`, as the examples below do; without `--account` a command may reach a different connection.\n{rewritten}"
-    )
+    format!("---\n{frontmatter}\n{SKILL_MARKER}\n---\n{body}{ACCOUNTS_SECTION}")
 }
 
-/// Whether setup may write this skill file: it's missing, or setup installed
-/// it for the same connection.
-fn owns_skill(path: &std::path::Path, target: &Target) -> bool {
+/// Whether setup may write this skill file: it's missing, or setup installed it.
+/// SHA-256 of each Harklight skill that setup installed before it marked its
+/// skills. Setup replaces these with the current skill.
+const EARLIER_SKILLS: &[&str] = &[
+    "005a6e4064f14f4bab0bf6eb68543830a2be6508d74c6050410b72b6db539406",
+    "0203f9dac4d42ae388707b41bd8c0a6a3005d9167c3f32d999565d067f78d611",
+    "14c27b9ec1359609da924964d3921c749367856a67e6d9453258f708cf1bfcaf",
+    "605a50edef605d1b11daf23e8f8107a534579244033c7011050ae41655641df8",
+    "630f655b2e5cd4cfabbea0d4055a0af4b48b621dc14e1f3e24bc66f9f76e81fe",
+    "6ccbd2faf8f837668d77cb661b77332e269829f0ae43a3b916a6c531c6f53631",
+    "8a6d23cd49fc0eae6a33900ae35a4c4d161ad7774c64ffbef52fdd6acd2df0b2",
+    "8e34b8303dc895fa8d011605fba0cbcfb5f764fb4e43beaf89dd9e526ec9595c",
+    "8faa1b84f6c271aad944c54445b7982a712ed75a9eeb4484744f4a2c01d0b9f8",
+    "9907645155f62cca8c2f5e6166a373f8bb11459decbd830332dbdac61cbd0c3f",
+    "9ef09c754c3977073bc7b9928223b6c842272bf404bf92e0fc59283f48433294",
+    "c1d8dd7f0cfd35d65217b3ba5412e703a63947c1ec8581383726323179ff1ec2",
+    "ccd364934b5565677a98b1793fa96b4c82916647bd509e31be1eaa4662839a09",
+    "faa95ecd91af579d8bf77e90a919103bd7585615ed6bc921c4a4ab9b5fd8ddae",
+];
+
+fn owns_skill(path: &std::path::Path) -> bool {
     let Ok(existing) = fs::read_to_string(path) else {
         return !path.exists();
     };
-    let expected = format!("{SKILL_MARKER} \"{}\"", target.marker());
-    existing
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == expected))
+    let digest = hex::encode(Sha256::digest(existing.as_bytes()));
+    EARLIER_SKILLS.contains(&digest.as_str())
+        || existing
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == SKILL_MARKER))
 }
 
-fn install_skill(target: &Target, server: &str) {
+fn install_skill() {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -323,16 +313,12 @@ fn install_skill(target: &Target, server: &str) {
                 1,
             )
         });
-    let skill_name = target.skill_name();
     let claude_home = home.join(".claude");
     let has_codex = home.join(".codex").is_dir()
         || env::var_os("CODEX_HOME").is_some_and(|path| PathBuf::from(path).is_dir());
     let destinations = [
-        (
-            claude_home.is_dir(),
-            claude_home.join("skills").join(&skill_name),
-        ),
-        (has_codex, home.join(".agents/skills").join(&skill_name)),
+        (claude_home.is_dir(), claude_home.join("skills/harklight")),
+        (has_codex, home.join(".agents/skills/harklight")),
     ];
     if !destinations.iter().any(|(present, _)| *present) {
         println!(
@@ -343,13 +329,13 @@ fn install_skill(target: &Target, server: &str) {
         }
         return;
     }
-    let text = skill_text(target, server);
+    let text = skill_text();
     for (present, directory) in destinations {
         if present {
             let path = directory.join("SKILL.md");
-            if !owns_skill(&path, target) {
+            if !owns_skill(&path) {
                 println!(
-                    "Left the Harklight skill at {} unchanged: setup did not install it for this connection.",
+                    "Left the Harklight skill at {} unchanged: setup did not install it.",
                     path.display()
                 );
                 continue;

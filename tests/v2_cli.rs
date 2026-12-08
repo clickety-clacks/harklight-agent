@@ -1602,13 +1602,20 @@ fn setup_resumes_approval_and_records_the_test_answer() {
     assert!(!stdout.contains("Sender IDs"), "{stdout}");
     assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
 
-    let installed = default_skill();
+    let installed = fs::read_to_string(&claude_skill).unwrap();
+    assert_installed_skill(&installed);
     for skill in [&claude_skill, &codex_skill] {
         assert!(stdout.contains(skill.to_str().unwrap()), "{stdout}");
         assert_eq!(fs::read_to_string(skill).unwrap(), installed);
-        // An earlier skill that setup installed for this connection.
-        fs::write(skill, installed.replace("\n# Harklight\n", "\n# Earlier\n")).unwrap();
     }
+    // Skills an earlier setup installed: one marked, and one from before setup
+    // marked its skills.
+    fs::write(
+        &claude_skill,
+        installed.replace("\n# Harklight\n", "\n# Earlier\n"),
+    )
+    .unwrap();
+    fs::write(&codex_skill, include_str!("../vendor/harklight/SKILL.md")).unwrap();
     let refresh = setup().output().unwrap();
     assert!(refresh.status.success(), "{refresh:?}");
     for skill in [&claude_skill, &codex_skill] {
@@ -1736,13 +1743,25 @@ fn setup_reads_sender_names_when_an_older_server_refuses_without_grants() {
     assert_eq!(retry["sender"], "app:agent/setup");
 }
 
-/// The vendored skill with the marker setup adds for the default connection.
-fn default_skill() -> String {
-    include_str!("../vendor/harklight/SKILL.md").replacen(
-        "\n---\n",
-        "\nharklight-agent-account: \"(default)\"\n---\n",
-        1,
-    )
+/// The skill setup installs: the vendored skill, setup's marker, and how to
+/// list and choose accounts.
+fn assert_installed_skill(installed: &str) {
+    let vendored = include_str!("../vendor/harklight/SKILL.md");
+    let (frontmatter, body) = vendored
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap();
+    assert!(
+        installed.starts_with(&format!(
+            "---\n{frontmatter}\ninstalled-by: harklight-agent setup\n---\n{body}"
+        )),
+        "{installed}"
+    );
+    assert!(
+        installed.contains("`harklight-agent accounts`"),
+        "{installed}"
+    );
+    assert!(installed.contains("--account <name>"), "{installed}");
 }
 
 /// A Server that approves setup's enrollment and answers its test question.
@@ -3436,7 +3455,7 @@ fn directory_snapshot(directory: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 #[test]
-fn setup_adds_an_account_beside_an_existing_connection_with_its_own_skill() {
+fn setup_adds_an_account_beside_an_existing_connection() {
     let server = answering_setup_server();
     let root = std::env::temp_dir().join(format!("harklight-accounts-{}", Uuid::new_v4()));
     let _cleanup = CliFixture(root.clone());
@@ -3459,29 +3478,29 @@ fn setup_adds_an_account_beside_an_existing_connection_with_its_own_skill() {
     fs::write(&custom, "skill for the existing connection").unwrap();
     let inherited_state = root.join("existing-state");
 
-    let setup = || {
+    let with_existing = || {
         let mut command = home_cli(&root);
         command
             .env("HARKLIGHT_IDENTITY_DIR", &existing)
             .env("HARKLIGHT_CA_FILE", root.join("existing-ca.pem"))
             .env("HARKLIGHT_DEVICE_PORT", "1")
-            .env("HARKLIGHT_AGENT_STATE_DIR", &inherited_state)
-            .arg("setup")
-            .arg(&link);
-        command.output().unwrap()
+            .env("HARKLIGHT_AGENT_STATE_DIR", &inherited_state);
+        command
     };
+    let setup = || with_existing().arg("setup").arg(&link).output().unwrap();
     let first = setup();
     assert!(first.status.success(), "{first:?}");
     let stdout = String::from_utf8(first.stdout).unwrap();
     assert!(stdout.contains("as the account \"localhost\""), "{stdout}");
     assert!(stdout.contains("Account name: localhost"), "{stdout}");
-    assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
+    assert!(stdout.contains("adding `--account localhost`"), "{stdout}");
     assert!(
-        stdout.contains(
-            r#""harklight-localhost": {"args":["--account","localhost","mcp"],"command":"#
-        ),
+        stdout.contains("For: Harklight Server at localhost"),
         "{stdout}"
     );
+    assert!(stdout.contains("Answer: Ready\nConnected."), "{stdout}");
+    assert!(stdout.contains(r#""harklight": {"args":["#), "{stdout}");
+    assert!(stdout.contains("Left the Harklight skill at"), "{stdout}");
     assert!(
         account_dir(&root, "localhost")
             .join("enrollment.json")
@@ -3492,22 +3511,15 @@ fn setup_adds_an_account_beside_an_existing_connection_with_its_own_skill() {
         fs::read_to_string(&custom).unwrap(),
         "skill for the existing connection"
     );
+    assert_eq!(
+        fs::read_dir(root.join(".claude/skills")).unwrap().count(),
+        1
+    );
     assert!(!inherited_state.exists());
     assert!(default_state_root(&root).is_dir());
 
-    let skill_path = root.join(".claude/skills/harklight-localhost/SKILL.md");
-    let skill = fs::read_to_string(&skill_path).unwrap();
-    assert!(skill.contains("\nname: harklight-localhost\n"), "{skill}");
-    assert!(
-        skill.contains("\nharklight-agent-account: \"localhost\"\n---\n"),
-        "{skill}"
-    );
-    assert!(skill.contains("harklight-agent --account localhost listen --next --session"));
-    assert!(skill.contains("harklight-agent --account localhost send --session new"));
-    assert!(!skill.contains("\nharklight-agent send "));
-
     // Another invitation on the same computer becomes another account; the
-    // earlier account, its skill and the existing connection are unchanged.
+    // earlier account and the existing connection are unchanged.
     let second = setup();
     assert!(second.status.success(), "{second:?}");
     let stdout = String::from_utf8(second.stdout).unwrap();
@@ -3517,19 +3529,32 @@ fn setup_adds_an_account_beside_an_existing_connection_with_its_own_skill() {
     );
     assert!(
         stdout.contains(
-            "Named accounts on this computer:\n  localhost: localhost\n  localhost-2: localhost (this one)\n"
+            "Accounts on this computer (`harklight-agent accounts`):\n  (first, used without --account): Harklight\n  localhost: Harklight Server at localhost\n  localhost-2: Harklight Server at localhost (this one)\n"
         ),
         "{stdout}"
-    );
-    assert_eq!(fs::read_to_string(&skill_path).unwrap(), skill);
-    assert!(
-        root.join(".claude/skills/harklight-localhost-2/SKILL.md")
-            .is_file()
     );
     assert_eq!(directory_snapshot(&existing), before);
     assert_eq!(
         fs::read_to_string(&custom).unwrap(),
         "skill for the existing connection"
+    );
+
+    // Agents list the accounts and what each is for.
+    let listed = with_existing().arg("accounts").output().unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(
+        listed,
+        json!({"accounts":[
+            {"account":null,"default":true,"purpose":"Harklight","server":null,
+                "state":"connected","use":"harklight-agent <command>"},
+            {"account":"localhost","default":false,"purpose":"Harklight Server at localhost",
+                "server":"localhost","state":"connected",
+                "use":"harklight-agent --account localhost <command>"},
+            {"account":"localhost-2","default":false,"purpose":"Harklight Server at localhost",
+                "server":"localhost","state":"connected",
+                "use":"harklight-agent --account localhost-2 <command>"},
+        ]})
     );
 }
 
@@ -3571,9 +3596,12 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         fs::read_to_string(&custom).unwrap(),
         "skill setup did not install"
     );
-    let work_skill =
-        fs::read_to_string(fixture.0.join(".claude/skills/harklight-work/SKILL.md")).unwrap();
-    assert!(work_skill.contains("\nname: harklight-work\n"));
+    assert_eq!(
+        fs::read_dir(fixture.0.join(".claude/skills"))
+            .unwrap()
+            .count(),
+        1
+    );
     // --account on the command line wins, and inherited settings for the other
     // identity do not apply to the account.
     let output = with_env_identity()
@@ -3640,6 +3668,35 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         );
     }
 
+    // What an account is for can be changed, and HARKLIGHT_ACCOUNT makes it
+    // the default for commands.
+    let output = home_cli(&fixture.0)
+        .args([
+            "--account",
+            "work",
+            "setup",
+            "--purpose",
+            "Questions about the team's work",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(device(output), "named");
+    let listed = home_cli(&fixture.0)
+        .env("HARKLIGHT_ACCOUNT", "work")
+        .arg("accounts")
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let work = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["account"] == "work")
+        .unwrap();
+    assert_eq!(work["default"], true);
+    assert_eq!(work["purpose"], "Questions about the team's work");
+
     // Setup never takes over an account that is already set up.
     let before = directory_snapshot(&account);
     let output = home_cli(&fixture.0)
@@ -3654,31 +3711,56 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
 }
 
 #[test]
-fn mcp_for_a_named_account_runs_its_tools_on_that_account() {
+fn mcp_tools_take_an_account_and_run_on_that_account() {
     let (server, identity) = SlowServer::mutual_tls(
         r#"{"rev":12,"revision":{"request_revision":2,"message":{"title":"Old","created_at":10},"files":[]}}"#,
     );
     let fixture = CliFixture::new(&server, identity);
     named_account(&fixture, "work", "named");
-    // Inherited settings for another connection must not reach the tools.
+    // The server's own connection is elsewhere; inherited settings for it
+    // must not reach a call for the named account.
     let mut command = home_cli(&fixture.0);
     command
         .env("HARKLIGHT_IDENTITY_DIR", fixture.0.join("other-identity"))
         .env("HARKLIGHT_CA_FILE", fixture.0.join("other-ca.pem"))
         .env("HARKLIGHT_DEVICE_PORT", "1")
-        .args(["--account", "work", "mcp"]);
+        .arg("mcp");
     let mut mcp = McpClient::spawn(command);
-    mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+    let init = mcp.exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
         "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}));
+    assert!(
+        init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("account"),
+        "{init}"
+    );
+    let tools = mcp.exchange(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        let account = &tool["inputSchema"]["properties"]["account"];
+        assert_eq!(account["type"], "string", "{tool}");
+        assert!(
+            account["description"]
+                .as_str()
+                .unwrap()
+                .contains("work: Harklight Server at "),
+            "{account}"
+        );
+    }
     let result = mcp.exchange(
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
-        "name":"message_get","arguments":{"item_id":"opaque/item","revision":2}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+        "name":"message_get","arguments":{"item_id":"opaque/item","revision":2,"account":"work"}}}),
     );
     assert_eq!(result["result"].get("isError"), None, "{result}");
     assert_eq!(
         server.request_line().trim_end(),
         "GET /v2/agent/messages/opaque%2Fitem/revisions/2 HTTP/1.1"
     );
+    let unknown = mcp.exchange(
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+        "name":"message_get","arguments":{"item_id":"opaque/item","account":"personal"}}}),
+    );
+    assert_eq!(unknown["result"]["isError"], true, "{unknown}");
     mcp.finish();
 }
 

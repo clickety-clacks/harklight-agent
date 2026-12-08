@@ -4,6 +4,7 @@ use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, V
 use uuid::Uuid;
 
 use harklight_agent::{
+    account,
     commands::{self, MessageFieldOptions, ProgressReport},
     config::{EnrolledIdentity, default_identity_dir, default_state_root},
     enrollment,
@@ -11,7 +12,7 @@ use harklight_agent::{
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
 };
 
-mod accounts;
+mod selection;
 mod setup;
 
 #[derive(Debug, Parser)]
@@ -30,12 +31,12 @@ struct Cli {
     device_port: Option<u16>,
     #[arg(long, global = true, env = "HARKLIGHT_AGENT_STATE_DIR")]
     state_dir: Option<PathBuf>,
-    /// Use a named Harklight account on this computer (see `harklight-agent setup`).
+    /// Use a named Harklight account on this computer (`harklight-agent accounts` lists them).
     #[arg(long, global = true, env = "HARKLIGHT_ACCOUNT")]
     account: Option<String>,
     /// Which connection options were given on the command line.
     #[arg(skip)]
-    explicit: accounts::Explicit,
+    explicit: selection::Explicit,
     #[command(subcommand)]
     command: Command,
 }
@@ -49,7 +50,12 @@ enum Command {
         /// Name shown for this computer in Devices (defaults to its host name).
         #[arg(long)]
         label: Option<String>,
+        /// What this account is for, shown to agents by `harklight-agent accounts`.
+        #[arg(long)]
+        purpose: Option<String>,
     },
+    /// List this computer's Harklight accounts and what each is for.
+    Accounts,
     Enroll {
         #[command(subcommand)]
         action: EnrollCommand,
@@ -859,10 +865,20 @@ impl From<ResultStatus> for &'static str {
 fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-    accounts::select(&mut cli, &matches);
-    if let Command::Setup { invitation, label } = &cli.command {
-        let (invitation, label) = (invitation.clone(), label.clone());
-        setup::run(&mut cli, invitation.as_deref(), label.as_deref());
+    selection::select(&mut cli, &matches);
+    if let Command::Setup {
+        invitation,
+        label,
+        purpose,
+    } = &cli.command
+    {
+        let (invitation, label, purpose) = (invitation.clone(), label.clone(), purpose.clone());
+        setup::run(
+            &mut cli,
+            invitation.as_deref(),
+            label.as_deref(),
+            purpose.as_deref(),
+        );
         return;
     }
     if let Command::Enroll { action } = &cli.command {
@@ -912,6 +928,7 @@ fn main() {
     match &cli.command {
         Command::Mcp => std::process::exit(run_mcp(&cli)),
         Command::Setup { .. } => unreachable!("setup runs before other commands"),
+        Command::Accounts => run_accounts(&cli),
         Command::Read(args) if args.pending => run_pending_read(&cli, args),
         Command::Read(args) => run_device_feed(&cli, Some(&args.feed), feed::Mode::Read),
         Command::Listen(args) => run_device_feed(
@@ -942,6 +959,25 @@ fn main() {
         | Command::Focus { follow: false } => run_device_read(&cli),
         _ => run_device_write(&cli),
     }
+}
+
+/// The identity commands use without `--account` or `HARKLIGHT_ACCOUNT`.
+fn first_identity_dir(cli: &Cli) -> PathBuf {
+    match &cli.account {
+        None => identity_dir(cli),
+        Some(_) => std::env::var_os("HARKLIGHT_IDENTITY_DIR")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(default_identity_dir)
+            .unwrap_or_else(|error| fail(error.to_string(), 1)),
+    }
+}
+
+fn run_accounts(cli: &Cli) {
+    let listed = account::list(&first_identity_dir(cli), cli.account.as_deref());
+    let accounts: Vec<_> = listed.iter().map(account::Listed::to_json).collect();
+    println!("{}", serde_json::json!({ "accounts": accounts }));
 }
 
 /// Serve MCP with this binary's own commands and the same global options.
@@ -975,15 +1011,26 @@ fn run_mcp(cli: &Cli) -> i32 {
         cli.ca_file.clone(),
         cli.device_port,
     );
-    let connection_name = Box::new(move || {
-        let directory = identity_dir
-            .clone()
-            .map(Ok)
-            .unwrap_or_else(default_identity_dir)
-            .map_err(|error| error.to_string())?;
+    let connection_name = Box::new(move |account: Option<&str>| {
+        // A named account uses its own saved CA and port.
+        let (directory, ca_file, device_port) = match account {
+            Some(name) => (
+                account::identity_dir(name).map_err(|error| error.to_string())?,
+                None,
+                None,
+            ),
+            None => (
+                identity_dir
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(default_identity_dir)
+                    .map_err(|error| error.to_string())?,
+                ca_file.clone(),
+                device_port,
+            ),
+        };
         let invitation_ca = directory.join("invitation-ca.pem");
         let ca_file = ca_file
-            .clone()
             .or_else(|| invitation_ca.is_file().then_some(invitation_ca))
             .ok_or("provide --ca-file or HARKLIGHT_CA_FILE")?;
         let identity = EnrolledIdentity::load_with_device_port(&directory, &ca_file, device_port)
@@ -997,9 +1044,22 @@ fn run_mcp(cli: &Cli) -> i32 {
             .filter(|name| !name.is_empty())
             .map(str::to_owned))
     });
+    let (first, selected) = (first_identity_dir(cli), cli.account.clone());
+    let accounts = Box::new(move || {
+        account::list(&first, selected.as_deref())
+            .iter()
+            .map(|entry| {
+                let name = entry.name.as_deref().unwrap_or("(omit account)");
+                let default = if entry.default { ", the default" } else { "" };
+                format!("{name}: {}{default}", account::purpose(&entry.identity_dir))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
     harklight_agent::mcp::serve(
         harklight_agent::mcp::CliRunner::new(exe, global),
         connection_name,
+        accounts,
     )
 }
 
