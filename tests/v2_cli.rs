@@ -3917,7 +3917,7 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("setup --account agents --label 'My agents on <computer>'"),
+        stdout.contains("setup --account claude-code --label 'Claude Code on <computer>'"),
         "{stdout}"
     );
     assert!(!stdout.contains("Account name:"), "{stdout}");
@@ -4091,14 +4091,14 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
 fn commands_with_only_named_accounts_say_how_to_choose_one() {
     let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
     let fixture = CliFixture::new(&server, identity);
-    named_account(&fixture, "agents", "named");
-    named_account(&fixture, "work", "other");
+    named_account(&fixture, "claude-code", "named");
+    named_account(&fixture, "codex", "other");
 
     let output = home_cli(&fixture.0).arg("messages").output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(
-            "There is no default Harklight connection on this computer. Pass --account <name> or set HARKLIGHT_ACCOUNT. Accounts: agents, work."
+            "There is no default Harklight connection on this computer. Pass --account <name> or set HARKLIGHT_ACCOUNT. Accounts: claude-code, codex."
         ),
         "{output:?}"
     );

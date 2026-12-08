@@ -33,9 +33,9 @@ use crate::{
 /// label; it never reads `/v2/me` `sender_names`.
 const SETUP_SENDER: &str = "Harklight Agent setup";
 
-/// The suggested account name and label for the agents a person runs.
-const OWN_ACCOUNT: &str = "agents";
-const OWN_LABEL: &str = "My agents on <computer>";
+/// The example account name and label for an agent app a person runs.
+const EXAMPLE_ACCOUNT: &str = "claude-code";
+const EXAMPLE_LABEL: &str = "Claude Code on <computer>";
 
 pub(super) fn run(
     cli: &mut Cli,
@@ -202,11 +202,11 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
             .is_none_or(|name| name == account::DEFAULT)
     {
         println!(
-            "This connection belongs to the system that uses {}. Don't use it for your own agents; give them their own connection with a new invitation:",
+            "This connection belongs to the system that uses {}. Don't use it for your own agents; give each agent app its own connection with a new invitation. For Claude Code:",
             directory.display()
         );
         println!(
-            "  harklight-agent setup --account {OWN_ACCOUNT} --label '{OWN_LABEL}' '<invitation link>'"
+            "  harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'"
         );
         println!("For: {}", account::purpose(directory));
         return;
