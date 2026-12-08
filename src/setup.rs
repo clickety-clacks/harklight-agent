@@ -220,7 +220,11 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
     println!("For: {}", account::purpose(directory));
     let command = invoked_path().display().to_string();
     let first = &cli.first;
-    let mut args: Vec<String> = if Some(first_identity_dir(cli)) == default_identity_dir().ok()
+    // A named account's entry names only the account, never the first
+    // connection's settings.
+    let mut args: Vec<String> = if name != account::DEFAULT {
+        vec!["--account".into(), name.into()]
+    } else if Some(first_identity_dir(cli)) == default_identity_dir().ok()
         && first.ca_file.is_none()
         && first.device_port.is_none()
         && first.state_dir.is_none()

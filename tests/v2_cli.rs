@@ -3707,7 +3707,8 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     assert_eq!(directory_snapshot(&waiting), waiting_before);
 
     // The MCP entry names the command as it was run, through a link, and the
-    // first connection's settings from the environment.
+    // account alone, without the first connection's settings from the
+    // environment.
     let linked = root.join("bin/harklight-agent");
     fs::create_dir_all(linked.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &linked).unwrap();
@@ -3726,10 +3727,7 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let entry = format!(
-        r#""harklight": {{"args":["--identity-dir","{}","--ca-file","{}","--state-dir","{}","--device-port","1","mcp"],"command":"{}"}}"#,
-        existing.display(),
-        root.join("existing-ca.pem").display(),
-        inherited_state.display(),
+        r#""harklight": {{"args":["--account","localhost","mcp"],"command":"{}"}}"#,
         linked.display()
     );
     assert!(stdout.contains(&entry), "{stdout}");

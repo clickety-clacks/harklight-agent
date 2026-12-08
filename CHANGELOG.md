@@ -7,6 +7,8 @@
 - Setup of a connection in folders chosen with `--identity-dir` or
   `HARKLIGHT_IDENTITY_DIR` no longer prints an account name or a desktop agent
   entry to copy; it says how to set up your own agents.
+- Setup of a named account prints a desktop agent entry with
+  `--account <name>` and none of the first connection's settings.
 - With only named accounts and none chosen, commands now say to pass
   `--account` or set `HARKLIGHT_ACCOUNT`, and list the accounts, instead of
   asking for a CA file.
