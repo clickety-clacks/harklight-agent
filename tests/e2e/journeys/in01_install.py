@@ -1,0 +1,353 @@
+"""IN-01 Install from the release packages: bootstrap, default start, Agent archive, installer upgrade.
+
+These do not use the stack's Servers. They start from release archives the way
+an operator does, inside the journey's own scratch folder, so they need:
+
+  HARKLIGHT_E2E_SERVER_ARCHIVE           the Server release archive under test
+  HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE  the release before it, for the upgrade
+  HARKLIGHT_E2E_AGENT_ARCHIVE            the Agent release archive under test
+
+The installer drives `systemctl --user`. It gets a stand-in for that service
+manager, which runs the installed launcher as an ordinary child process, so no
+real service on the host is ever touched.
+"""
+import hashlib
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tarfile
+
+from harness import Client, wait_until
+
+from . import Journey, NotRun
+
+SYSTEMCTL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "service_manager.py")
+
+
+def archive(variable):
+    path = os.environ.get(variable)
+    if not path:
+        raise NotRun(f"set {variable} to a release archive")
+    return os.path.abspath(path)
+
+
+def unpack(path, into):
+    """Extract a release archive and drop its single top-level folder."""
+    staging = into + ".staging"
+    with tarfile.open(path) as tar:
+        tar.extractall(staging, filter="tar")
+    (top,) = os.listdir(staging)
+    os.rename(f"{staging}/{top}", into)
+    os.rmdir(staging)
+    return into
+
+
+def build_info(package):
+    with open(f"{package}/BUILD_INFO") as f:
+        return dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def listening(port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def clean_env(home, **extra):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ATTENTION_SERVER_", "HARKLIGHT_"))}
+    env.update(HOME=home, **extra)
+    return env
+
+
+def command(j, argv, env, stdin=None):
+    j.log(f"$ {' '.join(map(str, argv))}")
+    done = subprocess.run([str(a) for a in argv], env=env, capture_output=True, text=True, timeout=300,
+                          input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL)
+    j.log(f"  exit {done.returncode}\n  {done.stdout[-3000:]}{done.stderr[-3000:]}")
+    return done
+
+
+class Install:
+    """One operator's installation: a home folder, a state folder and free ports."""
+
+    def __init__(self, j, label):
+        self.j = j
+        self.home = j.path(f"{label}-home")
+        self.root = f"{self.home}/.local/share/harklight-server"
+        self.state = f"{self.root}/state"
+        self.ports = {name: free_port() for name in ("device", "enroll", "owner")}
+
+    def bootstrap(self, package):
+        done = command(self.j, [f"{package}/bin/harklight-bootstrap", self.state, "localhost"], clean_env(self.home))
+        self.j.equal(done.returncode, 0, "bootstrap from the package succeeds")
+        # The operator's own edits to server.env: ports that are free here.
+        with open(f"{self.state}/server.env", "a") as f:
+            f.write(f"export ATTENTION_SERVER_PORT={self.ports['device']}\n"
+                    f"export ATTENTION_SERVER_ENROLL_PORT={self.ports['enroll']}\n"
+                    f"export ATTENTION_SERVER_OWNER_PORT={self.ports['owner']}\n"
+                    "export RELEASE_DISTRIBUTION=none\n")
+
+    def ready(self):
+        wait_until(lambda: all(listening(p) for p in self.ports.values()), "the Server's three listeners", 120)
+
+    def endpoint(self, which):
+        return ["--connect", "127.0.0.1", "--name", "localhost", "--port", str(self.ports[which])]
+
+    def enroll(self, package, agent, label, senders="app:e2e/"):
+        """Enrol the way SELF_HOST describes: start, owner approval, status.
+
+        With `senders` it is an agent's identity; without, the person's device.
+        """
+        j = self.j
+        client = Client(j, agent, {
+            "HARKLIGHT_IDENTITY_DIR": j.path(f"{label}-identity"),
+            "HARKLIGHT_CA_FILE": f"{self.state}/tls/ca.pem",
+            "HARKLIGHT_DEVICE_PORT": str(self.ports["device"]),
+            "HARKLIGHT_AGENT_STATE_DIR": j.path(f"{label}-state"),
+        }, label)
+        started = client.run("enroll", "start", *self.endpoint("enroll"), "--label", j.unique("Installed"))
+        code = re.search(r"\b[A-Z2-7]{10}\b", started.text)
+        j.check(started.code == 0 and code, "enroll start against the installed Server prints a code")
+        with open(f"{self.state}/person-id") as f:
+            person = f.read().strip()
+        approved = command(j, [
+            f"{package}/bin/harklight", "owner", "approve", *self.endpoint("owner"),
+            "--ca", f"{self.state}/tls/ca.pem", "--cert", f"{self.state}/owner/identity.pem",
+            "--key", f"{self.state}/owner/identity.key", "--person", person,
+            "--code", code.group(0), *(["--senders", senders] if senders else [])],
+            clean_env(self.home), stdin="APPROVE\n")
+        j.equal(approved.returncode, 0, "the owner created by bootstrap approves it")
+        status = client.run("enroll", "status", *self.endpoint("enroll"))
+        j.check("approved" in status.text, "enroll status says approved")
+        return client
+
+    def pair(self, package, agent, label):
+        return (self.enroll(package, agent, f"{label}-agent"),
+                self.enroll(package, agent, f"{label}-phone", senders=None))
+
+
+def title(j, phone, sent):
+    return j.item(phone, sent.item)["message"]["title"]
+
+
+def start_foreground(j, install, package):
+    log = open(f"{j.evidence}/server-{os.path.basename(install.home)}.log", "a")
+    return subprocess.Popen(
+        ["bash", "-c", f'. "{install.state}/server.env"; exec "{package}/bin/attention_server" start'],
+        env=clean_env(install.home), stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def stop_process(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGINT)
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(60)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def from_package(j):
+    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
+    agent_archive = archive("HARKLIGHT_E2E_AGENT_ARCHIVE")
+    package = unpack(server_archive, j.path("package"))
+    agent_dir = unpack(agent_archive, j.path("agent-package"))
+    agent = f"{agent_dir}/harklight-agent"
+    j.check(os.access(agent, os.X_OK), "the Agent archive holds an executable harklight-agent")
+    j.check(os.path.getsize(f"{agent_dir}/LICENSE") and os.path.getsize(f"{agent_dir}/README.md"),
+            "the Agent archive carries its license and readme")
+
+    install = Install(j, "fresh")
+    install.bootstrap(package)
+    j.equal(os.stat(install.state).st_mode & 0o777, 0o700, "the state folder is private")
+    for secret in ("tls/ca.key", "tls/server.key", "owner/identity.key", "server.env"):
+        j.equal(os.stat(f"{install.state}/{secret}").st_mode & 0o077, 0, f"{secret} is private")
+    with open(f"{install.state}/person-id") as f:
+        person = f.read()
+    again = command(j, [f"{package}/bin/harklight-bootstrap", install.state, "localhost"], clean_env(install.home))
+    j.check(again.returncode != 0, "bootstrap refuses an existing state folder")
+    with open(f"{install.state}/person-id") as f:
+        j.equal(f.read(), person, "the refused bootstrap leaves the person as it was")
+
+    server = start_foreground(j, install, package)
+    try:
+        install.ready()
+        client, phone = install.pair(package, agent, "installed")
+        sent = j.send(client, "--choice", "Yes")
+        j.equal(title(j, phone, sent), sent.title, "a message sent with the installed Agent reaches the person")
+        stop_process(server)
+        j.check(not listening(install.ports["device"]), "stopping the process closes the listeners")
+        server = start_foreground(j, install, package)
+        install.ready()
+        j.equal(title(j, phone, sent), sent.title, "state persists across a restart")
+    finally:
+        stop_process(server)
+
+
+class Managed:
+    """The installer's layout: releases/, a `current` link, a launcher and a service."""
+
+    def __init__(self, j, label, previous_archive):
+        self.j = j
+        self.install = Install(j, label)
+        root = self.install.root
+        self.previous = unpack(previous_archive, j.path(f"{label}-previous"))
+        self.previous_tag = "v" + build_info(self.previous)["version"]
+        os.makedirs(f"{root}/releases")
+        os.makedirs(f"{root}/bin")
+        self.install.bootstrap(self.previous)
+        shutil.copytree(self.previous, f"{root}/releases/{self.previous_tag}", symlinks=True)
+        os.symlink(f"releases/{self.previous_tag}", f"{root}/current")
+        with open(f"{root}/bin/start-server", "w") as f:
+            f.write(f'#!/usr/bin/env bash\n. "{self.install.state}/server.env"\n'
+                    f'exec "{root}/current/bin/attention_server" start\n')
+        os.chmod(f"{root}/bin/start-server", 0o755)
+        tools = j.path(f"{label}-tools")
+        os.makedirs(tools)
+        shutil.copy(SYSTEMCTL, f"{tools}/systemctl")
+        os.chmod(f"{tools}/systemctl", 0o755)
+        self.service = j.path(f"{label}-service")
+        os.makedirs(self.service)
+        self.env = clean_env(self.install.home, PATH=f"{tools}:{os.environ['PATH']}",
+                             E2E_SERVICE_DIR=self.service,
+                             E2E_SERVICE_LAUNCHER=f"{root}/bin/start-server")
+
+    def systemctl(self, *args):
+        return command(self.j, ["systemctl", "--user", *args, "harklight-server.service"], self.env).stdout.strip()
+
+    def pid(self):
+        return int(self.systemctl("show", "--property=MainPID", "--value"))
+
+    def running_release(self):
+        pid = self.pid()
+        if not pid:
+            return None
+        return os.path.realpath(f"/proc/{pid}/exe").split("/releases/")[-1].split("/")[0]
+
+    def selected(self):
+        return os.readlink(f"{self.install.root}/current")
+
+    def run_installer(self, release_archive, label, digest=None, fail_start=False):
+        """Run one release's installer the way its download instructions describe."""
+        j = self.j
+        package = unpack(release_archive, j.path(f"{label}-selected"))
+        info = build_info(package)
+        with open(release_archive, "rb") as f:
+            actual = hashlib.sha256(f.read()).hexdigest()
+        name = f"harklight-server-{info['version']}-linux-x86_64.tar.gz"
+        named = j.path(f"{label}-assets-{name}")
+        shutil.copy(release_archive, named)
+        sums = j.path(f"{label}-SHA256SUMS", f"{actual}  {name}\n")
+        env = dict(self.env, HARKLIGHT_RELEASE_TAG=f"v{info['version']}",
+                   HARKLIGHT_SOURCE_COMMIT=info["source_commit"],
+                   HARKLIGHT_ARCHIVE_SHA256=digest or actual, HARKLIGHT_ARCHIVE_PATH=named,
+                   HARKLIGHT_CHECKSUMS_PATH=sums, HARKLIGHT_GUIDE_PATH=f"{package}/SELF_HOST.md")
+        if fail_start:
+            env["E2E_SERVICE_FAIL_START"] = f"{self.install.state}/fail-start-once"
+            with open(env["E2E_SERVICE_FAIL_START"], "w"):
+                pass
+        done = command(j, [f"{package}/bin/harklight-release-install"], env)
+        return done.returncode, done.stdout + done.stderr, f"v{info['version']}"
+
+    def backups(self):
+        folder = f"{self.install.root}/backups"
+        if not os.path.isdir(folder):
+            return []
+        return [n for n in os.listdir(folder) if os.path.exists(f"{folder}/{n}/private-root.tar")]
+
+    def stop(self):
+        self.systemctl("stop")
+
+
+def start_previous(j, managed):
+    managed.systemctl("start")
+    managed.install.ready()
+    client, phone = managed.install.pair(managed.previous, j.suite.agent, os.path.basename(managed.install.home))
+    sent = j.send(client, "--choice", "Yes")
+    return client, phone, sent
+
+
+def upgrade(j):
+    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
+    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE")
+    j.stands_in.append("systemd")
+    managed = Managed(j, "upgrade", previous_archive)
+    install = managed.install
+    try:
+        client, phone, sent = start_previous(j, managed)
+        before = managed.pid()
+        j.equal(managed.running_release(), managed.previous_tag, "the previous release is serving before the upgrade")
+
+        code, output, tag = managed.run_installer(server_archive, "wrong-digest", digest="0" * 64)
+        j.check(code != 0 and "checksum" in output, "the installer refuses an archive that differs from its digest")
+        j.check(managed.pid() == before and managed.selected() == f"releases/{managed.previous_tag}"
+                and not managed.backups(), "the refusal changes nothing and leaves the service running")
+
+        code, output, tag = managed.run_installer(server_archive, "upgrade")
+        j.check(code == 0 and "is running under the selected package" in output, "the upgrade reports success")
+        install.ready()
+        j.equal(managed.selected(), f"releases/{tag}", "the new release is selected")
+        j.equal(managed.running_release(), tag, "the running process is the new release's")
+        j.equal(len(managed.backups()), 1, "one full backup of the private state is retained")
+        j.equal(title(j, phone, sent), sent.title, "the message sent before the upgrade is still there")
+        after = j.send(client, kind="fyi")
+        j.equal(title(j, phone, after), after.title, "the upgraded Server accepts new messages")
+
+        pid = managed.pid()
+        code, output, _ = managed.run_installer(server_archive, "again")
+        j.check(code == 0 and "already running; no restart performed" in output and managed.pid() == pid,
+                "installing the same release again does not restart it")
+
+        code, output, _ = managed.run_installer(previous_archive, "older")
+        j.check(code != 0 and "older than the current package" in output and managed.pid() == pid,
+                "the installer refuses to go back to an older release")
+
+        managed.stop()
+        code, output, _ = managed.run_installer(server_archive, "recover")
+        j.check(code == 0 and "was restarted under the selected package" in output,
+                "installing the current release over a stopped service restarts it")
+        install.ready()
+        j.equal(title(j, phone, after), after.title, "the restart keeps the latest state")
+    finally:
+        managed.stop()
+
+
+def failed_start(j):
+    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
+    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE")
+    j.stands_in.append("systemd")
+    managed = Managed(j, "failing", previous_archive)
+    install = managed.install
+    try:
+        client, phone, sent = start_previous(j, managed)
+        code, output, tag = managed.run_installer(server_archive, "fails", fail_start=True)
+        j.check(code != 0 and "candidate start failed" in output and "repair forward" in output,
+                "a release that fails to start is reported, with what to do next")
+        j.check(managed.pid() == 0 and managed.selected() == f"releases/{tag}",
+                "the candidate stays selected and stopped")
+        j.equal(len(managed.backups()), 1, "the pre-install backup is retained")
+        code, output, _ = managed.run_installer(server_archive, "retry")
+        j.equal(code, 0, "running the installer again brings the release up")
+        install.ready()
+        j.equal(managed.running_release(), tag, "the new release is serving")
+        j.equal(title(j, phone, sent), sent.title, "no message is lost across the failed start")
+        j.equal(len(managed.backups()), 1, "the original backup is not replaced")
+    finally:
+        managed.stop()
+
+
+JOURNEYS = [
+    Journey("IN-01 install and start from the packages", ["install"], from_package),
+    Journey("IN-01b the installer upgrades a running install", ["install", "upgrade"], upgrade),
+    Journey("IN-01c a release that fails to start keeps the state", ["install", "upgrade"], failed_start),
+]
