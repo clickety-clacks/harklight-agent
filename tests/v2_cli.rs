@@ -1766,6 +1766,18 @@ fn assert_installed_skill(installed: &str) {
 
 /// A Server that approves setup's enrollment and answers its test question.
 fn answering_setup_server() -> SlowServer {
+    answering_setup_server_with(
+        |_| json!({"state":"approved","person_id":"person","device_id":"device"}),
+        Default::default(),
+    )
+}
+
+/// A setup Server whose enrollment status for each status secret comes from
+/// `status`, counting enrollment requests in `enrolls`.
+fn answering_setup_server_with(
+    status: impl Fn(&str) -> Value + Send + Sync + 'static,
+    enrolls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> SlowServer {
     use std::sync::Mutex;
     use test_tls::FixtureResponse;
 
@@ -1776,11 +1788,11 @@ fn answering_setup_server() -> SlowServer {
         let mut message = message.lock().unwrap();
         let body = || serde_json::from_slice::<Value>(&request.body).unwrap();
         let response = match path {
-            "/enroll" => json!({"state":"pending","approval_code":"ABCDEFG234"}),
-            "/enroll/status" => {
-                assert!(body()["status_secret"].is_string());
-                json!({"state":"approved","person_id":"person","device_id":"device"})
+            "/enroll" => {
+                enrolls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                json!({"state":"pending","approval_code":"ABCDEFG234"})
             }
+            "/enroll/status" => status(body()["status_secret"].as_str().unwrap()),
             "/v2/agent/messages" => {
                 let sent = body();
                 assert_eq!(sent["sender"], "Harklight Agent setup");
@@ -1832,6 +1844,10 @@ fn setup_fixture(server: &SlowServer) -> (CliFixture, String) {
 }
 
 fn setup_link(server: &SlowServer) -> String {
+    setup_link_with_token(server, "synthetic-invite")
+}
+
+fn setup_link_with_token(server: &SlowServer, token: &str) -> String {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
     let mut invitation = join_fixture(
@@ -1839,6 +1855,7 @@ fn setup_link(server: &SlowServer) -> String {
         2,
         &format!("https://localhost:{}", server.port),
     );
+    invitation["invite_token"] = token.into();
     invitation["ca_sha256"] = hex::encode(Sha256::digest(invitation_ca_der(&server.ca_pem))).into();
     invitation["ca_pem"] = server.ca_pem.clone().into();
     format!(
@@ -3624,6 +3641,134 @@ fn setup_adds_an_account_beside_an_existing_connection() {
         String::from_utf8_lossy(&output.stderr).contains("HOME is not set"),
         "{output:?}"
     );
+}
+
+#[test]
+fn setup_resumes_a_waiting_account_for_the_same_invitation() {
+    use std::{
+        collections::HashSet,
+        io::{BufRead, BufReader},
+        process::Stdio,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+    };
+
+    // Requests wait until `approve` is set; status secrets in `expired`
+    // have ended.
+    let approve = Arc::new(AtomicBool::new(false));
+    let expired = Arc::new(Mutex::new(HashSet::<String>::new()));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let enrolls = Arc::new(AtomicUsize::new(0));
+    let server = answering_setup_server_with(
+        {
+            let (approve, expired, seen) = (approve.clone(), expired.clone(), seen.clone());
+            move |secret| {
+                seen.lock().unwrap().push(secret.to_owned());
+                if expired.lock().unwrap().contains(secret) {
+                    json!({"state":"expired"})
+                } else if approve.load(Ordering::SeqCst) {
+                    json!({"state":"approved","person_id":"person","device_id":"device"})
+                } else {
+                    json!({"state":"pending"})
+                }
+            }
+        },
+        enrolls.clone(),
+    );
+    let root = std::env::temp_dir().join(format!("harklight-resume-{}", Uuid::new_v4()));
+    let _cleanup = CliFixture(root.clone());
+    fs::create_dir(&root).unwrap();
+    let existing = root.join("existing-identity");
+    fs::create_dir(&existing).unwrap();
+    fs::write(
+        existing.join("enrollment.json"),
+        r#"{"device_id":"existing"}"#,
+    )
+    .unwrap();
+    let setup = |link: &str| {
+        let mut command = home_cli(&root);
+        command
+            .env("HARKLIGHT_IDENTITY_DIR", &existing)
+            .arg("setup")
+            .arg(link);
+        command
+    };
+    // Start setup and interrupt it once it shows the approval code.
+    let interrupted = |link: &str| {
+        let mut child = setup(link).stdout(Stdio::piped()).spawn().unwrap();
+        let mut shown = String::new();
+        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            let line = line.unwrap();
+            shown.push_str(&line);
+            shown.push('\n');
+            if line.contains("Code on device") {
+                break;
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        shown
+    };
+
+    let first = setup_link_with_token(&server, "first-invitation");
+    let shown = interrupted(&first);
+    assert!(shown.contains("as the account \"localhost\""), "{shown}");
+    assert!(
+        !account_dir(&root, "localhost")
+            .join("enrollment.json")
+            .exists()
+    );
+
+    // The same invitation again resumes the waiting request instead of
+    // making another.
+    approve.store(true, Ordering::SeqCst);
+    let output = setup(&first).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("as the account \"localhost\""), "{stdout}");
+    assert!(stdout.contains("ABCDEFG234"), "{stdout}");
+    assert!(stdout.contains("Connected."), "{stdout}");
+    assert_eq!(enrolls.load(Ordering::SeqCst), 1);
+    assert!(
+        account_dir(&root, "localhost")
+            .join("enrollment.json")
+            .is_file()
+    );
+    assert!(!account_dir(&root, "localhost-2").exists());
+
+    // A waiting request that has ended gives way: setup starts again with
+    // the same invitation under the same name.
+    approve.store(false, Ordering::SeqCst);
+    let second = setup_link_with_token(&server, "second-invitation");
+    let shown = interrupted(&second);
+    assert!(shown.contains("as the account \"localhost-2\""), "{shown}");
+    expired
+        .lock()
+        .unwrap()
+        .extend(seen.lock().unwrap().iter().cloned());
+    approve.store(true, Ordering::SeqCst);
+    let output = setup(&second).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("as the account \"localhost-2\""),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .contains("The earlier request with this invitation ended (expired). Starting again."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Connected."), "{stdout}");
+    assert_eq!(enrolls.load(Ordering::SeqCst), 3);
+    assert!(
+        account_dir(&root, "localhost-2")
+            .join("enrollment.json")
+            .is_file()
+    );
+    assert!(!account_dir(&root, "localhost-3").exists());
 }
 
 #[test]

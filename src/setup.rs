@@ -42,7 +42,7 @@ pub(super) fn run(
     let mut directory = identity_dir(cli);
     // Set when setup chose a name whose request for this invitation is still
     // waiting, so an ended request can give way to a new one.
-    let mut resumed_base = None;
+    let mut resumed = false;
     if let Some(invitation) = invitation
         && account::is_enrolled(&directory)
     {
@@ -65,9 +65,7 @@ pub(super) fn run(
         );
         selection::use_account(cli, &name);
         directory = identity_dir(cli);
-        if account::identity_dir(&name).is_ok_and(|path| path.exists()) {
-            resumed_base = Some(base);
-        }
+        resumed = directory.exists();
     }
 
     let new_enrollment = if account::is_enrolled(&directory) {
@@ -80,19 +78,20 @@ pub(super) fn run(
             list_accounts(cli);
             return;
         };
-        if state["state"] != "approved"
-            && let Some(base) = resumed_base
-        {
-            // The waiting request for this invitation ended; use the
-            // invitation again under the next free name.
-            let name = account::free_name(&base, |_| false)
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
+        if state["state"] != "approved" && resumed {
+            // The waiting request setup made for this invitation ended: remove
+            // it and start again with the invitation under the same name.
+            let account_dir = directory.parent().unwrap_or(&directory).to_path_buf();
+            fs::remove_dir_all(&account_dir).unwrap_or_else(|error| {
+                fail(
+                    format!("Could not remove {}: {error}", account_dir.display()),
+                    1,
+                )
+            });
             println!(
-                "The earlier request ended ({}). Adding this invitation as the account \"{name}\" instead.",
+                "The earlier request with this invitation ended ({}). Starting again.",
                 state["state"].as_str().unwrap_or("unknown")
             );
-            selection::use_account(cli, &name);
-            directory = identity_dir(cli);
             state = enroll(cli, &directory, invitation, label)
                 .unwrap_or_else(|| fail("The saved enrollment request is missing.".into(), 1));
         }

@@ -23,6 +23,11 @@ struct InvitationEnrollment {
     label: Option<String>,
     invite_token: Option<String>,
     status_secret: String,
+    /// SHA-256 of the invitation's token. It stays after the token itself is
+    /// erased, so setup can tell whether a waiting request came from the same
+    /// invitation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invitation_sha256: Option<String>,
 }
 
 pub(super) struct SavedInvitation {
@@ -61,8 +66,10 @@ pub fn is_saved_setup(directory: &Path, input: &std::ffi::OsStr) -> bool {
     let Ok(document) = setup_input(input).and_then(|input| decode_invitation(&input)) else {
         return false;
     };
-    let token = document["invite_token"].as_str();
-    token.is_some() && saved.state.invite_token.as_deref() == token
+    let Some(token) = document["invite_token"].as_str() else {
+        return false;
+    };
+    saved.state.invitation_sha256.as_deref() == Some(&*hex::encode(Sha256::digest(token)))
 }
 
 fn setup_input(input: &std::ffi::OsStr) -> Result<String, EnrollmentError> {
@@ -124,6 +131,7 @@ fn start_with_input(
     let state = InvitationEnrollment {
         person_id: invitation.person_id,
         label: label.map(str::to_owned),
+        invitation_sha256: Some(hex::encode(Sha256::digest(&invitation.invite_token))),
         invite_token: Some(invitation.invite_token),
         status_secret: hex::encode(secret),
     };
