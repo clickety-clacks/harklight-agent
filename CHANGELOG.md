@@ -10,7 +10,7 @@
 - Setup of a named account prints a desktop agent entry with
   `--account <name>` and none of the first connection's settings.
 - With only named accounts and none chosen, commands now say to pass
-  `--account` or set `HARKLIGHT_ACCOUNT`, and list the accounts, instead of
+  `--account`, and list the accounts, instead of
   asking for a CA file.
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.

@@ -4098,7 +4098,7 @@ fn commands_with_only_named_accounts_say_how_to_choose_one() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(
-            "There is no default Harklight connection on this computer. Pass --account <name> or set HARKLIGHT_ACCOUNT. Accounts: claude-code, codex."
+            "There is no default Harklight connection on this computer. Pass --account <name>. Accounts: claude-code, codex."
         ),
         "{output:?}"
     );

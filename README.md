@@ -24,26 +24,9 @@ harklight-agent setup --account claude-code --label 'Claude Code on <computer>' 
 harklight-agent setup --account codex --label 'Codex on <computer>' 'harklight://join#…'
 ```
 
-`--label` fills in the name shown when you approve. Then set `HARKLIGHT_ACCOUNT` in that
-app's own settings, not in your shell profile, so that its plain `harklight-agent`
-commands use its connection.
-
-For Claude Code, add this to `~/.claude/settings.json`:
-
-```json
-{
-  "env": { "HARKLIGHT_ACCOUNT": "claude-code" }
-}
-```
-
-For Codex, add this to `~/.codex/config.toml`:
-
-```toml
-[shell_environment_policy]
-set = { HARKLIGHT_ACCOUNT = "codex" }
-```
-
-If the file already has that section, add the setting to it. Restart the app afterwards.
+`--label` fills in the name shown when you approve. That app's agents then pass its
+account on every command: `harklight-agent --account claude-code <command>` for Claude
+Code, `harklight-agent --account codex <command>` for Codex.
 
 If Tightbeam also runs on this computer, it has its own Harklight folders and connection.
 Don't reuse them for another app.
@@ -125,14 +108,14 @@ Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 wait for my answer.” Claude Code sends as `Claude Code`.
 
 **Waking on a reply: supported.** After sending, Claude runs
-`harklight-agent listen --next --session <session>` as a background Bash command and ends
+`harklight-agent --account claude-code listen --next --session <session>` as a background Bash command and ends
 its turn. When you reply, the command exits and Claude Code starts a new turn with your
 answer, even if the session was idle. Claude handles it, records the handoff and outcome,
 and arms the command again if it still expects a reply. The session must stay open: an
 interactive terminal or a `claude --bg` session.
 
-For a short wait, Claude can instead stream `harklight-agent listen --follow --session
-<session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
+For a short wait, Claude can instead stream `harklight-agent --account claude-code listen --follow
+--session <session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
 continue a session that isn't open anywhere, run
 `claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
 research preview, can push events into a running session, but Harklight has no channel
@@ -157,7 +140,7 @@ question and is idle waiting for your answer. Remove the entry to turn off notic
         "hooks": [
           {
             "type": "command",
-            "command": "harklight-agent send --sender-id 'Claude Code' --type fyi --title 'Claude Code is waiting' >/dev/null",
+            "command": "harklight-agent --account claude-code send --sender-id 'Claude Code' --type fyi --title 'Claude Code is waiting' >/dev/null",
             "async": true
           }
         ]
@@ -197,7 +180,7 @@ turn at once. If it is busy, it runs when the current turn ends. If it isn't ope
   or enable network access for the session.
 
 Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
-up with `harklight-agent read --session <session>` when its work resumes. For a headless
+up with `harklight-agent --account codex read --session <session>` when its work resumes. For a headless
 run, or a thread that isn't open anywhere, the loop can call
 `codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
 
@@ -207,13 +190,16 @@ Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed thro
 
 ## Antigravity
 
+Give Antigravity its own connection too, with `setup --account antigravity`.
+
 The Antigravity CLI (`agy`) reads skills from `~/.agents/skills`. Setup installs the
 Harklight skill there when Codex is present; otherwise copy `~/.claude/skills/harklight`
 there, or the skill from a Server package. In Antigravity, ask “Ask me through Harklight
 whether to proceed, then wait for my answer.”
 
 **Waking on a reply: supported.** After sending, the agent runs
-`harklight-agent listen --next --session <session>` as a background `run_command` and
+`harklight-agent --account antigravity listen --next --session <session>` as a background
+`run_command` and
 ends its turn. When you reply, the command exits and Antigravity wakes the agent with your
 answer. The agent handles it and arms the command again if it still expects a reply. The
 conversation must stay open in `agy`.

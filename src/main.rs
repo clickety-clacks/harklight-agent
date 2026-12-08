@@ -1253,7 +1253,7 @@ fn missing_ca_message(directory: &std::path::Path) -> String {
         && default_identity_dir().is_ok_and(|default| default == directory)
     {
         return format!(
-            "There is no default Harklight connection on this computer. Pass --account <name> or set HARKLIGHT_ACCOUNT. Accounts: {}.",
+            "There is no default Harklight connection on this computer. Pass --account <name>. Accounts: {}.",
             names.join(", ")
         );
     }
