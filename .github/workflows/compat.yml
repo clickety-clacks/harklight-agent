@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: clickety-clacks/tightbeam
-          ref: 1d0005de7fe186dfa22728f08f2ad2836305ce8c
+          ref: 6bf4410cfb5935154770b727f58f358b8e035e15
           sparse-checkout: compat/harklight
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -105,9 +105,9 @@ jobs:
       fail-fast: false
       matrix:
         tightbeam: ${{ fromJSON(needs.window.outputs.tightbeam) }}
-    uses: clickety-clacks/tightbeam/.github/workflows/harklight-compat.yml@1d0005de7fe186dfa22728f08f2ad2836305ce8c
+    uses: clickety-clacks/tightbeam/.github/workflows/harklight-compat.yml@6bf4410cfb5935154770b727f58f358b8e035e15
     with:
-      harness_ref: 1d0005de7fe186dfa22728f08f2ad2836305ce8c
+      harness_ref: 6bf4410cfb5935154770b727f58f358b8e035e15
       label: agent-tightbeam-${{ matrix.tightbeam.version }}-server-current
       tightbeam_release: ${{ matrix.tightbeam.tag }}
       agent_artifact: ${{ inputs.artifact || 'compat-agent-build' }}
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: clickety-clacks/tightbeam
-          ref: 1d0005de7fe186dfa22728f08f2ad2836305ce8c
+          ref: 6bf4410cfb5935154770b727f58f358b8e035e15
           sparse-checkout: compat/harklight
           persist-credentials: false
       - uses: actions/setup-node@v4
