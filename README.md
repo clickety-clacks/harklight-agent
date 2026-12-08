@@ -525,7 +525,9 @@ For a consumer with its own durable checkpoint, prepare a pending-only
 baseline with `read --session S --pending --prepare`. It returns one
 `baseline_prepared` JSON line containing `session`, `rev` and `token`
 without serving work or opening the Agent journal. Store the token and
-revision durably before requesting any pages.
+revision durably before requesting any pages. Use `--all-sessions` in place
+of `--session S` to recover every session of the identity in one baseline;
+its `session` is `null`.
 
 Use `read --session S --pending --resume TOKEN` to serve that attempt.
 Output starts with `baseline` and ends with `baseline_complete`. The
@@ -535,14 +537,15 @@ An answer is a message with an answered terminal state. Apply a still-unapplied 
 The marker describes a receipt, action or updated representation.
 
 After interruption, run resume again with the original token and the
-same session and `--ack2` setting. Apply by stable entry ID or answer
+same session scope and `--ack2` setting. Apply by stable entry ID or answer
 item ID and commit the pinned revision with the applied effects before
 forgetting the token. A rejected token results in `token_invalid` with
 the Server reason (exit 2). A Server without the route results in
 `unsupported` (exit 5). Both commands use only the pending route.
 This feature requires Agent 0.2.4 or later.
 
-Start `listen --follow --session S --after REV --on-expired exit` after
+Start `listen --follow --session S --after REV --on-expired exit` (or
+`--all-sessions` in place of `--session S`, matching the baseline) after
 committing the baseline. It prints a `cursor_expired` JSON line with the
 last position and exits 2 on a typed HTTP 410 or an SSE expiry notice.
 The caller owns the recovery decision and its checkpoint.

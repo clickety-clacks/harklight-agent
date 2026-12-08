@@ -50,7 +50,7 @@ impl PendingError {
 
 pub fn run(
     client: &AgentClient,
-    session: Uuid,
+    session: Option<Uuid>,
     token: Option<&str>,
     mut output: impl FnMut(&Value) -> io::Result<()>,
 ) -> Result<(), PendingError> {
@@ -88,7 +88,7 @@ pub fn run(
             .map_err(|_| FeedError::InvalidSnapshot)?;
         if changes
             .iter()
-            .any(|change| !valid_pending_change(change, Some(session)))
+            .any(|change| !valid_pending_change(change, session))
         {
             return Err(FeedError::InvalidSnapshot.into());
         }
@@ -124,8 +124,12 @@ pub fn run(
     )?)
 }
 
-fn page(client: &AgentClient, session: Uuid, token: Option<&str>) -> Result<Value, PendingError> {
-    match client.delivery_page(Some(session), token, client.ack2) {
+fn page(
+    client: &AgentClient,
+    session: Option<Uuid>,
+    token: Option<&str>,
+) -> Result<Value, PendingError> {
+    match client.delivery_page(session, token, client.ack2) {
         Err(FeedError::Api(V2Error::Http {
             status,
             token: Some(reason),

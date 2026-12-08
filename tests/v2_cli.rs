@@ -1476,6 +1476,116 @@ fn caller_follow_exits_on_expiry_without_rebaselining() {
 }
 
 #[test]
+fn caller_pending_all_sessions_recovers_chat_from_every_session() {
+    let (first, second) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let closed_chat = json!({"kind":"entry","rev":11,"data":{"entry_id":"closed-chat",
+        "item_id":"closed","session":first,"rev":11,"author":"person","kind":"reply",
+        "text":"one more thing"}});
+    let closed = json!({"kind":"message","rev":12,"data":{"item_id":"closed","session":first,
+        "rev":12,"terminal":{"state":"answered"}}});
+    let open_chat = json!({"kind":"entry","rev":13,"data":{"entry_id":"open-chat",
+        "item_id":"open","session":second,"rev":13,"author":"person","kind":"reply",
+        "text":"are you there?"}});
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+        test_tls::FixtureResponse::json(json!({"rev":20,"next_page":"all"})),
+        test_tls::FixtureResponse::json(
+            json!({"rev":20,"changes":[closed_chat, closed],"next_page":"page 2"}),
+        ),
+        test_tls::FixtureResponse::json(json!({"rev":20,"changes":[open_chat]})),
+    ]);
+    let fixture = CliFixture::new(&server, identity);
+    let read = |action: &[&str]| {
+        let mut args = vec!["read", "--all-sessions", "--pending"];
+        args.extend(action);
+        let result = fixture.run(&args);
+        assert!(result.status.success(), "{result:?}");
+        assert!(!fixture.0.join("state").exists());
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(&["--prepare"]),
+        [json!({"kind":"baseline_prepared","session":null,"rev":20,"token":"all"})]
+    );
+    assert_eq!(
+        read(&["--resume", "all"]),
+        [
+            json!({"kind":"baseline","rev":20,"reason":"first_contact"}),
+            closed_chat,
+            closed,
+            open_chat,
+            json!({"kind":"baseline_complete","rev":20}),
+        ]
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.line.contains("/agent/delivery-baseline")
+                && !request.line.contains("session="))
+    );
+    assert!(!requests[0].line.contains("page="));
+    assert!(requests[1].line.contains("page=all"));
+    assert!(requests[2].line.contains("page=page+2"));
+}
+
+#[test]
+fn caller_all_sessions_follow_exits_on_expiry_without_snapshot() {
+    for stream in [false, true] {
+        let responses = if stream {
+            vec![
+                test_tls::FixtureResponse::json(json!({"rev":11,"changes":[],"more":false})),
+                test_tls::FixtureResponse {
+                    status: "200 OK",
+                    headers: &[("Content-Type", "text/event-stream")],
+                    body: "event: closing\ndata: {\"reason\":\"cursor_expired\"}\n\n".into(),
+                    truncate: false,
+                },
+            ]
+        } else {
+            vec![test_tls::FixtureResponse {
+                status: "410 Gone",
+                headers: &[],
+                body: r#"{"error":"cursor_expired","retryable":false,"request_id":"expired"}"#
+                    .into(),
+                truncate: false,
+            }]
+        };
+        let (server, identity) = SlowServer::mutual_tls_sequence(responses);
+        let fixture = CliFixture::new(&server, identity);
+        let result = fixture.run(&[
+            "listen",
+            "--all-sessions",
+            "--follow",
+            "--after",
+            "10",
+            "--on-expired",
+            "exit",
+        ]);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        let rows: Vec<Value> = String::from_utf8(result.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let rev = if stream { 11 } else { 10 };
+        assert_eq!(
+            rows.last(),
+            Some(&json!({"kind":"cursor_expired","rev":rev}))
+        );
+        assert_eq!(rows.len(), if stream { 2 } else { 1 });
+        assert!(rows.iter().all(|row| row["kind"] != "baseline"));
+        assert!(server.requests().iter().all(|request| {
+            request.line.contains("/agent/changes") && !request.line.contains("session=")
+        }));
+    }
+}
+
+#[test]
 fn caller_pending_refuses_missing_or_conflicting_scope_before_serving() {
     let session = Uuid::new_v4().to_string();
     let chat = json!({
@@ -1496,11 +1606,7 @@ fn caller_pending_refuses_missing_or_conflicting_scope_before_serving() {
     );
 
     for action in [&["--prepare"][..], &["--resume", "original"][..]] {
-        for scope in [
-            &[][..],
-            &["--all-sessions"][..],
-            &["--session", &session, "--all-sessions"][..],
-        ] {
+        for scope in [&[][..], &["--session", &session, "--all-sessions"][..]] {
             let mut args = vec!["read", "--pending"];
             args.extend(scope);
             args.extend(action);

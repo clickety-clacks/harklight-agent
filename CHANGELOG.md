@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased
+
+- Caller-owned pending recovery works across every session of an identity.
+  `read --all-sessions --pending --prepare` and `--resume TOKEN` serve one
+  pending baseline for all sessions, including person Chat on closed items,
+  with the same output as the session form; `baseline_prepared` carries
+  `"session": null`. The MCP `read` and `listen` tools use it for shared
+  activity with `all_sessions`.
+- `listen --follow --all-sessions --after REV --on-expired exit` prints
+  `cursor_expired` and exits 2 when its position expires, as the session form
+  does, instead of falling back to a snapshot.
+
 ## 0.2.18
 
 - One computer can use any number of Harklight accounts, self-hosted or Hosted,

@@ -1160,7 +1160,7 @@ mod tests {
         ]);
         let client = client(&server).with_shared().with_ack2(true);
         let mut output = Vec::new();
-        pending::run(&client, session, None, |value| {
+        pending::run(&client, Some(session), None, |value| {
             output.push(value.clone());
             Ok(())
         })
@@ -1170,7 +1170,7 @@ mod tests {
             json!({"kind":"baseline_prepared","session":session,
             "rev":10,"token":"page","answers":"all","shared_events":true,"continuation":"scope"})
         );
-        pending::run(&client, session, Some("page"), |value| {
+        pending::run(&client, Some(session), Some("page"), |value| {
             output.push(value.clone());
             Ok(())
         })
