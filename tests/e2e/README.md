@@ -48,6 +48,7 @@ has every command the journey ran and what it printed.
 | AG-08 | focus, Show, priority, and the advisory for a message left unopened |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
+| N-01 | push registration; the alerts and count updates sent to the registered address |
 | IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start |
 
 AG-11 is this same suite run against the previous Server release; the runner
@@ -62,6 +63,8 @@ chooses the stack.
 - Wait for a condition with a deadline; never sleep for a fixed time.
 - Titles and sender names are unique per run.
 - `proxy.py` sits between the Agent and the Server to lose or cut connections.
+- `push_sink.py` stands in for the push relay and Apple. N-01 starts its own
+  Server pointed at it.
 - The install journeys start from release archives in their own scratch folder.
   The installer drives `systemctl --user`; `service_manager.py` stands in for it,
   so no real service on the host is touched.
