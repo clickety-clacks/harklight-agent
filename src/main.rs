@@ -790,7 +790,7 @@ struct ReadArgs {
     #[command(flatten)]
     feed: FeedArgs,
     /// Read a caller-owned pending baseline without opening the Agent journal.
-    #[arg(long, requires_all = ["session", "pending_action"], conflicts_with_all = ["snapshot", "after"])]
+    #[arg(long, requires = "pending_action", conflicts_with_all = ["snapshot", "after"])]
     pending: bool,
     #[arg(long, requires = "pending")]
     prepare: bool,
@@ -815,7 +815,7 @@ struct ListenArgs {
     /// Also receive focus changes on the live feed.
     #[arg(long, requires = "follow")]
     focus: bool,
-    #[arg(long, requires_all = ["follow", "session", "after"])]
+    #[arg(long, requires_all = ["follow", "after"])]
     on_expired: Option<OnExpired>,
 }
 
@@ -1136,7 +1136,7 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
     use std::io::{self, Write};
 
     require_feed_scope(&args.feed);
-    let session = args.feed.session.expect("pending read requires a session");
+    let session = args.feed.session;
     let client = AgentClient::new(device_identity(cli))
         .unwrap_or_else(|error| fail(error.to_string(), 1))
         .with_ack2(args.feed.ack2);

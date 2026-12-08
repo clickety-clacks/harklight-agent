@@ -762,6 +762,45 @@ fn shared_read_starts_from_a_pending_baseline_and_returns_its_continuation() {
 }
 
 #[test]
+fn shared_read_for_all_sessions_starts_from_an_unscoped_pending_baseline() {
+    let row =
+        |rev| json!({"kind":"entry","rev":rev,"data":{"entry_id":"e","rev":rev},"pending":true});
+    let server = Server::new(
+        Fake::with(vec![
+            ok(vec![
+                json!({"kind":"baseline_prepared","session":null,"rev":7,"token":"tok","continuation":"c1"}),
+            ]),
+            ok(vec![
+                json!({"kind":"baseline","rev":7,"reason":"first_contact"}),
+                row(6),
+                json!({"kind":"baseline_complete","rev":7}),
+            ]),
+            ok(vec![json!({"kind":"caught_up","rev":8})]),
+        ]),
+        unnamed(),
+    );
+    let result = call(&server, "read", json!({"all_sessions":true,"shared":true}));
+    assert_eq!(
+        result["structuredContent"],
+        json!({"baseline":[row(6)],"changes":[],"rev":8,"continuation":"c1"})
+    );
+    let argv: Vec<String> = server
+        .runner
+        .argv()
+        .iter()
+        .map(|argv| argv.join(" "))
+        .collect();
+    assert_eq!(
+        argv,
+        [
+            "read --pending --prepare --all-sessions --shared",
+            "read --pending --resume tok --all-sessions --shared",
+            "read --all-sessions --shared --after 7 --continuation c1",
+        ]
+    );
+}
+
+#[test]
 fn listen_waits_with_the_timeout_and_reports_whether_it_timed_out() {
     let row = json!({"kind":"message","rev":12,"data":{"item_id":"i","rev":12}});
     let server = Server::new(
