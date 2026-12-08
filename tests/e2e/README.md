@@ -14,9 +14,9 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 |---|---|
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
-| `HARKLIGHT_E2E_SERVER_ARCHIVE` | the Server release archive under test (IN-01) |
-| `HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE` | the release before it (IN-01b, IN-01c) |
-| `HARKLIGHT_E2E_AGENT_ARCHIVE` | the Agent release archive under test (IN-01) |
+| `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01) |
+| `HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE` | the release before it (IN-01b, IN-01c) |
+| `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
 
 Without an archive the install journeys report `not_run`.
 

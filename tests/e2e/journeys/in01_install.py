@@ -3,9 +3,9 @@
 These do not use the stack's Servers. They start from release archives the way
 an operator does, inside the journey's own scratch folder, so they need:
 
-  HARKLIGHT_E2E_SERVER_ARCHIVE           the Server release archive under test
-  HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE  the release before it, for the upgrade
-  HARKLIGHT_E2E_AGENT_ARCHIVE            the Agent release archive under test
+  HARKLIGHT_E2E_SERVER_PACKAGE           the Server release archive under test
+  HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE  the release before it, for the upgrade
+  HARKLIGHT_E2E_AGENT_PACKAGE            the Agent release archive under test
 
 Not covered: the installer's rollback to the previous release (it runs when a
 store conversion, the compatibility check or the launcher install fails, which
@@ -162,8 +162,8 @@ def stop_process(process):
 
 
 def from_package(j):
-    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
-    agent_archive = archive("HARKLIGHT_E2E_AGENT_ARCHIVE")
+    server_archive = archive("HARKLIGHT_E2E_SERVER_PACKAGE")
+    agent_archive = archive("HARKLIGHT_E2E_AGENT_PACKAGE")
     package = unpack(server_archive, j.path("package"))
     agent_dir = unpack(agent_archive, j.path("agent-package"))
     agent = f"{agent_dir}/harklight-agent"
@@ -289,8 +289,8 @@ def start_previous(j, managed):
 
 
 def upgrade(j):
-    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
-    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE")
+    server_archive = archive("HARKLIGHT_E2E_SERVER_PACKAGE")
+    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
     j.stands_in.append("systemd")
     managed = Managed(j, "upgrade", previous_archive)
     install = managed.install
@@ -334,8 +334,8 @@ def upgrade(j):
 
 
 def failed_start(j):
-    server_archive = archive("HARKLIGHT_E2E_SERVER_ARCHIVE")
-    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_ARCHIVE")
+    server_archive = archive("HARKLIGHT_E2E_SERVER_PACKAGE")
+    previous_archive = archive("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
     j.stands_in.append("systemd")
     managed = Managed(j, "failing", previous_archive)
     install = managed.install
