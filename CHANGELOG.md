@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The README and setup help recommend giving your own agents a separate
+  connection named `agents`, with a `--label`, and not reusing Tightbeam's.
+- Setup of a connection in folders chosen with `--identity-dir` or
+  `HARKLIGHT_IDENTITY_DIR` no longer prints an account name or a desktop agent
+  entry to copy; it says how to set up your own agents.
+- With only named accounts and none chosen, commands now say to pass
+  `--account` or set `HARKLIGHT_ACCOUNT`, and list the accounts, instead of
+  asking for a CA file.
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.
 - Caller-owned pending recovery works across every session of an identity.

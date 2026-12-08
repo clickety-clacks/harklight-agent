@@ -12,19 +12,30 @@ choose **Copy full link**. On the computer that runs Claude Code or Codex:
 
 ```sh
 brew install clickety-clacks/tap/harklight-agent
-harklight-agent setup 'harklight://join#…'
+harklight-agent setup --account agents --label 'My agents on <computer>' 'harklight://join#…'
 ```
 
-In **Connections**, choose **Review exact request**, match the displayed code, check the
-**Connection name** and approve the connection. The connection name names this computer's
-agent tool, which several agents can share; each agent picks its own sender name on its
-messages. Answer the test question on your phone to finish.
+Replace `<computer>` with a name you'll recognise. `--label` fills in the name shown
+when you approve. Claude Code, Codex and your other agents share this one connection.
+Add this line to your shell profile (for example `~/.zshrc` or `~/.bashrc`), then open a
+new terminal, so that plain `harklight-agent` commands use it:
 
-If you interrupt the approval wait, run `harklight-agent setup` to resume with the same code.
+```sh
+export HARKLIGHT_ACCOUNT=agents
+```
+
+If Tightbeam also runs on this computer, it has its own Harklight folders and connection.
+Don't reuse them for your own agents.
+
+In **Connections**, choose **Review exact request**, match the displayed code, check the
+**Connection name** and approve the connection. Several agents can share the connection;
+each agent picks its own sender name on its messages. Answer the test question on your phone to finish.
+
+If you interrupt the approval wait, run `harklight-agent --account agents setup` to resume
+with the same code.
 Once connected, the same command shows the Server, account and device and refreshes the
 installed skill. Run setup yourself when you want to install or refresh the
-skill. Setup also accepts an invitation file and an optional
-`--label "Connection name"`, which prefills the name shown when you approve.
+skill. Setup also accepts an invitation file.
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
@@ -189,9 +200,9 @@ conversation must stay open in `agy`.
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
 such as Claude Desktop and Cursor as a local MCP server over stdio. It works with a
-self-hosted Server or Hosted, and needs no new process on the Server. Run
-`harklight-agent setup` on the computer first; the MCP server uses that connection,
-so its messages show the same connection name.
+self-hosted Server or Hosted, and needs no new process on the Server. Set up your
+`agents` connection first, as in the quick start. Desktop apps don't read your shell
+profile, so the entry names the account itself; its messages show that connection's name.
 
 Each tool runs the matching `harklight-agent` command with the same identity, state
 directory and journal, so behaviour, refusals and `op_id` retries are the CLI's own.
@@ -211,7 +222,7 @@ Desktop apps don't read your shell's `PATH`, so use the full path that
   "mcpServers": {
     "harklight": {
       "command": "/opt/homebrew/bin/harklight-agent",
-      "args": ["mcp"]
+      "args": ["--account", "agents", "mcp"]
     }
   }
 }
@@ -219,9 +230,11 @@ Desktop apps don't read your shell's `PATH`, so use the full path that
 
 Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. One entry reaches
 every account on the computer: each tool takes an optional `account` argument naming
-one from `harklight-agent accounts`, and uses the first connection without it. If setup used
+one from `harklight-agent accounts`, and uses the entry's own account (`agents` here)
+without it. If setup used
 a non-default identity or state directory, add them to the entry with `env`, for example
 `"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
+Don't point your own agents' entry at Tightbeam's Harklight folders.
 Restart the desktop app after changing its configuration.
 
 Desktop agents aren't woken when a reply arrives. While the agent is running, it waits by

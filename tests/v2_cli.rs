@@ -3912,7 +3912,18 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         .arg("setup")
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Left the Harklight skill"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Left the Harklight skill"));
+    assert!(
+        stdout.contains("This connection belongs to the system that uses"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("setup --account agents --label 'My agents on <computer>'"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Account name:"), "{stdout}");
+    assert!(!stdout.contains("mcpServers"), "{stdout}");
     assert_eq!(device(output), "fixture");
     assert_eq!(
         fs::read_to_string(&custom).unwrap(),
@@ -4075,6 +4086,24 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("already set up"));
     assert_eq!(directory_snapshot(&account), before);
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn commands_with_only_named_accounts_say_how_to_choose_one() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
+    let fixture = CliFixture::new(&server, identity);
+    named_account(&fixture, "agents", "named");
+    named_account(&fixture, "work", "other");
+
+    let output = home_cli(&fixture.0).arg("messages").output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "There is no default Harklight connection on this computer. Pass --account <name> or set HARKLIGHT_ACCOUNT. Accounts: agents, work."
+        ),
+        "{output:?}"
+    );
     assert!(server.requests().is_empty());
 }
 
