@@ -2076,6 +2076,17 @@ fn parse_snapshot_item(value: &str) -> Result<(String, u64), String> {
     Ok((item_id.to_owned(), revision))
 }
 
+#[cfg(test)]
+mod snapshot_item_tests {
+    #[test]
+    fn the_item_id_ends_at_the_last_colon() {
+        assert_eq!(
+            super::parse_snapshot_item("i:1:4"),
+            Ok(("i:1".to_owned(), 4))
+        );
+    }
+}
+
 fn read_json_file(path: &std::path::Path, name: &str) -> serde_json::Value {
     std::fs::read(path)
         .map_err(|error| format!("could not read {name} JSON: {error}"))

@@ -116,7 +116,8 @@ def run(j):
     note = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "fyi", "--title", j.unique("Note"),
                     "--person-id", people["alice"], "--person-id", people["bob"])["item_id"]
     own = theirs(alice, note)
-    marked = alice.ok("seen", "--item-id", own, "--shared", "--request-revision", "1")
+    agent.ok("revise", "--item-id", note, "--shared", "--base-revision", "1", "--title", j.unique("Note again"))
+    marked = alice.ok("seen", "--item-id", own, "--shared", "--request-revision", "2")
     j.equal(marked["kind"], "committed", "a person marks a shared FYI Seen")
     j.equal(view(alice, own)["seen"], True, "and sees it as Seen")
 

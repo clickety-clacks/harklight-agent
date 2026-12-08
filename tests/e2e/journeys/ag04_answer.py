@@ -142,8 +142,10 @@ def run(j):
     j.listen_until(agent, lambda l: l["data"]["item_id"] == fyi[0].item and l["data"]["seen"],
                    "Seen", "--session", fyi[0].session, "--ack2")
     j.equal(j.item(phone, fyi[0].item)["seen"], True, "Seen marks the FYI and the agent hears it")
-    done = phone.ok("bulk-seen", "--item", f"{fyi[1].item}:1", "--item", f"{fyi[2].item}:1")
-    j.equal(done["kind"], "committed", "bulk Seen commits")
+    agent.ok("revise", "--item-id", fyi[2].item, "--base-revision", "1", "--title", fyi[2].title + " v2")
+    done = phone.ok("bulk-seen", "--item", f"{fyi[1].item}:1", "--item", f"{fyi[2].item}:2")
+    j.equal([r["outcome"] for r in done["response"]["results"]], ["marked", "marked"],
+            "bulk Seen marks each FYI at the revision named for it")
     j.equal([j.item(phone, f.item)["terminal"]["answer"] for f in fyi[1:]], [{"kind": "seen"}] * 2,
             "bulk Seen settles each FYI in the snapshot as Seen")
 
@@ -156,7 +158,8 @@ def run(j):
 
     progress = agent.ok("send", "--session", session, "--sender-id", j.sender(), "--type", "progress",
                         "--title", j.unique("Job"), "--progress", "50", "--progress-stage", "run")
-    phone.ok("dismiss", "--item-id", progress["item_id"], "--request-revision", "1")
+    agent.ok("progress", "--session", session, "--request", progress["item_id"], "--percent", "60", "--stage", "run")
+    phone.ok("dismiss", "--item-id", progress["item_id"], "--request-revision", "2")
     j.equal(j.item(phone, progress["item_id"]).get("progress_dismissed"), True, "dismiss marks the Progress item dismissed")
     agent.ok("progress", "--session", session, "--request", progress["item_id"], "--percent", "70", "--stage", "run")
     j.check(not j.item(phone, progress["item_id"]).get("progress_dismissed"),
