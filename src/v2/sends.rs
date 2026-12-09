@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    commands::{MessageFieldOptions, build_send_content, read_answer_ui_file, read_named_choices},
+    commands::{
+        MessageFieldOptions, build_send_content, parse_next_update_due, read_answer_ui_file,
+        read_named_choices,
+    },
     files,
     journal::{
         JournalError, JournalStore, OperationLock, OperationRecord, PreparedRequest, PreparedSend,
@@ -31,6 +34,8 @@ pub struct SendInput<'a> {
     pub fields: &'a MessageFieldOptions,
     pub answer_ui: Option<&'a Path>,
     pub choices_json: Option<&'a Path>,
+    /// `--next-update-due WHEN`, as given; sent as `next_update_due_at_ms`.
+    pub next_update_due: Option<&'a str>,
     pub shared: Option<SharedSend<'a>>,
 }
 
@@ -109,6 +114,9 @@ pub fn send(
     if !input.file_ids.is_empty() {
         inputs["file_ids"] = json!(input.file_ids);
     }
+    if let Some(when) = input.next_update_due {
+        inputs["next_update_due"] = when.into();
+    }
     if let Some(shared) = &input.shared {
         if shared.decider == Some("")
             || !input.supersedes.is_empty()
@@ -153,7 +161,8 @@ pub fn send(
             .filter(|id| !id.is_nil())
             .ok_or_else(|| WriteFailure::local("--session must be a UUID or new"))?,
     };
-    let content = build_send_content(input.title, input.body, input.choices, &fields, now_ms())
+    let now = now_ms();
+    let content = build_send_content(input.title, input.body, input.choices, &fields, now)
         .map_err(|error| WriteFailure::local(error.message))?;
     client.report_reply_deprecation(fields.reply, &content["answer_ui"]);
     let mut body = json!({"sender":input.sender,"message":content});
@@ -171,6 +180,11 @@ pub fn send(
             body[field] = value.clone();
         }
     }
+    if let Some(when) = input.next_update_due {
+        body["next_update_due_at_ms"] = parse_next_update_due(when, now)
+            .map_err(WriteFailure::local_refusal)?
+            .into();
+    }
     writes::check_new_alarm(
         client,
         "send",
@@ -178,6 +192,7 @@ pub fn send(
         &body["message"],
         body.get("recipients").is_some(),
     )?;
+    writes::check_next_update_due(client, "send", key, &body)?;
     if body["recipients"]["kind"] == "group" {
         let capabilities = client
             .capabilities()
@@ -266,7 +281,7 @@ pub(super) fn prepared_metadata(prepared: &PreparedSend) -> Value {
         "supersedes_local":prepared.inputs["supersedes_local"],
         "files":prepared.files,
     });
-    for field in ["recipients", "answer_policy"] {
+    for field in ["recipients", "answer_policy", "next_update_due_at_ms"] {
         if let Some(value) = prepared.request.get(field) {
             metadata[field] = value.clone();
         }
@@ -439,6 +454,7 @@ mod tests {
                 },
                 answer_ui: None,
                 choices_json: Some(&choices_json),
+                next_update_due: None,
                 shared: Some(SharedSend {
                     recipients: Recipients::People {
                         people: &people,
@@ -529,6 +545,7 @@ mod tests {
             },
             answer_ui: None,
             choices_json: None,
+            next_update_due: None,
             shared: None,
         };
         use crate::test_tls::FixtureResponse;
@@ -656,6 +673,7 @@ mod tests {
             fields: &fields,
             answer_ui: None,
             choices_json: None,
+            next_update_due: None,
             shared: None,
         };
         let first = SlowServer::sequence(Vec::new());

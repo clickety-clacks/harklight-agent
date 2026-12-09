@@ -23,7 +23,8 @@ messages. Answer the test question on your phone to finish.
 If you interrupt the approval wait, run `harklight-agent setup` to resume with the same code.
 Once connected, the same command shows the Server, account and device and refreshes the
 installed skill. Run setup yourself when you want to install or refresh the
-skill. Setup also accepts an invitation file and an optional
+skill. After an upgrade, the first `harklight-agent` command refreshes the skill
+setup installed (see [Upgrading](#upgrading-while-agents-are-running)). Setup also accepts an invitation file and an optional
 `--label "Connection name"`, which prefills the name shown when you approve.
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
@@ -62,7 +63,8 @@ Agents use one `harklight` skill and one `harklight` MCP entry for every account
   each is for listed in its description. Without it (or with an empty one), tools use
   the MCP server's own connection.
 - Setup installs the skill and refreshes it when setup installed it before. It leaves
-  any other skill named `harklight` unchanged and says so.
+  any other skill named `harklight` unchanged and says so. The first command after an
+  upgrade refreshes the skill setup installed in the same way.
 
 `harklight-agent setup` with no arguments shows the connection, lists the accounts
 and refreshes the skill.
@@ -262,6 +264,20 @@ new binary over the installed file: Linux refuses while it is running, and on ma
 overwriting a running signed binary in place is unsafe. Identities, journals and
 `HARKLIGHT_*` settings carry over unchanged.
 
+Upgrades refresh the installed skill automatically, whichever way you installed the
+new version. The first time a newer version runs any command, it refreshes the Harklight
+skill that setup installed for Claude Code and Codex
+(`~/.claude/skills/harklight/SKILL.md` and `~/.agents/skills/harklight/SKILL.md`), as
+`harklight-agent setup` does. It leaves a skill that setup did not install, and every
+other skill, exactly as it is, and it does not add a skill that isn't there. The
+refresh prints nothing when it works. If it can't write the skill, the command still
+runs, prints why on stderr, and the next command tries again. To refresh by hand, run
+`harklight-agent setup` with no arguments. The Agent records the version it refreshed
+for in `skill-version` in its state directory (`~/.local/state/harklight-agent` on
+Linux, or `$XDG_STATE_HOME/harklight-agent`; `~/Library/Application Support/Harklight/Agent`
+on macOS). An older copy on the same computer, or a version you downgrade to, leaves the
+newer version's skill in place until you run `harklight-agent setup` by hand.
+
 Don't run Agent 0.2.6 or older on an identity whose journal a newer Agent created:
 the older Agent starts a separate journal, so operations saved in the newer journal
 can't be retried from it.
@@ -430,6 +446,21 @@ operation journal.
   invocations remain accepted. For compatibility with older Servers, this
   version still sends the legacy wire encoding; it does not rely on a
   `/v2/me` feature advertisement or send an unadvertised new wire kind.
+- Add `--next-update-due WHEN` to a Progress `send` or to `progress` to say
+  when you expect to send the next update. WHEN is an RFC 3339 time or a
+  duration from now such as `45m`, `6h` or `2d`. If you omit it, Harklight
+  assumes one day; each update sets it afresh. When it passes with no update
+  and the bar is below 100%, Harklight reminds you: at most two reminders, 24
+  hours apart, never sooner than 30 minutes after an update. A reminder is an
+  advisory with `advisory_type: "progress_update_due"` (with `reminder`,
+  `due_at_ms`, `percent` and `text`) on the change feed and in the sent
+  message's `advisories`; acknowledge it with `advisory-ack` like any other
+  advisory. Sent-message reads carry `next_update_due_at_ms` and
+  `progress_updated_at_ms`. The option needs a Server that advertises
+  `features.progress_reminders`; on other Servers it results in `unsupported`
+  (exit 5) and nothing is sent. Without the option nothing changes. The MCP
+  `send` and `progress` tools pass a `next_update_due` argument through as
+  this option.
 - `retract --item-id ID` or `retract --message-id ID` retracts an open account
   message. If the message ID matches several items, use the intended item ID.
 - `lifecycle --item-id ID --action ACTION`,
@@ -491,6 +522,9 @@ connection that setup has the owner approve.
 `read --session UUID` catches up once for one session.
 `listen --follow --session UUID` continues as changes arrive.
 `listen --next --session UUID` exits after durable changes arrive.
+A live-update kind this version does not know is skipped, not fatal: the
+position moves past it, `listen` keeps going, and one stderr line names the
+kind and advises upgrading `harklight-agent`. Nothing new appears on stdout.
 `listen --follow` reconnects after connection or TLS failures, unexpected
 responses, and feed `internal_error`. It resumes from its last completed
 position, waits up to 25 seconds between attempts, and reports failures and
@@ -647,7 +681,10 @@ advisory delivery.
 
 Before preparing a send, run `harklight-agent capabilities --local`. This
 reads no identity, contacts no Server and opens no journal. A supporting CLI
-prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy"}`.
+prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-09"}`.
+`api_version` is the dated Harklight API version this CLI sends in the
+`Harklight-Api-Version` header on every request; set `HARKLIGHT_API_VERSION`
+to override it. `capabilities` adds the Server's `api` block when it sends one.
 An older CLI rejects `--local`; treat that as an unavailable local feature
 and use the legacy `send --progress ...` argv before preparing anything.
 The default `capabilities` command still queries the Server.
@@ -660,7 +697,8 @@ and optional `--kind blocker|success`. Omit `--reply`. Execute with
 --request ITEM --percent N --stage STAGE`.
 
 This CLI always uses the legacy Progress wire encoding and does not send
-`Harklight-Features: progress_kind` or query `/v2/me` for Progress. Older
+`Harklight-Features: progress_kind` or query `/v2/me` for Progress, except
+to check `features.progress_reminders` when `--next-update-due` is given. Older
 Servers work unchanged; supporting Servers normalize the message internally.
 No send-and-fallback sequence or second operation is needed. New and legacy
 argv normalize to identical saved request content, so repeating prepare with

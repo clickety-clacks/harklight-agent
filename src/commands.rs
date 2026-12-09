@@ -782,6 +782,35 @@ fn validate_typed_answer_ui(
     }
 }
 
+/// `--next-update-due WHEN`: an RFC 3339 time, or a duration from `now_ms` such
+/// as `45m`, `6h` or `2d`. Returns `next_update_due_at_ms`.
+pub fn parse_next_update_due(value: &str, now_ms: u64) -> Result<u64, String> {
+    let invalid = || {
+        format!(
+            "--next-update-due must be an RFC 3339 time or a duration such as 45m, 6h or 2d; got {value:?}"
+        )
+    };
+    if let Some(at) = parse_rfc3339_ms(value) {
+        return u64::try_from(at).map_err(|_| invalid());
+    }
+    let unit_ms: u64 = match value.as_bytes().last() {
+        Some(b'm') => 60_000,
+        Some(b'h') => 3_600_000,
+        Some(b'd') => 86_400_000,
+        _ => return Err(invalid()),
+    };
+    let count = &value[..value.len() - 1];
+    if count.is_empty() || !count.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    count
+        .parse::<u64>()
+        .ok()
+        .and_then(|count| count.checked_mul(unit_ms))
+        .and_then(|span| span.checked_add(now_ms))
+        .ok_or_else(invalid)
+}
+
 fn parse_rfc3339_ms(value: &str) -> Option<i64> {
     let value = value.as_bytes();
     if value.len() < 20 || value.get(10).copied()? != b'T' && value.get(10).copied()? != b't' {
@@ -1361,6 +1390,22 @@ mod tests {
         assert!(parse_rfc3339_ms("2026-02-29T00:00:00Z").is_none());
         assert!(parse_rfc3339_ms("2026-10-30T15:00:00+24:00").is_none());
         assert!(parse_rfc3339_ms("tomorrow").is_none());
+    }
+
+    #[test]
+    fn next_update_due_takes_a_time_or_a_duration_from_now() {
+        let now = 1_796_800_000_000;
+        for (value, expected) in [
+            ("45m", now + 45 * 60_000),
+            ("6h", now + 6 * 3_600_000),
+            ("2d", now + 2 * 86_400_000),
+            ("2026-12-10T09:33:20Z", 1_796_895_200_000),
+        ] {
+            assert_eq!(parse_next_update_due(value, now), Ok(expected), "{value}");
+        }
+        for value in ["", "m", "6", "6w", "-1h", "1.5h", "tomorrow", " 6h"] {
+            assert!(parse_next_update_due(value, now).is_err(), "{value}");
+        }
     }
 
     #[test]
