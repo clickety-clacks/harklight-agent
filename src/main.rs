@@ -943,8 +943,14 @@ impl From<ResultStatus> for &'static str {
 fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    // A program that runs this Agent with its own identity or state directory
+    // (Tightbeam, for example) brings its own copy; that copy must leave the
+    // person's skills and their skill-version record alone.
+    let embedded = ["identity_dir", "state_dir"]
+        .iter()
+        .any(|id| matches.value_source(id).is_some());
     selection::select(&mut cli, &matches);
-    if !matches!(cli.command, Command::Setup { .. }) {
+    if !embedded && !matches!(cli.command, Command::Setup { .. }) {
         setup::refresh_after_upgrade();
     }
     if let Command::Setup {

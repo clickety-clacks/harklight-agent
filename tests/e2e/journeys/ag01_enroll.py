@@ -230,6 +230,19 @@ def refresh_after_upgrade(j):
     j.equal(new.run("setup").code, 0, "setup by hand succeeds")
     j.equal(read_bytes(claude_skill), after, "and installs this copy's skill")
 
+    # A program that bundles its own copy (Tightbeam does) runs it with its own
+    # identity and state directories. That copy leaves the person's skills and
+    # skill-version record alone.
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    with open(version_file, "w") as f:
+        f.write("0.0.1")
+    bundled = j.agent("bundled").with_env(HARKLIGHT_AGENT_STATE_DIR=j.path("bundled-state"))
+    ran = bundled.run("journal-id")
+    j.equal((ran.code, ran.err), (0, ""), "a bundled copy's command runs quietly")
+    j.equal(read_bytes(claude_skill), before, "a bundled copy leaves the person's skill alone")
+    j.equal(read_bytes(version_file), b"0.0.1", "and the person's skill-version record")
+
 
 JOURNEYS = [Journey("AG-01 set up and enrol", ["enroll"], run),
             Journey("AG-01b skill refresh after an upgrade", ["enroll"], refresh_after_upgrade)]
