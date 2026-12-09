@@ -201,7 +201,7 @@ per group, in group order: `{"id": "day", "answer": {"kind": "choice", "id",
 The raw `terminal.answer` is an object keyed by group id. A person who cannot
 show the groups may instead write one reply to the whole message, which arrives
 as an ordinary `reply`. If a grouped send is refused with reason
-`choice_groups_unsupported`, a device or browser the person uses, or the Server,
+`grouped_choices_unsupported`, a device or browser the person uses, or the Server,
 cannot show grouped questions: send each question as its own request message
 with its own choices. Sending the groups again is refused the same way.
 

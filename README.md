@@ -380,7 +380,7 @@ may also be `{id, label}` objects. Harklight adds Other to every group, and the
 person answers every group before submitting. The answer is `terminal.outcome`
 of kind `groups`, one entry per group in group order, each a `choice` (with any
 `note`) or a `reply`; `terminal.answer` is an object keyed by group id. If the
-send is refused with reason `choice_groups_unsupported` (a device or browser the
+send is refused with reason `grouped_choices_unsupported` (a device or browser the
 person uses, or the Server, cannot show grouped questions), send each question as
 its own request message.
 

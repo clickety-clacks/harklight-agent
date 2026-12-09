@@ -43,7 +43,7 @@
           "choice_groups": {
             "type": "array",
             "minItems": 1,
-            "description": "Several related questions in one request (--choice-groups-json), type request; use instead of choices. Each group has an id, a question and its choices (labels or {id, label}); Harklight adds Other to every group. The person answers every group before submitting; the answer is terminal.outcome kind groups with one entry per group. If refused with reason choice_groups_unsupported, send each question as its own request.",
+            "description": "Several related questions in one request (--choice-groups-json), type request; use instead of choices. Each group has an id, a question and its choices (labels or {id, label}); Harklight adds Other to every group. The person answers every group before submitting; the answer is terminal.outcome kind groups with one entry per group. If refused with reason grouped_choices_unsupported, send each question as its own request.",
             "items": {
               "type": "object",
               "required": [
@@ -544,7 +544,7 @@
           "choice_groups": {
             "type": "array",
             "minItems": 1,
-            "description": "Replace the answer controls with grouped questions (--choice-groups-json): each group an id, a question and its choices; Harklight adds Other to every group. Leave it out to keep a grouped request's groups. If refused with reason choice_groups_unsupported, send each question as its own request.",
+            "description": "Replace the answer controls with grouped questions (--choice-groups-json): each group an id, a question and its choices; Harklight adds Other to every group. Leave it out to keep a grouped request's groups. If refused with reason grouped_choices_unsupported, send each question as its own request.",
             "items": {
               "type": "object",
               "required": [

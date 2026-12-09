@@ -10,7 +10,7 @@ GROUPS = [
     {"id": "place", "question": "Where?",
      "choices": [{"id": "office", "label": "Office"}, {"id": "park", "label": "Park"}]},
 ]
-SPLIT = "choice_groups_unsupported"
+SPLIT = "grouped_choices_unsupported"
 
 
 def run(j):
@@ -21,10 +21,10 @@ def run(j):
     if not supported:
         # A Server without grouped questions would store them without checking the
         # person's devices, so the Agent refuses and says to split the questions.
-        refused = agent.refused("send", "--session", "new", "--sender-id", j.sender(), "--type", "request",
+        refused = agent.exits(5, "send", "--session", "new", "--sender-id", j.sender(), "--type", "request",
                                 "--title", j.unique("Grouped"), "--choice-groups-json", groups)
         j.equal((refused.json["error"], refused.json["field"], refused.json["reason"]),
-                ("invalid_field", "answer_ui", SPLIT), "a grouped send to an older Server is refused")
+                ("unsupported", "answer_ui", SPLIT), "a grouped send to an older Server is refused")
         j.check("own request message" in refused.err, "the refusal tells the agent to split its questions")
         mcp = Session(j, j.agent(name="mcp-agent"), "mcp")
         mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},

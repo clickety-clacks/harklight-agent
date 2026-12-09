@@ -349,7 +349,7 @@ pub(super) fn check_choice_groups(
     }
     Err(WriteFailure::from_saved_refusal(json!({
         "kind":"refused","operation":operation,"op_id":key,"status":400,
-        "error":"invalid_field","field":"answer_ui","reason":"choice_groups_unsupported",
+        "error":"unsupported","field":"answer_ui","reason":"grouped_choices_unsupported",
         "message":crate::commands::CHOICE_GROUPS_SPLIT_MESSAGE,
     })))
 }

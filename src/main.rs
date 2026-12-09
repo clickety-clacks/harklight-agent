@@ -154,7 +154,7 @@ enum Command {
         /// {"id", "label"} objects. Harklight adds Other to every group. The person
         /// answers every group before submitting; the answer has one entry per group
         /// (terminal.outcome kind "groups"). If the send is refused with reason
-        /// choice_groups_unsupported, send each question as its own request message.
+        /// grouped_choices_unsupported, send each question as its own request message.
         #[arg(long, value_name = "PATH", conflicts_with_all = [
             "choices", "choices_json", "answer_ui_file", "reply", "default_choice", "default_at", "choice_styles"
         ])]
@@ -597,7 +597,7 @@ enum Command {
         /// {"id", "label"} objects. Harklight adds Other to every group. The person
         /// answers every group before submitting; the answer has one entry per group
         /// (terminal.outcome kind "groups"). If the send is refused with reason
-        /// choice_groups_unsupported, send each question as its own request message.
+        /// grouped_choices_unsupported, send each question as its own request message.
         #[arg(long, value_name = "PATH", conflicts_with_all = [
             "choices", "choices_json", "clear_choices", "reply", "default_choice", "default_at", "choice_styles"
         ])]
