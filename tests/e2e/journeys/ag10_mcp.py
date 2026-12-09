@@ -213,6 +213,15 @@ def run(j):
     mcp.ok("revise", item_id=whole, base_revision=1, message={"title": "Replaced whole", "body": "all of it", "created_at": 1})
     replaced = phone.ok("item_get", item_id=whole)["item"]["message"]
     j.equal((replaced["title"], replaced.get("body")), ("Replaced whole", "all of it"), "revise takes a whole message")
+    old = mcp.ok("message_get", item_id=whole, revision=1)
+    j.check("Whole " in json.dumps(old) and "Replaced whole" not in json.dumps(old), "message_get reads an old revision")
+
+    # The identical call with the same op_id is a retry, also with inline files.
+    filed = {"title": j.unique("Filed"), "type": "fyi", "session": "new", "op_id": str(uuid.uuid4()),
+             "files": [{"name": "note.txt", "content_base64": b64(b"hello")}]}
+    one, two = send(**filed), send(**filed)
+    j.equal((two["item_id"], two["session"]), (one["item_id"], one["session"]),
+            "repeating a send with files returns the same message")
 
     custom = send(title=j.unique("Screen"), type="request", session="new", answer_ui=json.loads(json.dumps(SCREEN)),
                   files=[{"name": "cover.png", "content_base64": b64(PNG)}])

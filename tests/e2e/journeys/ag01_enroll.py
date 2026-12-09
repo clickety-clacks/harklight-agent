@@ -50,7 +50,11 @@ def run(j):
 
     # Local capabilities need no identity, no Server and no journal.
     local = computer.ok("capabilities", "--local")
-    j.equal(local["cli_features"]["progress_kind"], True, "capabilities --local reports CLI features without a Server")
+    j.equal((local["cli_features"]["progress_kind"], local["progress_wire"]), (True, "legacy"),
+            "capabilities --local reports CLI features without a Server")
+    unused = j.path("no-identity")
+    computer.ok("--identity-dir", unused, "capabilities", "--local")
+    j.check(not os.path.exists(unused), "and creates no identity")
 
     # An invalid invitation is refused before anything is created.
     short = computer.run("setup", "https://example.test/join#short")
