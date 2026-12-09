@@ -265,7 +265,7 @@ overwriting a running signed binary in place is unsafe. Identities, journals and
 `HARKLIGHT_*` settings carry over unchanged.
 
 Upgrades refresh the installed skill automatically, whichever way you installed the
-new version. The first time a new version runs any command, it refreshes the Harklight
+new version. The first time a newer version runs any command, it refreshes the Harklight
 skill that setup installed for Claude Code and Codex
 (`~/.claude/skills/harklight/SKILL.md` and `~/.agents/skills/harklight/SKILL.md`), as
 `harklight-agent setup` does. It leaves a skill that setup did not install, and every
@@ -275,7 +275,8 @@ runs, prints why on stderr, and the next command tries again. To refresh by hand
 `harklight-agent setup` with no arguments. The Agent records the version it refreshed
 for in `skill-version` in its state directory (`~/.local/state/harklight-agent` on
 Linux, or `$XDG_STATE_HOME/harklight-agent`; `~/Library/Application Support/Harklight/Agent`
-on macOS).
+on macOS). An older copy on the same computer, or a version you downgrade to, leaves the
+newer version's skill in place until you run `harklight-agent setup` by hand.
 
 Don't run Agent 0.2.6 or older on an identity whose journal a newer Agent created:
 the older Agent starts a separate journal, so operations saved in the newer journal

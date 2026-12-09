@@ -216,6 +216,19 @@ def refresh_after_upgrade(j):
     j.equal((retried.code, retried.err), (0, ""), "the next command refreshes it quietly")
     j.equal(read_bytes(claude_skill), after, "with the new version's text")
 
+    # An older copy on the same computer runs after a newer one: it leaves the newer
+    # copy's skill and record alone, until setup is run by hand.
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    with open(version_file, "w") as f:
+        f.write("999.0.0")
+    older = new.run("journal-id")
+    j.equal((older.code, older.err), (0, ""), "an older copy's command runs quietly")
+    j.equal(read_bytes(claude_skill), before, "an older copy leaves a newer copy's skill alone")
+    j.equal(read_bytes(version_file), b"999.0.0", "and the newer copy's record")
+    j.equal(new.run("setup").code, 0, "setup by hand succeeds")
+    j.equal(read_bytes(claude_skill), after, "and installs this copy's skill")
+
 
 JOURNEYS = [Journey("AG-01 set up and enrol", ["enroll"], run),
             Journey("AG-01b skill refresh after an upgrade", ["enroll"], refresh_after_upgrade)]

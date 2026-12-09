@@ -457,12 +457,22 @@ fn record_skill_version() -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// The first time a new version runs, refresh the skills setup installed, as
-/// `harklight-agent setup` does. A failure is reported on stderr and the
-/// command continues; the next run tries again.
+/// The release numbers of a version such as `0.2.19`; `None` when it is not one.
+fn release(version: &str) -> Option<Vec<u64>> {
+    let core = version.trim().split(['-', '+']).next()?;
+    core.split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// The first time a newer version runs, refresh the skills setup installed, as
+/// `harklight-agent setup` does, and record that version. An older copy on the
+/// same computer leaves the skill and the record alone. A failure is reported
+/// on stderr and the command continues; the next run tries again.
 pub(super) fn refresh_after_upgrade() {
-    let recorded = skill_version_file().map(|path| fs::read_to_string(path).ok());
-    if matches!(&recorded, Ok(Some(version)) if version == VERSION) {
+    let recorded = skill_version_file()
+        .ok()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|version| release(&version));
+    if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
         return;
     }
     if install_skill(true)
