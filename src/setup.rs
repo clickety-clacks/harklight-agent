@@ -584,6 +584,7 @@ fn send_test_question(
             },
             answer_ui: None,
             choices_json: None,
+            next_update_due: None,
             shared: None,
         },
         None,

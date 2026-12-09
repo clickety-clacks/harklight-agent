@@ -171,6 +171,14 @@ enum Command {
             help = "Note for this Progress report"
         )]
         progress_note: Option<String>,
+        #[arg(
+            long,
+            value_name = "WHEN",
+            requires = "progress",
+            value_parser = next_update_due,
+            help = "When you expect to send the next Progress update: an RFC 3339 time or a duration from now such as 45m, 6h or 2d. If omitted, Harklight assumes one day. When it passes with no update and the bar is below 100%, Harklight reminds you (at most two reminders 24 hours apart, never sooner than 30 minutes after an update). Needs a Server that advertises progress_reminders"
+        )]
+        next_update_due: Option<String>,
         /// Address this person ID in the shared request. Repeat to reach several people.
         #[arg(long = "person-id", conflicts_with_all = ["supersedes", "supersedes_local"])]
         people: Vec<String>,
@@ -192,7 +200,7 @@ enum Command {
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
             "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
-            "answer_ui_file", "progress", "progress_stage", "progress_note",
+            "answer_ui_file", "progress", "progress_stage", "progress_note", "next_update_due",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json"
         ])]
         execute: bool,
@@ -217,6 +225,13 @@ enum Command {
         stage: String,
         #[arg(long, value_name = "TEXT")]
         note: Option<String>,
+        #[arg(
+            long,
+            value_name = "WHEN",
+            value_parser = next_update_due,
+            help = "When you expect to send the next Progress update: an RFC 3339 time or a duration from now such as 45m, 6h or 2d. If omitted, Harklight assumes one day. When it passes with no update and the bar is below 100%, Harklight reminds you (at most two reminders 24 hours apart, never sooner than 30 minutes after an update). Needs a Server that advertises progress_reminders. Each update sets it afresh"
+        )]
+        next_update_due: Option<String>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -1659,6 +1674,7 @@ fn run_device_write(cli: &Cli) {
             progress,
             progress_stage,
             progress_note,
+            next_update_due,
             prepare,
             op_id,
             people,
@@ -1707,6 +1723,7 @@ fn run_device_write(cli: &Cli) {
                     fields: &fields,
                     answer_ui: answer_ui_file.as_deref(),
                     choices_json: choices_json.as_deref(),
+                    next_update_due: next_update_due.as_deref(),
                     shared: if let Some(id) = group_id {
                         Some(sends::Recipients::GroupId(id))
                     } else if let Some(name) = group_name {
@@ -1785,6 +1802,7 @@ fn run_device_write(cli: &Cli) {
                     in_reply_to: in_reply_to.as_deref(),
                     operation: "revise",
                     session: None,
+                    next_update_due_at_ms: None,
                 },
                 *op_id,
             )
@@ -1854,6 +1872,7 @@ fn run_device_write(cli: &Cli) {
             percent,
             stage,
             note,
+            next_update_due,
             op_id,
         } => mutations::progress(
             &client,
@@ -1865,6 +1884,7 @@ fn run_device_write(cli: &Cli) {
                 stage: stage.clone(),
                 note: note.clone(),
             },
+            next_update_due.as_deref(),
             *op_id,
         ),
         Command::Retract {
@@ -2151,4 +2171,9 @@ fn write_failure(error: writes::WriteFailure) -> ! {
 fn fail(message: String, exit_code: i32) -> ! {
     eprintln!("{message}");
     std::process::exit(exit_code);
+}
+
+/// Checks `--next-update-due WHEN`; the time is computed when the request is built.
+fn next_update_due(value: &str) -> Result<String, String> {
+    commands::parse_next_update_due(value, 0).map(|_| value.to_owned())
 }
