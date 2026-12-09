@@ -109,6 +109,7 @@ def main():
     }, selected)
 
     suite = harness.Suite(stack_path, os.path.abspath(tool), agent, out)
+    skipped = []
     for item, row in zip(selected, report.data["operations"]):
         started = time.monotonic()
         context = harness.Journey(suite, item.id)
@@ -116,7 +117,9 @@ def main():
             item.run(context)
             row.update(status="pass", detail="")
         except journeys.DoesNotApply as reason:
-            row.update(status="does_not_apply", detail=str(reason))
+            # Written as not_run until the final rewrite drops it into the note.
+            row.update(status="not_run", detail=str(reason))
+            skipped.append(row)
         except journeys.NotRun as reason:
             row.update(status="not_run", detail=str(reason))
         except Exception as error:  # a journey's failure never stops the others
@@ -133,9 +136,8 @@ def main():
     report.data["servers"] = server_rows(suite.stack())  # including those journeys added
     # Journeys for a feature the Server under test predates leave the result and
     # are named in its note (contract C2), so they neither pass nor fail the leg.
-    skipped = [r for r in report.data["operations"] if r["status"] == "does_not_apply"]
     if skipped:
-        report.data["operations"] = [r for r in report.data["operations"] if r["status"] != "does_not_apply"]
+        report.data["operations"] = [r for r in report.data["operations"] if not any(r is s for s in skipped)]
         report.data["note"] = "Left out because the Server under test predates the feature: " + "; ".join(
             f"{r['name'].split()[0]} ({r['detail']})" for r in skipped)
     report.data["finished_at"] = now()
