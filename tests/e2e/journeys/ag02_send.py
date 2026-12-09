@@ -136,6 +136,42 @@ def run(j):
     j.equal((foreign["view"], foreign["item"]["item_id"], foreign["item"]["message"]["title"]),
             ("account", request.item, request.title), "another connection of the account reads it as an account view")
 
+    # Entries belong to the sender's own connection.
+    status, _ = j.device_request(other, "GET", f"/v2/agent/messages/{written.item}/entries")
+    j.equal(status, 404, "another connection cannot read the sender's entries")
+
+    # A choice screen with no illustrations member is stored with an empty list.
+    screen = {
+        "schema": "attention-client.ui/1", "requires": ["scene/1", "result/1", "response/1"],
+        "inputs": [{"kind": "response", "id": "pick", "label": "Pick a time", "actions": [
+            {"id": i, "label": i.title(), "kind": "value", "value": i} for i in ("morning", "afternoon")]}],
+        "open": {"kind": "stack", "axis": "vertical", "children": [
+            {"kind": "text", "text": "When should we start?", "style": "title"},
+            {"kind": "input", "id": "pick", "layout": "cards"}]},
+        "resolved": {"kind": "text", "text": "Answer recorded", "style": "body"},
+        "submission": {"label": "Send", "result": {
+            "kind": "object", "members": [{"name": "pick", "value": {"kind": "input", "id": "pick"}}]}}}
+    walk = j.send(agent, "--answer-ui", j.path("screen.json", json.dumps(screen)), sender=j.sender())
+    stored = dict(screen, illustrations=[])
+    for what, message in (("the sender", read_back(walk)["message"]), ("the person", seen_by_person(walk))):
+        j.equal((message["answer_ui"], "answer_ui_unavailable" in message), (stored, False),
+                f"{what} reads the screen with an empty illustrations list")
+
+    # A list page token belongs to the connection and filters that made it.
+    bulk = j.sender()
+    many = j.send(agent, "--reply", sender=bulk)
+    ids = [many.item] + [j.send(agent, "--reply", sender=bulk, session=many.session).item for _ in range(50)]
+    first = agent.ok("messages", "--session", many.session)
+    j.equal([m["item_id"] for m in first["messages"]], ids[:0:-1], "a page holds the newest fifty")
+    token = first["next_page"]
+    last = agent.ok("messages", "--session", many.session, "--page", token)
+    j.equal(([m["item_id"] for m in last["messages"]], last.get("next_page")), ([many.item], None),
+            "the next page holds the rest")
+    stolen = other.refused("messages", "--session", many.session, "--page", token)
+    unfiltered = agent.refused("messages", "--page", token)
+    j.equal((stolen.json["error"], unfiltered.json["error"]), ("invalid_field", "invalid_field"),
+            "the token works for no other connection or filter")
+
     # Prepare is offline until execute; execute and retry give one message.
     op = str(uuid.uuid4())
     title = j.unique("Prepared")

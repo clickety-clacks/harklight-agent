@@ -138,6 +138,60 @@ def run(j):
     agent.run("discard-uploads", "--file-id", attached)
     j.equal(download(phone, attached, "still.txt")[1], b"beside it", "discarding does not remove an attached file")
 
+    # Two uploads under one name cannot go on one message.
+    twins = [agent.ok("file-upload", "--file", note)["response"]["file_id"] for _ in range(2)]
+    title = j.unique("Twins")
+    refused = agent.refused("send", "--session", "new", "--sender-id", j.sender(), "--type", "fyi", "--title", title,
+                            "--file-id", twins[0], "--file-id", twins[1])
+    j.equal((refused.json["error"], agent.ok("search", "--q", title)["items"]), ("invalid_field", []),
+            "two files of one name are refused and nothing is sent")
+
+    # The agent reports what happened to the person's file, once it has receipted the Chat.
+    shared = j.send(agent, "--reply")
+    posted = phone.ok("person-reply", "--item-id", shared.item, "--text", "attached", "--file", photo)
+    entry = posted["response"]["entry"]
+    turn = ["--item-id", shared.item, "--entry-id", entry["entry_id"]]
+    report = ["file-use", *turn, "--file-id", entry["files"][0]["file_id"]]
+    failed = [*report, "--not-transferred", "--reason", "read interrupted"]
+    j.equal(agent.refused(*failed).json["error"], "not_found", "a file report needs the Chat receipted first")
+    agent.ok("receipt", *turn)
+    first = agent.ok(*failed)["response"]
+    j.equal(first["transfer"], "not_transferred", "a failed transfer is recorded")
+    j.equal(agent.ok(*failed)["response"]["duplicate"], True, "reporting it again is a duplicate")
+    use = agent.ok(*report, "--used")["response"]
+    kept_use = [(u["transfer"], u["use"]) for u in use["entry"]["delivery"]["file_uses"]]
+    j.equal(kept_use, [("not_transferred", "used")], "use is recorded beside the failed transfer")
+    conflict = agent.refused(*report, "--transferred", "--used")
+    j.equal(conflict.json["error"], "already_closed", "a contradicting report is refused")
+
+    # A revision that adds a file while answering Chat shows it everywhere the conversation is read.
+    fixed = j.send(agent, "--reply")
+    asked = phone.ok("person-reply", "--item-id", fixed.item, "--text", "send it")["response"]["entry"]["entry_id"]
+    added = j.path("added.txt", b"revision attachment")
+    done = agent.ok("revise", "--item-id", fixed.item, "--base-revision", "1", "--title", fixed.title,
+                    "--file", added, f"--in-reply-to={asked}")["response"]
+    j.equal([f["name"] for f in done["message"]["files"]], ["added.txt"], "the revision carries the new file")
+    phone.ok("person-reply", "--item-id", fixed.item, "--text", "got it")
+
+    def revision_files(entries):
+        return [[f["name"] for f in e["files"]] for e in entries
+                if e["kind"] == "revision" and e["item_id"] == fixed.item]
+
+    def batch(client, path):
+        status, got = j.device_request(client, "GET", path, headers={"accept": "application/json"})
+        j.equal(status, 200, f"a change batch: {path}")
+        return [c["data"] for c in got["changes"] if c["kind"] == "entry"]
+
+    read = phone.ok("item-get", "--item-id", fixed.item, "--entries")["entries"]["entries"]
+    j.equal(revision_files(read), [["added.txt"]], "the person's entries show it")
+    file_id = next(e for e in read if e["kind"] == "revision")["files"][0]["file_id"]
+    j.equal(download(phone, file_id, "added-copy.txt")[1], b"revision attachment", "and it downloads")
+    j.equal(revision_files(batch(phone, "/v2/changes?after=0")), [["added.txt"]], "the person's changes carry it")
+    j.equal(revision_files(agent.ok("message-entries", "--item-id", fixed.item)["entries"]), [["added.txt"]],
+            "the agent's entries show it")
+    j.equal(revision_files(batch(agent, "/v2/agent/changes?after=0")), [["added.txt"]],
+            "and the agent's changes carry it")
+
     # A Server with an upload size cap refuses one file over it.
     name = j.extra_server("cap", "--env", f"ATTENTION_SERVER_UPLOAD_CAP_BYTES={CAP}")
     capped = j.agent(server=name)

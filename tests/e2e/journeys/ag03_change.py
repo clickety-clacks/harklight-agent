@@ -1,5 +1,6 @@
 """AG-03 Change a sent message: revise, retract, supersede, lifecycle, end session."""
 import json
+import time
 import uuid
 
 from . import Journey
@@ -30,6 +31,12 @@ def run(j):
     j.equal([a["label"] for a in now["message"]["answer_ui"]["actions"]][:1], ["C"], "with the new choices")
     old = agent.ok("message-get", "--item-id", sent.item, "--revision", "1")
     j.check(sent.title in json.dumps(old), "revision 1 can still be read")
+
+    newer = agent.ok("message-get", "--item-id", sent.item, "--revision", "2")["revision"]
+    j.equal((newer["request_revision"], newer["message"]["title"]), (2, title), "so can revision 2, as itself")
+    agent.refused("message-get", "--item-id", sent.item, "--revision", "9")
+    status, _ = j.device_request(j.agent("other"), "GET", f"/v2/agent/messages/{sent.item}/revisions/1")
+    j.equal(status, 404, "another connection cannot read the sender's revisions")
 
     stale = agent.refused("revise", "--item-id", sent.item, "--base-revision", "1", "--title", "stale")
     j.check("revision" in stale.text, "a stale base revision is refused")
@@ -114,6 +121,16 @@ def run(j):
         target = j.send(agent, "--reply", sender=sender)
         agent.ok("lifecycle", "--item-id", target.item, "--action", action)
         j.equal(state(target.item), action, f"lifecycle {action} shows on the person's side")
+
+    # Closing is stamped when it happens, and only once.
+    closing = j.send(agent, "--reply", sender=sender)
+    before = time.time() * 1000
+    agent.ok("lifecycle", "--item-id", closing.item, "--action", "cleared")
+    at = agent.ok("message-get", "--item-id", closing.item)["message"]["terminal"]["at_ms"]
+    j.check(abs(at - before) < 60_000, "lifecycle stamps the time of the transition")
+    again = agent.refused("lifecycle", "--item-id", closing.item, "--action", "expired")
+    j.equal((again.json["error"], state(closing.item)), ("already_closed", "cleared"),
+            "a second transition is refused")
 
     # Supersede, by the item named and by the journal's own operation.
     first = j.send(agent, "--reply", sender=sender)
