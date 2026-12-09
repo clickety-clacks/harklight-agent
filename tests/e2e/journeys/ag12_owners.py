@@ -5,8 +5,10 @@ declares the owners it answers for with --owner and may narrow what it hears
 with --filter-owner. Rows it does not own are observations: never marked
 Delivered, still pending for their owner.
 """
+import hashlib
 import json
 import os
+import subprocess
 
 from harness import Failed, wait_until
 
@@ -357,6 +359,37 @@ def shared(j):
     got = pending(other, *owners(owner))
     j.check(got is not None and got.get("owned") is True,
             "the sender that started the shared conversation owns its Chat on any connection")
+    other.ok("receipt", "--item-id", sent["item_id"], "--shared", "--entry-id", got["data"]["entry_id"])
+
+
+def device_id(client):
+    """A connection's id: the SHA-256 of its certificate's public key."""
+    pem = os.path.join(client.env["HARKLIGHT_IDENTITY_DIR"], "identity.pem")
+    key = subprocess.run(["openssl", "x509", "-in", pem, "-pubkey", "-noout"],
+                         capture_output=True, check=True).stdout
+    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=key,
+                         capture_output=True, check=True).stdout
+    return hashlib.sha256(der).hexdigest()
+
+
+def revoked(j):
+    """A connection removed while a declared baseline is in progress does not wedge that baseline."""
+    first, second, phone = supported(j, j.agent("first")), j.agent("second"), j.device()
+    a = j.sender("a")
+    gone, kept = j.send(first, "--choice", "Yes", sender=a), j.send(second, "--choice", "Yes", sender=a)
+    for sent in (gone, kept):
+        phone.ok("person-reply", "--item-id", sent.item, "--text", "waiting")
+    prepared = second.ok("read", "--all-sessions", "--pending", "--prepare", "--ack2", *owners(a))
+
+    j.fixture("owner", "revoke-device", "--device", device_id(first))
+
+    rows = second.lines("read", "--all-sessions", "--pending", "--resume", prepared["token"], "--ack2", *owners(a))
+    j.equal(rows[-1].get("kind"), "baseline_complete", "the saved baseline still completes")
+    own = next((r for r in rows if chat(kept.item, "waiting")(r)), None)
+    j.check(own is not None and own.get("owned") is True, "the owner's Chat on a current connection is delivered")
+    lost = next((r for r in rows if chat(gone.item, "waiting")(r)), None)
+    j.check(lost is None or lost.get("owned") is False, "the removed connection's Chat is not owned")
+    j.check(delivered(phone, kept.item, "waiting"), "and marked delivered")
 
 
 JOURNEYS = [
@@ -370,4 +403,5 @@ JOURNEYS = [
     Journey("AG-12h listening follows the owner", ["feed"], listening),
     Journey("AG-12i Server rollback and re-upgrade", ["upgrade"], rollback),
     Journey("AG-12j shared conversations on the owner feed", ["feed", "shared-groups"], shared),
+    Journey("AG-12k a connection removed during a declared baseline", ["feed"], revoked),
 ]
