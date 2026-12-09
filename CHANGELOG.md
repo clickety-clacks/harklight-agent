@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.19
 
 - After an upgrade, the first command a newer `harklight-agent` runs refreshes the Harklight
   skill that setup installed, as `harklight-agent setup` with no arguments does,
@@ -29,6 +29,14 @@
   Each declaration keeps its own checkpoint. The MCP `read` and `listen` tools
   take `owner` and `filter_owner` arrays. Requires a Server with owner
   declarations; an older Server results in `unsupported` (exit 5).
+  `--owner` is optional, and most people don't need it: it matters only when
+  several systems share one Harklight connection. Readers without `--owner`,
+  and older Agents, behave exactly as before.
+- Releases are now checked against current Tightbeam and Harklight Server
+  before publication, and the release notes list the versions that passed.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.18
 
