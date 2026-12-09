@@ -1,4 +1,4 @@
-"""AG-14 Progress is never bounced, Clear completed, and Seen versus Acknowledged.
+"""AG-15 Progress is never bounced, Clear completed, and Seen versus Acknowledged.
 
 The Server contract is harklight-server docs/progress-seen.md. Each journey
 starts its own Server with the feature switched on, because it changes the
@@ -112,7 +112,7 @@ def seen_split(j):
 
 
 JOURNEYS = [
-    Journey("AG-14a Progress is never bounced", ["fyi-progress", "focus-priority"], never_bounced),
-    Journey("AG-14b Clear completed", ["fyi-progress", "inbox"], clear_completed),
-    Journey("AG-14c Seen and Acknowledged", ["inbox", "answer", "feed"], seen_split),
+    Journey("AG-15a Progress is never bounced", ["fyi-progress", "focus-priority"], never_bounced),
+    Journey("AG-15b Clear completed", ["fyi-progress", "inbox"], clear_completed),
+    Journey("AG-15c Seen and Acknowledged", ["inbox", "answer", "feed"], seen_split),
 ]
