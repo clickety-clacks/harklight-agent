@@ -2140,3 +2140,5 @@ fn fail(message: String, exit_code: i32) -> ! {
     eprintln!("{message}");
     std::process::exit(exit_code);
 }
+
+// docs-rail test
