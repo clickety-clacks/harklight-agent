@@ -4,7 +4,7 @@ import time
 
 from harness import DEADLINE, Failed
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 
 GROUPS = {"harklight-features": "shared_messages,groups"}
 
@@ -16,7 +16,7 @@ def start(j, label="shared"):
     agent = j.agent(server=name)
     capabilities = agent.ok("capabilities")
     if not (capabilities["shared_messages"] and capabilities["groups"]):
-        raise NotRun(f"Server {j.server(name)['version']} does not offer shared messages and groups")
+        raise DoesNotApply(f"Server {j.server(name)['version']} does not offer shared messages and groups")
     people = {p: j.server(name)["people"][p]["person_id"] for p in ("owner", "alice", "bob")}
     devices = {p: j.device(p, server=name, person=p) for p in ("owner", "alice", "bob")}
     return name, agent, people, devices

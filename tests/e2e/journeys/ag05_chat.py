@@ -3,7 +3,7 @@ import time
 
 from harness import wait_until
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 
 
 def chat_line(item, text):
@@ -180,7 +180,7 @@ def window(j):
     # A short window is a start-up setting, so use another Server.
     name = j.extra_server("chat", "--chat-window-ms", "3000")
     if not j.server(name)["settings_read"].get("ATTENTION_SERVER_CHAT_WINDOW_MS"):
-        raise NotRun(f"Server {j.server(name)['version']} does not read ATTENTION_SERVER_CHAT_WINDOW_MS")
+        raise DoesNotApply(f"Server {j.server(name)['version']} does not read ATTENTION_SERVER_CHAT_WINDOW_MS")
     agent, phone = j.agent(server=name), j.device(server=name)
     short = j.send(agent, "--choice", "Yes")
     phone.ok("answer", "--item-id", short.item, "--request-revision", "1", "--choice", "choice-1")
