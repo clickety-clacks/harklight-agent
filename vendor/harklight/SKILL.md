@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.48"
+version: "0.2.49"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -29,6 +29,8 @@ sees on notifications.
 **Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
 
 **Antigravity:** After a send, run `harklight-agent listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
+
+If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
 
 # Harklight conversation core
 
@@ -178,7 +180,7 @@ harklight-agent send --session new --sender-id "Claude Code" --type request \
 
 The answer is the chosen choice, with an optional note in
 `terminal.outcome.note`, or Other's written text as a `reply` on a Server
-that supports Other. A request needs choices (`--choice` or `--choices-json`)
+that supports Other. A request needs choices (`--choice`, `--choices-json` or `--choice-groups-json`)
 or `--reply`; either is enough. An FYI cannot be combined with choices or
 `--reply`. Repeated `--choice` options submit their exact label as a JSON string.
 For grouped questions, write a JSON file holding an array of groups, each with
