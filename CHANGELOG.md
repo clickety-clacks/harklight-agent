@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased
+
+- Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
+  `choice_groups` argument ask several questions in one request, each with its
+  own question, choices and Other. The answer has one entry per group
+  (`terminal.outcome` kind `groups`). `revise` keeps a grouped request's groups
+  or replaces them with `--choice-groups-json`. On a Server without
+  `features.choice_groups` the send is refused with `unsupported` (exit 5), field `answer_ui`,
+  reason `grouped_choices_unsupported`, the same refusal the Server gives when a
+  device the person uses cannot show groups: send each question as its own
+  request. A Server refusal's `message` is now also the command's error text.
+
 ## 0.2.20
 
 - `listen` and `read` skip a live-update kind this version does not know,

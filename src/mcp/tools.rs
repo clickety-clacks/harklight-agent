@@ -888,6 +888,10 @@ fn choice_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
 /// The fields `send` and `revise` share.
 fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
     choice_options(call, argv)?;
+    if let Some(groups) = call.args.get("choice_groups") {
+        let path = call.scratch.json("choice-groups.json", groups)?;
+        argv.path("--choice-groups-json", &path);
+    }
     let a = &call.args;
     argv.field(a, "body", "--body")
         .field(a, "kind", "--kind")

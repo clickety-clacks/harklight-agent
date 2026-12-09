@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     commands::{
         MessageFieldOptions, build_send_content, parse_next_update_due, read_answer_ui_file,
-        read_named_choices,
+        read_choice_groups, read_named_choices,
     },
     files,
     journal::{
@@ -36,6 +36,8 @@ pub struct SendInput<'a> {
     pub choices_json: Option<&'a Path>,
     /// `--next-update-due WHEN`, as given; sent as `next_update_due_at_ms`.
     pub next_update_due: Option<&'a str>,
+    /// Grouped questions from `--choice-groups-json`.
+    pub choice_groups_json: Option<&'a Path>,
     pub shared: Option<SharedSend<'a>>,
 }
 
@@ -101,6 +103,11 @@ pub fn send(
     if let Some(path) = input.choices_json {
         fields.named_choices_ui = Some(
             read_named_choices(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
+        );
+    }
+    if let Some(path) = input.choice_groups_json {
+        fields.choice_groups_ui = Some(
+            read_choice_groups(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
         );
     }
     let normalized = build_send_content(input.title, input.body, input.choices, &fields, 0)
@@ -185,6 +192,7 @@ pub fn send(
             .map_err(WriteFailure::local_refusal)?
             .into();
     }
+    writes::check_choice_groups(client, "send", key, &body["message"])?;
     writes::check_new_alarm(
         client,
         "send",
@@ -455,6 +463,7 @@ mod tests {
                 answer_ui: None,
                 choices_json: Some(&choices_json),
                 next_update_due: None,
+                choice_groups_json: None,
                 shared: Some(SharedSend {
                     recipients: Recipients::People {
                         people: &people,
@@ -546,6 +555,7 @@ mod tests {
             answer_ui: None,
             choices_json: None,
             next_update_due: None,
+            choice_groups_json: None,
             shared: None,
         };
         use crate::test_tls::FixtureResponse;
@@ -674,6 +684,7 @@ mod tests {
             answer_ui: None,
             choices_json: None,
             next_update_due: None,
+            choice_groups_json: None,
             shared: None,
         };
         let first = SlowServer::sequence(Vec::new());

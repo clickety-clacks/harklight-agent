@@ -14,6 +14,9 @@ use crate::journal::now_ms;
 
 pub const EXIT_REFUSED: i32 = 2;
 const ANSWER_UI_SCHEMA: &str = "attention-client.actions/1";
+pub(crate) const CHOICE_GROUPS_SCHEMA: &str = "attention-client.choice-groups/1";
+/// What an agent is told when grouped questions cannot be offered.
+pub(crate) const CHOICE_GROUPS_SPLIT_MESSAGE: &str = "This Server cannot offer grouped questions. Send each question as its own request message instead.";
 mod progress;
 pub use progress::ProgressReport;
 
@@ -51,6 +54,8 @@ pub struct MessageFieldOptions {
     /// An exact sender-provided UI/1 document accepted only by send.
     pub answer_ui: Option<Value>,
     pub named_choices_ui: Option<Value>,
+    /// Grouped questions (attention-client.choice-groups/1) from --choice-groups-json.
+    pub choice_groups_ui: Option<Value>,
     /// First report for a Progress message.
     pub progress: Option<ProgressReport>,
 }
@@ -215,6 +220,62 @@ pub(crate) fn read_named_choices(path: &Path) -> Result<Value, CommandError> {
     let descriptor = json!({"schema":ANSWER_UI_SCHEMA,"actions":actions});
     validate_typed_answer_ui(Some(MessageType::Request), &descriptor)?;
     Ok(descriptor)
+}
+
+/// Read `--choice-groups-json`: an array of groups, each
+/// `{"id", "question", "choices"}` where `choices` holds labels or `{id, label}`
+/// objects, as `--choice` and `--choices-json` take them. The Server checks the
+/// groups and adds Other to each.
+pub(crate) fn read_choice_groups(path: &Path) -> Result<Value, CommandError> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Choice {
+        Label(String),
+        Named { id: String, label: String },
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Group {
+        id: String,
+        question: String,
+        choices: Vec<Choice>,
+    }
+
+    let refused = |detail: String| CommandError::new(detail, EXIT_REFUSED);
+    let source = std::fs::read(path)
+        .map_err(|error| refused(format!("Could not read --choice-groups-json: {error}")))?;
+    let groups: Vec<Group> = serde_json::from_slice(&source).map_err(|error| {
+        refused(format!(
+            "Invalid --choice-groups-json: {error}; expected [{{\"id\", \"question\", \"choices\": [labels or {{\"id\", \"label\"}}]}}]"
+        ))
+    })?;
+    let groups: Vec<Value> = groups
+        .into_iter()
+        .map(|group| {
+            let actions: Vec<Value> = group
+                .choices
+                .into_iter()
+                .enumerate()
+                .map(|(index, choice)| match choice {
+                    Choice::Label(label) => json!({
+                        "id": format!("choice-{}", index + 1),
+                        "label": label,
+                        "kind": "value",
+                        "value": label
+                    }),
+                    Choice::Named { id, label } => {
+                        json!({"id": id, "label": label, "kind": "value", "value": id})
+                    }
+                })
+                .collect();
+            json!({"id": group.id, "question": group.question, "actions": actions})
+        })
+        .collect();
+    Ok(json!({"schema": CHOICE_GROUPS_SCHEMA, "groups": groups}))
+}
+
+pub(crate) fn is_choice_groups(answer_ui: &Value) -> bool {
+    answer_ui["schema"] == CHOICE_GROUPS_SCHEMA
 }
 
 #[derive(Debug, Clone)]
@@ -624,7 +685,8 @@ fn validate_send_options(
             || fields.default_at.is_some()
             || !fields.choice_styles.is_empty()
             || fields.answer_ui.is_some()
-            || fields.named_choices_ui.is_some();
+            || fields.named_choices_ui.is_some()
+            || fields.choice_groups_ui.is_some();
         if has_answer_controls {
             return Err(CommandError::new(
                 "Progress does not take answer controls; remove choices, reply, defaults and answer UI",
@@ -638,7 +700,14 @@ fn validate_send_options(
         report.validate()?;
     }
     validate_message_kind(fields)?;
-    if let Some(descriptor) = &fields.named_choices_ui {
+    if fields.choice_groups_ui.is_some() {
+        if message_type != Some(MessageType::Request) {
+            return Err(CommandError::new(
+                "--choice-groups-json requires --type request",
+                EXIT_REFUSED,
+            ));
+        }
+    } else if let Some(descriptor) = &fields.named_choices_ui {
         if message_type != Some(MessageType::Request) {
             return Err(CommandError::new(
                 "--choices-json requires --type request",
@@ -745,6 +814,10 @@ fn validate_typed_answer_ui(
                     "--type request needs at least one choice or a reply: add --choice <label> or --reply, or revise as --type fyi",
                     EXIT_REFUSED,
                 ));
+            }
+            if is_choice_groups(answer_ui) {
+                // The Server checks grouped questions and adds Other to each group.
+                return Ok(());
             }
             if answer_ui["schema"] != ANSWER_UI_SCHEMA {
                 return Err(CommandError::new(
@@ -983,6 +1056,9 @@ fn answer_ui_for_send(
     message_type: Option<MessageType>,
     fields: &MessageFieldOptions,
 ) -> Result<Value, CommandError> {
+    if let Some(groups) = &fields.choice_groups_ui {
+        return Ok(groups.clone());
+    }
     if let Some(answer_ui) = fields
         .named_choices_ui
         .as_ref()
@@ -1082,6 +1158,9 @@ fn answer_ui_for_revision(
     strict: bool,
 ) -> Result<Value, CommandError> {
     if let Some(answer_ui) = current.get("answer_ui") {
+        if is_choice_groups(answer_ui) {
+            return Ok(answer_ui.clone());
+        }
         let valid = if strict {
             valid_typed_answer_ui_descriptor(answer_ui)
         } else {
@@ -1141,6 +1220,13 @@ pub(crate) fn revised_message_with_fields(
     let message_type = revise_message_type(current, fields)?;
     validate_message_kind(fields)?;
     validate_revision_controls(message_type, choices, clear_choices, fields)?;
+    let groups = fields.choice_groups_ui.as_ref();
+    if groups.is_some() && message_type == Some(MessageType::Fyi) {
+        return Err(CommandError::new(
+            "--type fyi carries only the Seen acknowledgment: remove --choice-groups-json, or revise as --type request",
+            EXIT_REFUSED,
+        ));
+    }
     let named = fields.named_choices_ui.as_ref();
     if named.is_some() && clear_choices {
         return Err(CommandError::new(
@@ -1173,7 +1259,9 @@ pub(crate) fn revised_message_with_fields(
             }
         }
         Some(MessageType::Request) => {
-            if clear_choices {
+            if let Some(groups) = groups {
+                groups.clone()
+            } else if clear_choices {
                 text_reply_answer_ui()
             } else if let Some(named) = named {
                 named_answer_ui(named)
@@ -1185,12 +1273,14 @@ pub(crate) fn revised_message_with_fields(
                 answer_ui_for_revision(current, false, true)?
             }
         }
+        None if groups.is_some() => groups.expect("checked").clone(),
         None if clear_choices => text_reply_answer_ui(),
         None if named.is_some() => named_answer_ui(named.expect("checked")),
         None if !choices.is_empty() => choices_answer_ui(choices)?,
         None => answer_ui_for_revision(current, true, false)?,
     };
-    let replacing_choices = clear_choices || !choices.is_empty() || named.is_some();
+    let replacing_choices =
+        clear_choices || !choices.is_empty() || named.is_some() || groups.is_some();
     let mut message = current.clone();
     message["title"] = Value::String(title.to_owned());
     message["created_at"] = Value::from(now_ms());

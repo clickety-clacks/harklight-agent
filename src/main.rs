@@ -153,6 +153,16 @@ enum Command {
         /// Read an array of choice IDs and labels from a JSON file.
         #[arg(long, conflicts_with_all = ["choices", "answer_ui_file"])]
         choices_json: Option<PathBuf>,
+        /// Ask several questions in one request: a JSON file holding an array of
+        /// groups, each {"id", "question", "choices"}, where choices are labels or
+        /// {"id", "label"} objects. Harklight adds Other to every group. The person
+        /// answers every group before submitting; the answer has one entry per group
+        /// (terminal.outcome kind "groups"). If the send is refused with reason
+        /// grouped_choices_unsupported, send each question as its own request message.
+        #[arg(long, value_name = "PATH", conflicts_with_all = [
+            "choices", "choices_json", "answer_ui_file", "reply", "default_choice", "default_at", "choice_styles"
+        ])]
+        choice_groups_json: Option<PathBuf>,
         #[arg(
             long,
             value_name = "PERCENT",
@@ -205,7 +215,8 @@ enum Command {
             "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note", "next_update_due",
-            "people", "group_id", "group_name", "organization", "decider_id", "choices_json"
+            "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
+            "choice_groups_json"
         ])]
         execute: bool,
         #[arg(long)]
@@ -578,7 +589,7 @@ enum Command {
         #[arg(long, required_unless_present = "message_json")]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
-            "title", "body", "choices", "choices_json", "clear_choices", "message_type", "message_kind",
+            "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
             "reply", "importance", "by_when", "stake", "default_choice", "default_at",
             "clear_default", "choice_styles", "clear_alarm"
         ])]
@@ -590,6 +601,16 @@ enum Command {
         /// Replace the choices with an array of choice IDs and labels from a JSON file.
         #[arg(long, conflicts_with_all = ["choices", "clear_choices"])]
         choices_json: Option<PathBuf>,
+        /// Replace the answer controls with grouped questions: a JSON file holding an array of
+        /// groups, each {"id", "question", "choices"}, where choices are labels or
+        /// {"id", "label"} objects. Harklight adds Other to every group. The person
+        /// answers every group before submitting; the answer has one entry per group
+        /// (terminal.outcome kind "groups"). If the send is refused with reason
+        /// grouped_choices_unsupported, send each question as its own request message.
+        #[arg(long, value_name = "PATH", conflicts_with_all = [
+            "choices", "choices_json", "clear_choices", "reply", "default_choice", "default_at", "choice_styles"
+        ])]
+        choice_groups_json: Option<PathBuf>,
         #[arg(long)]
         clear_choices: bool,
         #[arg(
@@ -1688,6 +1709,7 @@ fn run_device_write(cli: &Cli) {
             file_ids,
             answer_ui_file,
             choices_json,
+            choice_groups_json,
             progress,
             progress_stage,
             progress_note,
@@ -1741,6 +1763,7 @@ fn run_device_write(cli: &Cli) {
                     answer_ui: answer_ui_file.as_deref(),
                     choices_json: choices_json.as_deref(),
                     next_update_due: next_update_due.as_deref(),
+                    choice_groups_json: choice_groups_json.as_deref(),
                     shared: if let Some(id) = group_id {
                         Some(sends::Recipients::GroupId(id))
                     } else if let Some(name) = group_name {
@@ -1831,6 +1854,7 @@ fn run_device_write(cli: &Cli) {
             body,
             choices,
             choices_json,
+            choice_groups_json,
             clear_choices,
             message_type,
             message_kind,
@@ -1875,6 +1899,7 @@ fn run_device_write(cli: &Cli) {
                     choices,
                     clear_choices: *clear_choices,
                     choices_json: choices_json.as_deref(),
+                    choice_groups_json: choice_groups_json.as_deref(),
                     fields: &fields,
                     file_ids: (*clear_files || !file_ids.is_empty()).then_some(file_ids.as_slice()),
                     files,

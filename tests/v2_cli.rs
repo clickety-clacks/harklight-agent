@@ -1561,7 +1561,7 @@ fn setup_resumes_approval_and_records_the_test_answer() {
         installed.replace("\n# Harklight\n", "\n# Earlier\n"),
     )
     .unwrap();
-    fs::write(&codex_skill, include_str!("../vendor/harklight/SKILL.md")).unwrap();
+    fs::write(&codex_skill, include_str!("fixtures/unmarked-skill.md")).unwrap();
     let refresh = setup().output().unwrap();
     assert!(refresh.status.success(), "{refresh:?}");
     for skill in [&claude_skill, &codex_skill] {

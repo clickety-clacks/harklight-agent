@@ -373,6 +373,17 @@ A person may add an optional note to any listed choice; read it from
 `terminal.answer` remains the chosen raw value. Other answers arrive as text replies.
 Closing with No comment remains a separate act.
 
+To ask several related questions in one request, pass `--choice-groups-json PATH`
+(MCP `choice_groups`) with a JSON array of groups, each
+`{"id":"day","question":"Which day?","choices":["Tuesday","Thursday"]}`; choices
+may also be `{id, label}` objects. Harklight adds Other to every group, and the
+person answers every group before submitting. The answer is `terminal.outcome`
+of kind `groups`, one entry per group in group order, each a `choice` (with any
+`note`) or a `reply`; `terminal.answer` is an object keyed by group id. If the
+send is refused with reason `grouped_choices_unsupported` (a device or browser the
+person uses, or the Server, cannot show grouped questions), send each question as
+its own request message.
+
 With choices, `--reply` keeps sending a text action for compatibility with older
 Servers. When the Server advertises choice notes, the CLI prints that `--reply` is
 no longer needed because the Server adds Other automatically. For an open text question, omit choices and use `--type request --reply`.
