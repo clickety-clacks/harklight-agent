@@ -240,7 +240,7 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
-    /// Follow the change feed, or with --next exit after the next changes arrive.
+    /// Follow the change feed (--follow) or exit after the next changes arrive (--next).
     ///
     /// A live-update kind this version does not know is skipped with one
     /// stderr line advising an upgrade.
@@ -859,7 +859,7 @@ enum OnExpired {
 struct ListenArgs {
     #[command(flatten)]
     feed: FeedArgs,
-    /// Keep printing changes as they arrive, reconnecting after failures (the default).
+    /// Keep printing changes as they arrive, reconnecting after failures.
     #[arg(long)]
     follow: bool,
     /// Exit after the next durable changes arrive.
