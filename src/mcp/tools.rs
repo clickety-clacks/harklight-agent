@@ -568,6 +568,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .field(a, "percent", "--percent")
                 .field(a, "stage", "--stage")
                 .field(a, "note", "--note")
+                .field(a, "next_update_due", "--next-update-due")
                 .op_id(a);
             call.write(&argv)?.into()
         }
@@ -945,6 +946,7 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
             .opt("--progress-stage", progress.get("stage").and_then(scalar))
             .opt("--progress-note", progress.get("note").and_then(scalar));
     }
+    argv.field(a, "next_update_due", "--next-update-due");
     call.write(&argv)
 }
 

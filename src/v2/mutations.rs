@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::{
     commands::{
-        MessageFieldOptions, ProgressReport, progress_content, read_named_choices,
-        revised_message_with_fields,
+        MessageFieldOptions, ProgressReport, parse_next_update_due, progress_content,
+        read_named_choices, revised_message_with_fields,
     },
     files,
     journal::{
@@ -65,6 +65,9 @@ pub fn submit(
         &request["message"],
         client.shared,
     )?;
+    if let Ok(body) = serde_json::from_str::<Value>(&mutation.draft.body) {
+        writes::check_next_update_due(client, mutation.operation, op_id, &body)?;
+    }
     let session = mutation.session.unwrap_or_else(Uuid::nil);
     let uploads = if mutation.files.is_empty() {
         Vec::new()
@@ -172,6 +175,8 @@ pub struct Revision<'a> {
     pub operation: &'a str,
     pub session: Option<Uuid>,
     pub in_reply_to: Option<&'a str>,
+    /// Sent as the top-level `next_update_due_at_ms` member.
+    pub next_update_due_at_ms: Option<u64>,
 }
 
 pub fn revise(
@@ -193,6 +198,9 @@ pub fn revise(
     }
     if let Some(entry) = revision.in_reply_to {
         body["in_reply_to"] = entry.into();
+    }
+    if let Some(due) = revision.next_update_due_at_ms {
+        body["next_update_due_at_ms"] = due.into();
     }
     submit(
         client,
@@ -242,7 +250,7 @@ pub fn revise_interactive(
     }
     if client.shared && (set_alarm || revision.fields.clear_alarm) {
         let key = writes::operation_key(op_id)?;
-        return Err(writes::unsupported_alarm(
+        return Err(writes::unsupported(
             "revise",
             key,
             "Alarm is available only on individual messages.",
@@ -288,6 +296,7 @@ pub fn revise_interactive(
             operation: "revise",
             session: None,
             in_reply_to: revision.in_reply_to,
+            next_update_due_at_ms: None,
         },
         op_id,
     )
@@ -299,6 +308,7 @@ pub fn progress(
     session: Uuid,
     request: &str,
     report: &ProgressReport,
+    next_update_due: Option<&str>,
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
     if let Some(key) = op_id
@@ -338,8 +348,13 @@ pub fn progress(
         .as_u64()
         .filter(|rev| *rev > 0)
         .ok_or_else(|| WriteFailure::local("message read has no revision"))?;
-    let message = progress_content(&item["message"], report, now_ms())
+    let now = now_ms();
+    let message = progress_content(&item["message"], report, now)
         .map_err(|error| WriteFailure::local_refusal(error.message))?;
+    let next_update_due_at_ms = next_update_due
+        .map(|when| parse_next_update_due(when, now))
+        .transpose()
+        .map_err(WriteFailure::local_refusal)?;
     revise(
         client,
         journal,
@@ -352,6 +367,7 @@ pub fn progress(
             operation: "progress",
             session: Some(session),
             in_reply_to: None,
+            next_update_due_at_ms,
         },
         op_id,
     )
@@ -502,6 +518,7 @@ mod tests {
             session,
             "opaque/item",
             &report,
+            None,
             Some(key),
         )
         .unwrap_err();
@@ -562,6 +579,7 @@ mod tests {
             "opaque/item",
             &report,
             None,
+            None,
         )
         .unwrap_err();
         assert_eq!(failure.exit_code, 1);
@@ -588,6 +606,7 @@ mod tests {
             operation: "revise",
             session: None,
             in_reply_to: None,
+            next_update_due_at_ms: None,
         };
         assert_eq!(
             revise(&client, &mut journal.store, make(), Some(key))

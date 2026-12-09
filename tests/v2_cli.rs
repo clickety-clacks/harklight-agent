@@ -3566,3 +3566,169 @@ fn journal_stays_in_use_when_an_older_agent_adds_its_database() {
     assert_eq!(first.stdout, second.stdout);
     assert!(server.requests().is_empty());
 }
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+#[test]
+fn next_update_due_rides_progress_send_and_update_and_retries_identically() {
+    use std::sync::{Arc, Mutex};
+    use test_tls::FixtureResponse;
+
+    let bodies: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let recorded = bodies.clone();
+    let (server, identity) = SlowServer::mutual_tls_respond_to(move |request| {
+        let line = request.line.trim_end().to_owned();
+        if line == "GET /v2/me HTTP/1.1" {
+            return Some(FixtureResponse::json(
+                json!({"features":{"progress_reminders":true}}),
+            ));
+        }
+        let message = |body: &Value, revision: u64| {
+            json!({"rev":revision,"message":{
+                "rev":revision,"item_id":"item","sender":"app:test","session":body["session"],
+                "revision":revision,"message":body["message"],"seen":false,"files":[],
+                "next_update_due_at_ms":body["next_update_due_at_ms"],
+            }})
+        };
+        if line.starts_with("GET /v2/agent/messages/item ") {
+            let sent = recorded.lock().unwrap()[0].1.clone();
+            return Some(FixtureResponse::json(message(&sent, 1)));
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let mut bodies = recorded.lock().unwrap();
+        bodies.push((line.clone(), body.clone()));
+        if line.starts_with("PUT ") {
+            let mut revised = message(&bodies[0].1, 2);
+            revised["message"]["message"] = body["message"].clone();
+            return Some(FixtureResponse::json(revised));
+        }
+        let mut response = FixtureResponse::json(message(&body, 1));
+        // The first send's answer is lost, so it is retried from the journal.
+        response.truncate = bodies.len() == 1;
+        Some(response)
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let key = Uuid::new_v4().to_string();
+    let before = now_ms();
+    let lost = fixture.run(&[
+        "send",
+        "--session",
+        "new",
+        "--sender-id",
+        "app:test",
+        "--type",
+        "progress",
+        "--title",
+        "Index rebuild",
+        "--progress",
+        "40",
+        "--progress-stage",
+        "build",
+        "--next-update-due",
+        "6h",
+        "--op-id",
+        &key,
+    ]);
+    let after = now_ms();
+    assert_eq!(lost.status.code(), Some(7), "{lost:?}");
+    let retried = fixture.run(&["retry", "--op-id", &key]);
+    assert!(retried.status.success(), "{retried:?}");
+    let sent: Value = serde_json::from_slice(&retried.stdout).unwrap();
+    let session = sent["session_handle"].as_str().unwrap().to_owned();
+
+    let update = fixture.run(&[
+        "progress",
+        "--session",
+        &session,
+        "--request",
+        "item",
+        "--percent",
+        "60",
+        "--stage",
+        "index",
+        "--next-update-due",
+        "2026-12-10T09:33:20Z",
+    ]);
+    assert!(update.status.success(), "{update:?}");
+
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 3);
+    let (first_line, first) = &bodies[0];
+    assert!(first_line.starts_with("POST /v2/agent/messages "));
+    let due = first["next_update_due_at_ms"].as_u64().unwrap();
+    assert!((before + 6 * 3_600_000..=after + 6 * 3_600_000).contains(&due));
+    assert!(first["message"].get("next_update_due_at_ms").is_none());
+    assert_eq!(
+        bodies[1], bodies[0],
+        "the retry repeats the journaled request"
+    );
+    let (put_line, put) = &bodies[2];
+    assert!(put_line.starts_with("PUT /v2/agent/messages/item "));
+    assert_eq!(put["next_update_due_at_ms"], 1_796_895_200_000u64);
+    assert!(put["message"].get("next_update_due_at_ms").is_none());
+}
+
+#[test]
+fn next_update_due_is_omitted_by_default_and_refused_on_an_older_server() {
+    use std::sync::{Arc, Mutex};
+    use test_tls::FixtureResponse;
+
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let recorded = requests.clone();
+    let (server, identity) = SlowServer::mutual_tls_respond_to(move |request| {
+        recorded
+            .lock()
+            .unwrap()
+            .push(request.line.trim_end().to_owned());
+        if request.line.starts_with("GET ") {
+            return Some(FixtureResponse::json(json!({"features":{}})));
+        }
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert!(body.get("next_update_due_at_ms").is_none());
+        Some(FixtureResponse::json(json!({"rev":1,"message":{
+            "rev":1,"item_id":"item","sender":"app:test","revision":1,
+            "message":body["message"],"seen":false,"files":[],
+        }})))
+    });
+    let fixture = CliFixture::new(&server, identity);
+    let progress = |extra: &[&str]| {
+        let mut args = vec![
+            "send",
+            "--sender-id",
+            "app:test",
+            "--type",
+            "progress",
+            "--title",
+            "Job",
+            "--progress",
+            "10",
+            "--progress-stage",
+            "run",
+        ];
+        args.extend_from_slice(extra);
+        fixture.run(&args)
+    };
+    let refused = progress(&["--next-update-due", "45m"]);
+    assert_eq!(refused.status.code(), Some(5), "{refused:?}");
+    let output: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(output["error"], "unsupported");
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["GET /v2/me HTTP/1.1"],
+        "nothing is sent to a Server without progress_reminders"
+    );
+    let invalid = progress(&["--next-update-due", "tomorrow"]);
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let plain = progress(&[]);
+    assert!(plain.status.success(), "{plain:?}");
+    assert_eq!(
+        requests.lock().unwrap().last().unwrap(),
+        "POST /v2/agent/messages HTTP/1.1"
+    );
+}
