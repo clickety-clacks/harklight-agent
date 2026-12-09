@@ -40,7 +40,7 @@ def run(j):
         j.listen_until(agent, line_for(sent.item), "the answer", "--session", sent.session, "--ack2")
 
     # An answered request, a conversation, a Seen FYI, an open request with a file.
-    answered = j.send(agent, "--choice", "Ship", "--choice", "Hold")
+    answered = j.send(agent, "--choice", "Ship", "--choice", "Hold", "--body", "the full question")
     answer(answered, "--choice", "choice-1", "--comment", "after lunch")
     agent.ok("result", "--item-id", answered.item, "--status", "applied")
     chatted = j.send(agent, "--reply")
@@ -55,14 +55,20 @@ def run(j):
     sent = {"answered": answered, "chatted": chatted, "fyi": fyi, "waiting": waiting}
 
     def view():
-        """What the agent and the person each read back, less what a newer Server may add."""
+        """What the agent and the person read back, less what a newer Server may add."""
         got = {}
         for label, message in sent.items():
             mine = agent.ok("message-get", "--item-id", message.item)["message"]
             theirs = j.item(phone, message.item)
             entries = agent.ok("message-entries", "--item-id", message.item)["entries"]
+            end = mine.get("terminal") or {}
             got[label] = {
                 "title": mine["message"]["title"],
+                "body": mine["message"].get("body"),
+                "choices": [(a.get("id"), a.get("label")) for a in
+                            (mine["message"].get("answer_ui") or {}).get("actions", [])],
+                "agent_sees": (mine["seen"], end.get("state"), end.get("answer"), end.get("outcome"),
+                               (mine.get("result") or {}).get("status")),
                 "state": (theirs.get("terminal") or {}).get("state"),
                 "seen": theirs["seen"],
                 "answer": (theirs.get("terminal") or {}).get("answer"),
@@ -78,10 +84,11 @@ def run(j):
             and {"why?", "because"} <= {text for _, _, text in before["chatted"]["entries"]},
             f"the older Server holds an answer, a result, Seen, Chat and a file: {json.dumps(before)}")
 
+    was = (before_version, j.server(name)["source_commit"])
     j.fixture("upgrade", "--server-package", newer, server=name)
     after_version = j.server(name)["version"]
-    j.log(f"upgraded from {before_version} to {after_version}")
-    j.equal(len(j.server(name)["history"]), 1, f"the Server was upgraded from {before_version} to {after_version}")
+    j.check((after_version, j.server(name)["source_commit"]) != was,
+            f"the Server was upgraded from {before_version} to {after_version}")
 
     after = view()
     for label in sent:
