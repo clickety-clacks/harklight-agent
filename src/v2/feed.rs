@@ -63,16 +63,28 @@ impl Owners {
 /// The journal scope of a reader: its session filter (empty for all
 /// sessions), and for an owner-declared reader a digest of its declaration,
 /// whose account-wide cursor must not mix with another declaration's.
+#[cfg(test)]
 pub(crate) fn journal_scope(session: Option<Uuid>, owners: Option<&Owners>) -> String {
+    journal_scope_in(session, owners, "")
+}
+
+/// As `journal_scope`, with the shared mode (`""`, `shared` or `groups`) of
+/// an owner-declared reader, whose account feed differs by mode.
+pub(crate) fn journal_scope_in(
+    session: Option<Uuid>,
+    owners: Option<&Owners>,
+    mode: &str,
+) -> String {
     let scope = session.map(|id| id.to_string()).unwrap_or_default();
     match owners {
         None => scope,
         Some(owners) => {
             let declaration = serde_json::to_vec(owners).expect("owner lists serialize");
-            format!(
-                "{scope}:owners:{}",
-                hex::encode(Sha256::digest(declaration))
-            )
+            let digest = hex::encode(Sha256::digest(declaration));
+            match mode {
+                "" => format!("{scope}:owners:{digest}"),
+                mode => format!("{scope}:owners:{mode}:{digest}"),
+            }
         }
     }
 }
@@ -330,12 +342,20 @@ impl AgentClient {
             url.query_pairs_mut()
                 .append_pair("session", &session.to_string());
         }
-        if let Some(page) = page {
-            url.query_pairs_mut().append_pair("page", page);
+        // An owner-declared reader carries the page token in its body.
+        let request = match (&self.owners, page) {
+            (Some(owners), Some(page)) => {
+                let mut body = serde_json::to_value(owners).expect("owner lists serialize");
+                body["page"] = page.into();
+                self.client.post(url).json(&body)
+            }
+            (None, Some(page)) => {
+                url.query_pairs_mut().append_pair("page", page);
+                self.feed_request(&self.client, url)
+            }
+            (_, None) => self.feed_request(&self.client, url),
         }
-        let request = self
-            .feed_request(&self.client, url)
-            .header(ACCEPT, "application/json");
+        .header(ACCEPT, "application/json");
         self.declared(self.read_json(Self::delivery_request(request, ack2)))
     }
 }
@@ -443,7 +463,14 @@ pub fn run(
     } else {
         Some(client.identity.device_client_with_timeout(stream_timeout)?)
     };
-    let scope = journal_scope(session, client.owners.as_ref());
+    let shared_mode = if client.groups {
+        "groups"
+    } else if client.shared {
+        "shared"
+    } else {
+        ""
+    };
+    let scope = journal_scope_in(session, client.owners.as_ref(), shared_mode);
     let uses_journal = matches!(start, Start::Journal) && !matches!(mode, Mode::Focus);
     let saved = if uses_journal {
         journal.v2_feed_cursor(&scope)?
@@ -1116,7 +1143,10 @@ mod tests {
                 },
             )
             .unwrap();
-            let entry = output.iter().find(|value| value["kind"] == "entry").unwrap();
+            let entry = output
+                .iter()
+                .find(|value| value["kind"] == "entry")
+                .unwrap();
             assert_eq!(entry["data"]["chat_window"], window);
             assert_eq!(
                 entry["data"]["notice"],
@@ -1815,15 +1845,22 @@ mod tests {
         assert_eq!(output[1], chat);
         assert_eq!(output[2], settled);
         let body = json!({"owner":["app:a,b","tool:*"],"filter_owner":[]});
-        for request in server.requests() {
+        let mut paged = body.clone();
+        paged["page"] = "first".into();
+        for (index, request) in server.requests().into_iter().enumerate() {
             assert!(
-                request.line.starts_with("POST /v2/agent/"),
+                request.line.starts_with("POST /v2/agent/") && !request.line.contains("page="),
                 "{}",
                 request.line
             );
+            // The page token travels in the body, not the URL.
             assert_eq!(
                 serde_json::from_slice::<Value>(&request.body).unwrap(),
-                body
+                if index == 1 {
+                    paged.clone()
+                } else {
+                    body.clone()
+                }
             );
         }
         let scope = journal_scope(Some(session), Some(&owners));

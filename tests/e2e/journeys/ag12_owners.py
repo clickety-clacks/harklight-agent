@@ -286,6 +286,79 @@ def upgrade(j):
     j.check(delivered(phone, mb.item, "pending before"), "and marked delivered")
 
 
+def availability(phone, sent):
+    return (phone.ok("item-get", "--item-id", sent.item)["item"].get("availability") or {}).get("state")
+
+
+def listening(j):
+    """The listening indicator follows the declared owner, not the connection."""
+    first, second, phone = supported(j, j.agent("first")), j.agent("second"), j.device()
+    x, y = j.sender("x"), j.sender("y")
+    mx, my = j.send(first, "--choice", "Yes", sender=x), j.send(first, "--choice", "Yes", sender=y)
+    nobody = follow(first, *owners(j.sender("nobody")))
+    nobody.event(lambda l: "kind" in l, "the reader that owns nothing starts")
+    x_reader = follow(second, *owners(x))
+    x_reader.event(lambda l: "kind" in l, "X's reader starts")
+    wait_until(lambda: availability(phone, mx) == "listening",
+               "X's conversation shows listening through the other connection")
+    j.check(availability(phone, my) != "listening",
+            "a reader that owns nothing sets no listening state on its own connection")
+    x_reader.stop()
+    wait_until(lambda: availability(phone, mx) != "listening", "X's conversation stops listening with its reader")
+
+
+def rollback(j):
+    """A Server rolled back and upgraded again makes a declared reader re-baseline instead of missing work."""
+    previous = os.environ.get("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
+    if not previous:
+        raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
+    supported(j, j.agent())
+    name = j.extra_server("rollback")
+    agent, phone = j.agent(server=name), j.device(server=name)
+    a = j.sender("a")
+    sent = j.send(agent, "--choice", "Yes", sender=a)
+    phone.ok("person-reply", "--item-id", sent.item, "--text", "before rollback")
+    rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
+    j.check(any(chat(sent.item, "before rollback")(r) for r in rows), "the declared reader saves a checkpoint")
+
+    j.fixture("upgrade", "--server-package", previous, server=name)
+    phone.ok("person-reply", "--item-id", sent.item, "--text", "while rolled back")
+    j.fixture("upgrade", "--server-package", j.server()["package_dir"], server=name)
+
+    rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
+    j.check(any(r.get("kind") == "baseline" for r in rows), "the declared reader re-baselines")
+    got = next((r for r in rows if chat(sent.item, "while rolled back")(r)), None)
+    j.check(got is not None and got.get("owned") is True,
+            "the Chat written by the rolled-back Server reaches its owner after the re-upgrade")
+    j.check(delivered(phone, sent.item, "while rolled back"), "and is marked delivered")
+
+
+def shared(j):
+    """Shared conversations join the account feed: the sender that started one owns it."""
+    from .ag09_shared_groups import start, theirs
+    name, agent, people, devices = start(j, "owners")
+    other = j.agent("other", server=name)
+    owner = j.sender("shared")
+    sent = agent.ok("send", "--session", "new", "--sender-id", owner, "--type", "request",
+                    "--title", j.unique("Shared"), "--choice", "Yes", "--person-id", people["alice"])
+    devices["alice"].ok("person-reply", "--item-id", theirs(devices["alice"], sent["item_id"]),
+                        "--shared", "--text", "shared chat")
+
+    def pending(reader, *declaration):
+        prepared = reader.ok("read", "--all-sessions", "--shared", "--pending", "--prepare", "--ack2", *declaration)
+        j.check(prepared.get("continuation"), "a shared owner-declared baseline continues into shared activity")
+        rows = reader.lines("read", "--all-sessions", "--shared", "--pending", "--resume", prepared["token"],
+                            "--ack2", *declaration)
+        return next((r for r in rows if r.get("kind") == "entry" and r["data"].get("text") == "shared chat"), None)
+
+    seen = pending(other, *owners(j.sender("nobody")))
+    j.check(seen is not None and (seen.get("owner"), seen.get("owned")) == (owner, False),
+            "a reader on another connection hears the shared Chat without owning it")
+    got = pending(other, *owners(owner))
+    j.check(got is not None and got.get("owned") is True,
+            "the sender that started the shared conversation owns its Chat on any connection")
+
+
 JOURNEYS = [
     Journey("AG-12 two systems on one connection", ["feed", "chat"], shared_connection),
     Journey("AG-12b same owner on its own or a shared connection", ["feed"], topology),
@@ -294,4 +367,7 @@ JOURNEYS = [
     Journey("AG-12e late declaration then pending read", ["feed"], late_declaration),
     Journey("AG-12f two systems on one identity dir across a restart", ["feed", "upgrade"], one_identity),
     Journey("AG-12g upgrade with pending and delivered work", ["upgrade"], upgrade),
+    Journey("AG-12h listening follows the owner", ["feed"], listening),
+    Journey("AG-12i Server rollback and re-upgrade", ["upgrade"], rollback),
+    Journey("AG-12j shared conversations on the owner feed", ["feed", "shared-groups"], shared),
 ]

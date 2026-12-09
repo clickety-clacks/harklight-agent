@@ -783,10 +783,10 @@ struct FeedArgs {
     #[arg(long)]
     ack2: bool,
     /// Own and acknowledge conversations this sender ID started (ID* for a prefix); repeatable.
-    #[arg(long, value_name = "ID", conflicts_with_all = ["shared", "groups", "snapshot"])]
+    #[arg(long, value_name = "ID", conflicts_with = "snapshot")]
     owner: Vec<String>,
     /// Hear only conversations these sender IDs started (ID* for a prefix); repeatable.
-    #[arg(long, value_name = "ID", conflicts_with_all = ["shared", "groups", "snapshot"])]
+    #[arg(long, value_name = "ID", conflicts_with = "snapshot")]
     filter_owner: Vec<String>,
 }
 
@@ -1156,10 +1156,12 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
         .with_ack2(args.feed.ack2);
     let client = if args.feed.shared || args.feed.groups {
         shared_client(client, "read", args.feed.groups)
-    } else if let Some(owners) = args.feed.owners() {
-        client.with_owners(owners)
     } else {
         client
+    };
+    let client = match args.feed.owners() {
+        Some(owners) => client.with_owners(owners),
+        None => client,
     };
     let mut stdout = io::stdout().lock();
     let result = feed::pending::run(&client, session, args.resume.as_deref(), |value| {
@@ -1208,10 +1210,12 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
             );
         }
         shared_client(client, "feed", args.groups).with_continuation(args.continuation.clone())
-    } else if let Some(owners) = args.and_then(FeedArgs::owners) {
-        client.with_owners(owners)
     } else {
         client
+    };
+    let client = match args.and_then(FeedArgs::owners) {
+        Some(owners) => client.with_owners(owners),
+        None => client,
     };
     // An owner-declared feed has no snapshot in its account-wide revisions,
     // so an expired --after position ends the read instead.

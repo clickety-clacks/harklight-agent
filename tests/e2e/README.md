@@ -50,7 +50,7 @@ has every command the journey ran and what it printed.
 | AG-08 | focus, Show, priority, and the advisory for a message left unopened |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
-| AG-12 to AG-12g | owner-declared delivery: systems sharing a connection hear everything and acknowledge only their own conversations; filters, long declarations, late declaration, one identity dir across a restart, upgrade from an older Server and Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT` to an older `harklight-agent`) |
+| AG-12 to AG-12j | owner-declared delivery: systems sharing a connection hear everything and acknowledge only their own conversations; filters, long declarations, late declaration, one identity dir across a restart, upgrade from an older Server and Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT` to an older `harklight-agent`), listening that follows the owner, a Server rollback and re-upgrade, shared conversations |
 | N-01 | push registration; the alerts and count updates sent to the registered address |
 | IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
 | UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
