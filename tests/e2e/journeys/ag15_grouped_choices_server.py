@@ -121,7 +121,8 @@ def run(j):
     j.equal(item_of(j, phone, item, name)["terminal"]["answer"], expected, "and reads back the same")
 
     # The agent hears one answer with every group's answer.
-    line, _ = j.listen_until(agent, lambda l: l["kind"] == "message" and l["data"]["item_id"] == item and
+    old_agent = agent.with_env(HARKLIGHT_API_VERSION="2026-12-09")
+    line, _ = j.listen_until(old_agent, lambda l: l["kind"] == "message" and l["data"]["item_id"] == item and
                              l["data"].get("terminal"), "the grouped answer", "--session", session, "--ack2")
     terminal = line["data"]["terminal"]
     j.check("outcome" not in terminal,
@@ -211,16 +212,46 @@ def run_shared(j):
 
 
 def run_versions(j):
-    """One account with an old phone and a new one: grouped sends are refused while the old phone is in use;
-    a person with only new devices gets them, and each client reads the answer in its own version."""
-    name = j.extra_server("grouped-versions", people="owner,alice")
+    """One account with an old phone and a new one: grouped sends and revisions are refused while the old phone
+    is in use; a person with only new devices gets them, and each client reads the answer in its own version."""
+    from .ag09_shared_groups import GROUPS
+    name = j.extra_server("grouped-versions", "--env", "ATTENTION_SERVER_SHARED_MESSAGES=1",
+                          "--env", "ATTENTION_SERVER_GROUPS=1", people="owner,alice")
     status, me = req(j, j.device("probe", server=name), "GET", "/v2/me", server=name)
     if not me["features"].get("choice_groups"):
         raise NotRun("this Server does not offer grouped choices")
+    people = {p: j.server(name)["people"][p]["person_id"] for p in ("owner", "alice")}
     to_owner = j.agent("owner-agent", server=name)
     to_alice = j.agent("alice-agent", server=name, person="alice")
     old_phone, new_phone = j.device("old", server=name), j.device("new", server=name)
     alice_phone = j.device("alice", server=name, person="alice")
+
+    def refused_as_split(result, what):
+        status, body = result
+        j.equal((status, body.get("error"), body.get("field"), body.get("reason")),
+                (400, "unsupported", "answer_ui", "grouped_choices_unsupported"), what)
+        j.check("Send each question as its own request message" in body.get("message", ""),
+                "and the refusal tells the agent to split its questions")
+
+    def content(answer_ui=None, title=None):
+        message = {"title": title or j.unique("Grouped"), "created_at": int(time.time() * 1000),
+                   "message_type": "request"}
+        return {**message, "answer_ui": answer_ui} if answer_ui else message
+
+    split = {"schema": "attention-client.actions/1", "actions": [choice("tue", "Tuesday"), choice("thu", "Thursday")]}
+
+    def shared_send(agent, to, answer_ui):
+        return req(j, agent, "POST", "/v2/agent/messages",
+                   {"sender": j.sender(), "session": str(uuid.uuid4()), "recipients": {"kind": "people", "people": [people[p] for p in to]},
+                    "message": content(answer_ui)}, GROUPS, server=name)
+
+    def revise(agent, item, message, headers=None):
+        return req(j, agent, "PUT", f"/v2/agent/messages/{item}", {"message": message},
+                   {"if-match": "1", **(headers or {})}, server=name)
+
+    def inbox_item(phone, sent_item, headers):
+        status, inbox = req(j, phone, "GET", "/v2/inbox?limit=100", None, headers, server=name)
+        return next(i for i in inbox["items"] if i["message"]["message_id"] == sent_item)
 
     # Each phone reads the person feed, as the app does; the old one declares no version.
     status, _ = j.device_request(old_phone, "GET", "/v2/changes?after=0", server=name)
@@ -229,40 +260,68 @@ def run_versions(j):
         status, _ = req(j, phone, "GET", "/v2/changes?after=0", server=name)
         j.equal(status, 200, "a phone that can show grouped choices reads its feed")
 
-    status, refused = send(j, to_owner, offsite(), server=name)
-    j.equal((status, refused.get("error"), refused.get("field"), refused.get("reason")),
-            (400, "unsupported", "answer_ui", "grouped_choices_unsupported"),
-            "a grouped request to a person with an old phone in use is refused")
-    j.check("Send each question as its own request message" in refused.get("message", ""),
-            "and the refusal tells the agent to split its questions")
-    status, plain = req(j, to_owner, "POST", "/v2/agent/messages", {
-        "sender": j.sender(), "message": {"title": j.unique("Split"), "created_at": int(time.time() * 1000),
-                                          "message_type": "request", "answer_ui": {
-                                              "schema": "attention-client.actions/1",
-                                              "actions": [choice("tue", "Tuesday"), choice("thu", "Thursday")]}}},
-        server=name)
+    # The owner has an old phone in use: every grouped send and revision to them is refused.
+    refused_as_split(send(j, to_owner, offsite(), server=name),
+                     "a grouped request to a person with an old phone in use is refused")
+    status, plain = req(j, to_owner, "POST", "/v2/agent/messages",
+                        {"sender": j.sender(), "session": str(uuid.uuid4()), "message": content(split)}, server=name)
     j.equal(status, 200, "the same question sent on its own is accepted")
-    status, old_too = send(j, to_owner, offsite(), server=name, headers=OLD)
-    j.equal(status, 400, "the agent's own version does not matter, only the person's devices")
+    refused_as_split(send(j, to_owner, offsite(), server=name, headers=OLD),
+                     "the agent's own version does not matter, only the person's devices")
+    refused_as_split(revise(to_owner, plain["message"]["item_id"], content(offsite())),
+                     "a revision that makes a request grouped is refused")
+    status, _ = revise(to_owner, plain["message"]["item_id"], content(title=j.unique("Retitled")))
+    j.equal(status, 200, "a revision that leaves the answer screen out is not checked")
+    refused_as_split(shared_send(to_owner, ("owner", "alice"), offsite()),
+                     "a shared grouped request is refused when one recipient has an old phone in use")
 
-    # A person whose devices all show grouped choices gets them.
+    # A person whose devices all show grouped choices gets them, directly and shared.
     status, sent = send(j, to_alice, offsite(), server=name)
     j.equal(status, 200, "a grouped request to a person whose devices can all show it is accepted")
     item = sent["message"]["item_id"]
-    status, answered = answer(j, alice_phone, item, {"groups": [{"id": "day", "choice": "thu"},
-                                                                {"id": "place", "comment": "By the lake"}]}, server=name)
+    status, shared = shared_send(to_alice, ("alice",), offsite())
+    j.equal(status, 200, "and a shared one")
+    status, pending = shared_send(to_alice, ("alice",), split)
+    j.equal(status, 200, "a shared request to revise later is accepted")
+
     expected = {"kind": "groups", "groups": [
         {"id": "day", "answer": {"kind": "choice", "id": "thu", "label": "Thursday"}},
         {"id": "place", "answer": {"kind": "reply", "text": "By the lake"}}]}
+    groups = {"groups": [{"id": "day", "choice": "thu"}, {"id": "place", "comment": "By the lake"}]}
+    status, answered = answer(j, alice_phone, item, groups, server=name)
     j.equal((status, answered["item"]["terminal"]["answer"]), (200, expected), "she answers every group")
+    mine = inbox_item(alice_phone, shared["message"]["item_id"], GROUPS)["item_id"]
+    status, _ = req(j, alice_phone, "POST", f"/v2/items/{mine}/answer", {"request_revision": 1, **groups},
+                    GROUPS, server=name)
+    j.equal(status, 200, "and the shared one")
+
     status, read = req(j, to_alice, "GET", f"/v2/agent/messages/{item}", server=name)
     j.equal(read["message"]["terminal"]["outcome"], expected, "the agent reads every group's answer")
     j.equal(read["message"]["terminal"]["answer"], {"day": "thu", "place": "By the lake"}, "and the keyed raw answer")
+    status, read = req(j, to_alice, "GET", f"/v2/agent/messages/{shared['message']['item_id']}", None, GROUPS,
+                       server=name)
+    j.equal(read["message"]["terminal"]["outcome"], expected,
+            "and every group of her shared answer (the first answer settles a shared request)")
+
+    # Clients on an older version see each item answered, without the groups outcome.
     status, older = j.device_request(to_alice, "GET", f"/v2/agent/messages/{item}", None, OLD, server=name)
     j.check(older["message"]["terminal"]["state"] == "answered" and "outcome" not in older["message"]["terminal"],
             "an agent on an older version sees it answered, without the groups outcome")
     j.equal(older["message"]["terminal"]["answer"], {"day": "thu", "place": "By the lake"},
             "with the same raw answer")
+    status, older = j.device_request(to_alice, "GET", f"/v2/agent/messages/{shared['message']['item_id']}", None,
+                                     {**GROUPS, **OLD}, server=name)
+    j.check(older["message"]["terminal"]["state"] == "answered" and "outcome" not in older["message"]["terminal"],
+            "and her shared answer without it")
+
+    # Once alice's phone falls back to an older version, she holds grouped revisions back too.
+    status, old_view = j.device_request(alice_phone, "GET", f"/v2/items/{item}", None, OLD, server=name)
+    j.check(old_view["item"]["terminal"]["state"] == "answered" and "answer" not in old_view["item"]["terminal"],
+            "a phone on an older version sees the item answered, without the groups outcome")
+    refused_as_split(revise(to_alice, pending["message"]["item_id"], content(offsite()), GROUPS),
+                     "a shared revision that makes a request grouped is refused once a recipient's phone is old")
+    status, _ = revise(to_alice, pending["message"]["item_id"], content(split, j.unique("Retitled")), GROUPS)
+    j.equal(status, 200, "a shared revision that is not grouped is not checked")
     status, me_old = j.device_request(alice_phone, "GET", "/v2/me", None, OLD, server=name)
     j.equal(me_old["features"].get("choice_groups"), True, "the feature is advertised in every version")
 
