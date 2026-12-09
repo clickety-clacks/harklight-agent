@@ -1,4 +1,4 @@
-"""AG-13 Grouped choices: one request asking several questions, answered per group."""
+"""AG-14 Grouped choices: one request asking several questions, answered per group."""
 import time
 import uuid
 
@@ -187,5 +187,5 @@ def run_shared(j):
             "and bob's Other answer as a reply")
 
 
-JOURNEYS = [Journey("AG-13 grouped choices: several questions in one request", ["answer", "send"], run),
-            Journey("AG-13b grouped choices on a shared request", ["shared-groups", "answer"], run_shared)]
+JOURNEYS = [Journey("AG-14 grouped choices: several questions in one request", ["answer", "send"], run),
+            Journey("AG-14b grouped choices on a shared request", ["shared-groups", "answer"], run_shared)]
