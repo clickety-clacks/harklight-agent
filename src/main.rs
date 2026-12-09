@@ -22,13 +22,16 @@ mod setup;
     about = "Send and receive messages through Harklight, an attention-based UI"
 )]
 struct Cli {
+    /// Directory holding this connection's identity. Not with --account; in the environment it wins over HARKLIGHT_ACCOUNT.
     #[arg(long, global = true, env = "HARKLIGHT_IDENTITY_DIR")]
     identity_dir: Option<PathBuf>,
+    /// CA certificate file for the Server.
     #[arg(long, global = true, env = "HARKLIGHT_CA_FILE")]
     ca_file: Option<PathBuf>,
     /// Device API port, separate from the enrollment endpoint.
     #[arg(long, global = true, env = "HARKLIGHT_DEVICE_PORT", value_parser = clap::value_parser!(u16).range(1..))]
     device_port: Option<u16>,
+    /// Directory for this Agent's operation journal and feed checkpoints.
     #[arg(long, global = true, env = "HARKLIGHT_AGENT_STATE_DIR")]
     state_dir: Option<PathBuf>,
     /// Use a named Harklight account on this computer (`harklight-agent accounts` lists them).
@@ -67,6 +70,7 @@ enum Command {
         #[command(subcommand)]
         action: EnrollCommand,
     },
+    /// Send a message: FYI, Request or Progress.
     #[command(
         after_help = "For picture choices, provide an attention-client.ui/1 document and attach its images with --file:\n  harklight-agent send --session new --sender-id \"Claude Code\" --type request --title \"Choose the cover\" --answer-ui cover.json --file cover-a.jpg --file cover-b.jpg\n\nOnly after a definite refusal (exit 2), correct the named input and submit a new send. A prepared operation stays unchanged; use a new operation for the correction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>` using the same key and unchanged inputs; do not submit a changed send."
     )]
@@ -207,6 +211,7 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
+    /// Update a Progress message in place.
     #[command(
         after_help = "Updates a Progress message in place under the same message ID. Give only the new percent, the current stage and an optional note: the CLI builds the bar's segments from the message's current revision. Raising the percent adds width to the stage, the same percent adds a zero-width visit (a stage change or note), and lowering it trims the newest widths first while keeping earlier notes.\n\nFor an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`; do not run a changed update. If the update is refused as stale, run `harklight-agent read --session <UUID>` to pick up the current revision, then run the update again."
     )]
@@ -235,9 +240,12 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
-    /// Wait for or follow live updates. A live-update kind this version does
-    /// not know is skipped with one stderr line advising an upgrade.
+    /// Follow the change feed (--follow) or exit after the next changes arrive (--next).
+    ///
+    /// A live-update kind this version does not know is skipped with one
+    /// stderr line advising an upgrade.
     Listen(ListenArgs),
+    /// Catch up once on the change feed for --session UUID or --all-sessions.
     Read(ReadArgs),
     /// Read an authoritative sent message and its file references.
     #[command(group(ArgGroup::new("message-ref").required(true).args(["item_id", "message_id"])))]
@@ -552,6 +560,7 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
+    /// Revise a message you sent, including one sent with --supersedes.
     #[command(
         after_help = "Only after a definite refusal (exit 2), correct the named input and submit a new revision. A prepared operation stays unchanged; use a new operation for the correction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>` using the same key and unchanged inputs; do not submit a changed revision."
     )]
@@ -790,6 +799,7 @@ struct FeedArgs {
     /// Include group conversations with a group-scoped continuation.
     #[arg(long)]
     groups: bool,
+    /// Caller-owned continuation token for --shared or --groups; requires --after.
     #[arg(long, requires_all = ["scope", "after"])]
     continuation: Option<String>,
     /// Take waiting work for this session only.
@@ -798,8 +808,10 @@ struct FeedArgs {
     /// Take every session's waiting work.
     #[arg(long)]
     all_sessions: bool,
+    /// Start from this feed revision, a cursor the caller committed, instead of the saved checkpoint.
     #[arg(long, conflicts_with = "snapshot")]
     after: Option<u64>,
+    /// Take a fresh baseline instead of the saved checkpoint; the checkpoint is left untouched.
     #[arg(long)]
     snapshot: bool,
     /// Declare that this consumer issues handoff receipts.
@@ -829,8 +841,10 @@ struct ReadArgs {
     /// Read a caller-owned pending baseline without opening the Agent journal.
     #[arg(long, requires = "pending_action", conflicts_with_all = ["snapshot", "after"])]
     pending: bool,
+    /// With --pending: prepare a baseline and print its revision and token without serving work.
     #[arg(long, requires = "pending")]
     prepare: bool,
+    /// With --pending: serve the baseline the token from --prepare names.
     #[arg(long, requires = "pending", value_name = "TOKEN")]
     resume: Option<String>,
 }
@@ -845,13 +859,16 @@ enum OnExpired {
 struct ListenArgs {
     #[command(flatten)]
     feed: FeedArgs,
+    /// Keep printing changes as they arrive, reconnecting after failures.
     #[arg(long)]
     follow: bool,
+    /// Exit after the next durable changes arrive.
     #[arg(long)]
     next: bool,
     /// Also receive focus changes on the live feed.
     #[arg(long, requires = "follow")]
     focus: bool,
+    /// With --follow and --after: print `cursor_expired` and exit 2 when the position expires.
     #[arg(long, requires_all = ["follow", "after"])]
     on_expired: Option<OnExpired>,
 }
