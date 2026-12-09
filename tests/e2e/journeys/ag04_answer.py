@@ -192,9 +192,9 @@ def run(j):
     by_id = ask()
     listed = next(i for i in phone.ok("inbox", "--limit", "100")["items"] if i["item_id"] == by_id.item)
     message = listed["message"]
-    got = phone.ok("item-get", "--message-id", message["message_id"], "--sender-id", message["sender_id"])
+    got = phone.ok("item-get", f"--message-id={message['message_id']}", "--sender-id", message["sender_id"])
     j.equal(got["item"]["item_id"], by_id.item, "item-get resolves a sender and message ID")
-    phone.ok("answer", "--message-id", message["message_id"], "--sender-id", message["sender_id"],
+    phone.ok("answer", f"--message-id={message['message_id']}", "--sender-id", message["sender_id"],
              "--request-revision", "1", "--choice", "choice-2")
     j.equal(wake(by_id.session, by_id.item)["answer"], "Hold", "answer resolves a sender and message ID")
     late = phone.refused("answer", "--item-id", by_id.item, "--request-revision", "1", "--choice", "choice-1")

@@ -108,12 +108,12 @@ def run(j):
 
     message_id = next(m for m in agent.ok("search", "--sender", sender)["items"]
                       if m["item_id"] == request.item)["message"]["message_id"]
-    by_id = agent.ok("message-get", "--message-id", message_id, "--sender-id", sender)
+    by_id = agent.ok("message-get", f"--message-id={message_id}", "--sender-id", sender)
     j.equal((by_id["item"]["item_id"], by_id["view"]), (request.item, "account"),
             "message-get finds a message by sender and message ID")
 
     # Search by session and by message ID.
-    for args, what in ((["--session", request.session], "session"), (["--message-id", message_id], "message ID")):
+    for args, what in ((["--session", request.session], "session"), ([f"--message-id={message_id}"], "message ID")):
         found = agent.ok("search", *args)["items"]
         j.equal([m["item_id"] for m in found], [request.item], f"search filters by {what}")
     found = agent.ok("search", "--session", request.session, "--sender", j.sender())
