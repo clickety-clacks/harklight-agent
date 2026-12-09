@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.21
 
 - Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
   `choice_groups` argument ask several questions in one request, each with its
