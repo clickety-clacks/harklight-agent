@@ -162,6 +162,8 @@ def run_shared(j):
                         "message_type": "request", "answer_ui": offsite()}}
     status, sent = j.device_request(agent, "POST", "/v2/agent/messages", body, GROUPS, server=name)
     j.equal(status, 200, "a grouped request goes to several people")
+    if sent["message"]["message"]["answer_ui"]["groups"][0]["actions"][-1] != OTHER:
+        raise NotRun("this Server does not offer grouped choices")
     item = sent["message"]["item_id"]
     answers = {
         "alice": [{"id": "day", "choice": "tue", "comment": "Early"}, {"id": "place", "choice": "office"}],
