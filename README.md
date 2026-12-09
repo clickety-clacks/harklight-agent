@@ -675,3 +675,5 @@ though raw message content uses `message_type: "fyi"` plus `progress` for
 transport compatibility. Integrations should preserve those raw values when
 checking prepared metadata or replaying requests and classify Progress from
 the progress member. Chat continues through the ordinary reply command.
+
+<!-- docs-rail test -->
