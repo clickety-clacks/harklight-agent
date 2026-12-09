@@ -89,6 +89,18 @@ pub(crate) fn journal_scope_in(
     }
 }
 
+/// Change kinds this build understands. Anything else is a live-update kind
+/// from a newer Server: it is skipped with a note on stderr, never fatal.
+fn known_change_kind(kind: &str) -> bool {
+    matches!(kind, "message" | "entry" | "advisory" | "seen" | "answer")
+}
+
+fn skipped_kind_notice(kind: &str) {
+    eprintln!(
+        "listen: skipped unknown live-update kind \"{kind}\"; upgrade harklight-agent to receive it"
+    );
+}
+
 impl Change {
     pub(crate) fn resource_key(&self) -> Result<String, FeedError> {
         let id = match self.kind.as_str() {
@@ -273,8 +285,16 @@ impl AgentClient {
             self.read_json(self.continuation_request(Self::delivery_request(request, ack2))),
         )?;
         let batch: Batch = serde_json::from_value(value).map_err(|_| FeedError::InvalidChange)?;
+        let mut batch = batch;
         let mut previous = after;
         for change in &batch.changes {
+            if !known_change_kind(&change.kind) {
+                if change.rev <= previous || change.rev > batch.rev {
+                    return Err(FeedError::InvalidChange);
+                }
+                previous = change.rev;
+                continue;
+            }
             change.resource_key()?;
             if !self.shared && matches!(change.kind.as_str(), "seen" | "answer") {
                 return Err(FeedError::InvalidChange);
@@ -287,6 +307,13 @@ impl AgentClient {
         if batch.rev < after || (batch.more && batch.rev == after) {
             return Err(FeedError::InvalidChange);
         }
+        batch.changes.retain(|change| {
+            let known = known_change_kind(&change.kind);
+            if !known {
+                skipped_kind_notice(&change.kind);
+            }
+            known
+        });
         Ok(batch)
     }
 
@@ -372,6 +399,9 @@ enum Event {
     Focus(Value),
     Heartbeat,
     Closing(String),
+    /// An event kind this build does not know; carries its revision when it
+    /// had one so the cursor can move past it.
+    Skipped(Option<u64>),
 }
 
 impl EventStream {
@@ -428,6 +458,22 @@ impl EventStream {
                         };
                         change.resource_key()?;
                         Event::Change(change)
+                    }
+                    (kind, id)
+                        if !matches!(
+                            kind,
+                            "focus"
+                                | "heartbeat"
+                                | "closing"
+                                | "message"
+                                | "entry"
+                                | "advisory"
+                                | "seen"
+                                | "answer"
+                        ) =>
+                    {
+                        skipped_kind_notice(kind);
+                        Event::Skipped(id)
                     }
                     _ => return Err(FeedError::InvalidChange),
                 };
@@ -721,6 +767,21 @@ pub fn run(
                 }
                 Event::Focus(data) => emit_value(&mut output, json!({"kind":"focus","data":data}))?,
                 Event::Heartbeat => {}
+                Event::Skipped(rev) => {
+                    if let Some(rev) = rev.filter(|rev| *rev > start_position) {
+                        if uses_journal {
+                            journal.record_feed_after_delivery(
+                                &scope,
+                                checkpoint,
+                                rev,
+                                &[],
+                                &baseline_key,
+                            )?;
+                            checkpoint = Some(rev);
+                        }
+                        start_position = rev;
+                    }
+                }
                 Event::Closing(reason) => match reason.as_str() {
                     "cursor_expired" => {
                         if stop_on_expired {
@@ -1227,6 +1288,48 @@ mod tests {
             requests[1].line.trim_end(),
             format!("GET /v2/agent/changes?session={session}&focus=1 HTTP/1.1")
         );
+    }
+
+    #[test]
+    fn unknown_live_update_kinds_are_skipped_and_carry_the_api_version() {
+        let (_root, journal) = open();
+        let session = Uuid::new_v4();
+        let server = SlowServer::sequence(vec![
+            FixtureResponse::json(json!({"rev":14,"more":false,"changes":[
+                {"kind":"future_thing","rev":13,"data":{}},
+            ]})),
+            FixtureResponse {
+                status: "200 OK", headers: &[("Content-Type","text/event-stream")],
+                body: concat!(
+                    "id: 15\nevent: future_event\ndata: {\"x\":1}\n\n",
+                    "id: 17\nevent: entry\ndata: {\"entry_id\":\"opaque\",\"item_id\":\"item\",\"rev\":17}\n\n",
+                ).into(),
+                truncate: false,
+            },
+        ]);
+        let mut output = Vec::new();
+        run(
+            &client(&server),
+            &journal,
+            Some(session),
+            Start::After(7),
+            Mode::Next,
+            |value| {
+                output.push(value.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(output[0], json!({"kind":"caught_up","rev":14}));
+        assert_eq!(output[1]["rev"], 17);
+        assert_eq!(output.len(), 2);
+        for request in server.requests() {
+            assert!(
+                request
+                    .headers
+                    .contains(&("harklight-api-version".into(), "2026-12-09".into()))
+            );
+        }
     }
 
     #[test]

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `listen` and `read` skip a live-update kind this version does not know,
+  instead of treating it as an invalid change and reconnecting forever. The
+  position moves past it, the listener keeps going, and one line on stderr
+  names the skipped kind and advises upgrading `harklight-agent`. Nothing new is
+  printed on stdout. Malformed changes of known kinds are still refused.
+- Every request, including the `listen` stream, now carries `Harklight-Api-Version`,
+  the dated version of the Harklight API this build speaks (`2026-12-09`, the
+  API as it is today). Set `HARKLIGHT_API_VERSION` to send a different one.
+  `capabilities --local` reports it as `api_version`, and `capabilities`
+  reports the Server's `api` block from `/v2/me` when the Server sends one.
+  Output is otherwise unchanged.
 - After an upgrade, the first command a newer `harklight-agent` runs refreshes the Harklight
   skill that setup installed, as `harklight-agent setup` with no arguments does,
   for every install route. Skills that setup did not install are left exactly as
@@ -29,6 +40,10 @@
   Each declaration keeps its own checkpoint. The MCP `read` and `listen` tools
   take `owner` and `filter_owner` arrays. Requires a Server with owner
   declarations; an older Server results in `unsupported` (exit 5).
+
+Compatibility: protocol 0.2. Works with every supported Server; a Server that
+predates API versions ignores the version header. A newer Server keeps this
+listener working when it adds live-update kinds this version does not know.
 
 ## 0.2.18
 

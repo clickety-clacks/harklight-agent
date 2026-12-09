@@ -507,6 +507,9 @@ connection that setup has the owner approve.
 `read --session UUID` catches up once for one session.
 `listen --follow --session UUID` continues as changes arrive.
 `listen --next --session UUID` exits after durable changes arrive.
+A live-update kind this version does not know is skipped, not fatal: the
+position moves past it, `listen` keeps going, and one stderr line names the
+kind and advises upgrading `harklight-agent`. Nothing new appears on stdout.
 `listen --follow` reconnects after connection or TLS failures, unexpected
 responses, and feed `internal_error`. It resumes from its last completed
 position, waits up to 25 seconds between attempts, and reports failures and
@@ -663,7 +666,10 @@ advisory delivery.
 
 Before preparing a send, run `harklight-agent capabilities --local`. This
 reads no identity, contacts no Server and opens no journal. A supporting CLI
-prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy"}`.
+prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-09"}`.
+`api_version` is the dated Harklight API version this CLI sends in the
+`Harklight-Api-Version` header on every request; set `HARKLIGHT_API_VERSION`
+to override it. `capabilities` adds the Server's `api` block when it sends one.
 An older CLI rejects `--local`; treat that as an unavailable local feature
 and use the legacy `send --progress ...` argv before preparing anything.
 The default `capabilities` command still queries the Server.
