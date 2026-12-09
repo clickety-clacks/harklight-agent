@@ -132,13 +132,24 @@ def correlated(j, agent, phone):
     j.equal((status, sent_state(theirs.item)[2]), (200, "retracted"),
             "without naming a Chat, another connection of the account can retract")
 
-    # Receipts for one Chat line: refused, then rerouted, then too late to change.
+    # Another connection of the same account may receipt a Chat; the receipt is
+    # recorded on the conversation itself, for its own connection.
+    shared = j.send(agent, "--reply")
+    line = said(shared.item, "anyone?")
+    status, other = j.device_request(j.agent("other"), "POST",
+                                     f"/v2/agent/messages/{shared.item}/entries/{line}/receipt",
+                                     {"outcome": "handed"})
+    j.equal((status, other["status"], other["stage_outcome"]), (200, "recorded", "handed"),
+            "another connection of the account can receipt this Chat")
+    seen = next(e for e in entries(shared.item) if e["entry_id"] == line)["delivery"]
+    j.equal((seen["delivered"], seen["outcome"]), (True, "handed"), "the conversation's own connection sees the Chat delivered and handed off")
+    own = agent.ok("receipt", "--item-id", shared.item, "--entry-id", line, "--not-handed", "late")["response"]
+    j.equal((own["status"], own["stage_outcome"]), ("superseded", "handed"),
+            "the conversation's own connection finds that receipt already recorded")
+
+    # Receipts for one Chat line: not handed, then rerouted, then too late to change.
     talk = j.send(agent, "--reply")
     line = said(talk.item, "are you there?")
-    status, _ = j.device_request(j.agent("other"), "POST",
-                                 f"/v2/agent/messages/{talk.item}/entries/{line}/receipt",
-                                 {"outcome": "handed"})
-    j.equal(status, 404, "another connection cannot receipt this Chat")
     receipt = ["receipt", "--item-id", talk.item, "--entry-id", line]
     first = agent.ok(*receipt, "--not-handed", "no session")["response"]["entry"]["delivery"]
     j.equal((first["delivered"], first["outcome"]), (True, "not_handed"), "a Chat can be receipted as not handed")
