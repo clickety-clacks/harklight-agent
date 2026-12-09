@@ -180,6 +180,15 @@ def refresh_after_upgrade(j):
 
     # Upgrade: the same computer now runs the new Agent. Any command refreshes the skill.
     new = j.client(name="new computer")
+    # A program that embeds the Agent with its own state directory (as Tightbeam does)
+    # leaves the person's skills and refresh record alone.
+    record = f"{j.home}/.local/state/harklight-agent/skill-version"
+    recorded = read_bytes(record) if os.path.exists(record) else None
+    embedded = new.with_env(HARKLIGHT_AGENT_STATE_DIR=j.path("embedded-state"))
+    j.equal(embedded.run("journal-id").code, 0, "an embedded Agent's command succeeds")
+    j.equal(read_bytes(claude_skill), before, "an embedded Agent does not refresh the person's skill")
+    j.equal(read_bytes(record) if os.path.exists(record) else None, recorded,
+            "nor write the person's refresh record")
     ran = new.run("journal-id")
     j.equal(ran.code, 0, "the first command after the upgrade succeeds")
     j.check(ran.json.get("journal_id"), "and prints its own result")

@@ -944,7 +944,10 @@ fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     selection::select(&mut cli, &matches);
-    if !matches!(cli.command, Command::Setup { .. }) {
+    // A program that gives the Agent its own state directory (--state-dir or
+    // HARKLIGHT_AGENT_STATE_DIR) embeds it; the person's installed skills and
+    // the record of their refresh belong to the person's own install.
+    if !matches!(cli.command, Command::Setup { .. }) && matches.value_source("state_dir").is_none() {
         setup::refresh_after_upgrade();
     }
     if let Command::Setup {

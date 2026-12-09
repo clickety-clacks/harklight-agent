@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An Agent given its own state directory (`--state-dir` or
+  `HARKLIGHT_AGENT_STATE_DIR`), as a program that embeds it does, no longer
+  refreshes the person's installed Harklight skill or writes the person's
+  refresh record under their default state directory. The person's own
+  install still refreshes after an upgrade.
+
+## Unreleased
+
 - Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
   `choice_groups` argument ask several questions in one request, each with its
   own question, choices and Other. The answer has one entry per group
