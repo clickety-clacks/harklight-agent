@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.2.19
+## 0.2.20
 
 - `listen` and `read` skip a live-update kind this version does not know,
   instead of treating it as an invalid change and reconnecting forever. The
@@ -13,6 +13,11 @@
   `capabilities --local` reports it as `api_version`, and `capabilities`
   reports the Server's `api` block from `/v2/me` when the Server sends one.
   Output is otherwise unchanged.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.19
 
 - `send` (Progress) and `progress` take `--next-update-due WHEN`, an RFC 3339
   time or a duration from now such as `45m`, `6h` or `2d`: when you expect to
