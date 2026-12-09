@@ -52,6 +52,47 @@ def run(j):
     j.equal([(a["id"], a["label"], a["kind"]) for a in actions], [("yes", "Yes", "value"), ("reply", "Other", "text")],
             "revise replaces choices with named choices and keeps a written answer open")
 
+    # Other: every send and revision of a request with choices offers it exactly once.
+    other = {"id": "harklight:other", "kind": "text", "label": "Other"}
+    reply = {"id": "reply", "kind": "text", "label": "Reply"}
+    why = {"id": "why", "kind": "text", "label": "Why"}
+    yes, no = [{"id": i, "kind": "value", "label": i.title(), "value": i} for i in ("yes", "no")]
+    pick = j.send(agent, "--choice", "Yes", sender=sender)
+
+    def actions():
+        return j.item(phone, pick.item)["message"]["answer_ui"]["actions"]
+
+    def replace(base, offered, run=agent.ok):
+        message = {"title": pick.title, "message_type": "request", "created_at": 1796000000000,
+                   "answer_ui": {"schema": "attention-client.actions/1", "actions": offered}}
+        return run("revise", "--item-id", pick.item, "--base-revision", str(base), "--message-json",
+                   j.path("actions.json", json.dumps(message)))
+
+    j.equal([a["id"] for a in actions()], ["choice-1", "harklight:other"], "a send with choices gets Other")
+    replace(1, [no])
+    j.equal(actions(), [no, other], "so does a revision that replaces the choices")
+    agent.ok("revise", "--item-id", pick.item, "--base-revision", "2", "--title", pick.title,
+             "--body", "More")
+    j.equal(actions(), [no, other], "a revision that keeps them keeps one Other")
+    refused = replace(3, [no, reply, why], run=agent.refused)
+    j.equal(refused.json["error"], "invalid_field", "two text actions beside choices are refused")
+    j.equal((actions(), j.item(phone, pick.item)["request_revision"]), ([no, other], 3), "and change nothing")
+    replace(3, [reply, yes])
+    j.equal(actions(), [dict(reply, label="Other"), yes], "a single text action is the Other, with its ID and place")
+    replace(4, [yes, other])
+    j.equal(actions(), [yes, other], "Harklight's own Other sent back is unchanged")
+
+    # A revision can change the type, with controls to match.
+    notice = j.send(agent, kind="fyi", sender=sender)
+    asked = {"title": j.unique("Question"), "message_type": "request", "created_at": 1796000000000,
+             "answer_ui": {"schema": "attention-client.actions/1", "actions": [reply]}}
+    j.equal(j.item(phone, notice.item)["message"]["message_type"], "fyi", "it starts as an FYI")
+    agent.ok("revise", "--item-id", notice.item, "--base-revision", "1", "--message-json",
+             j.path("asked.json", json.dumps(asked)))
+    now = j.item(phone, notice.item)
+    j.equal((now["request_revision"], now["message"]["message_type"], now["message"]["answer_ui"]["actions"]),
+            (2, "request", [reply]), "a revision turns an FYI into a request")
+
     # Retract, by item and by message ID.
     done = agent.ok("retract", "--item-id", sent.item)
     j.equal((done["kind"], state(sent.item)), ("committed", "retracted"), "retract closes the message for the person")
