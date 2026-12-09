@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `send` (Progress) and `progress` take `--next-update-due WHEN`, an RFC 3339
+  time or a duration from now such as `45m`, `6h` or `2d`: when you expect to
+  send the next update. It is sent as `next_update_due_at_ms`, and
+  `retry --op-id` repeats it unchanged. If omitted, Harklight assumes one day.
+  When it passes with no update and the bar is below 100%, Harklight reminds
+  you with a `progress_update_due` advisory on the change feed and in the sent
+  message's `advisories` (at most two reminders 24 hours apart, never sooner
+  than 30 minutes after an update); acknowledge it with `advisory-ack`. The
+  MCP `send` and `progress` tools pass a `next_update_due` argument through
+  as the option.
+  Requires a Server that advertises `features.progress_reminders`; on other
+  Servers the option results in `unsupported` (exit 5) before anything is sent.
+
 - After an upgrade, the first command a newer `harklight-agent` runs refreshes the Harklight
   skill that setup installed, as `harklight-agent setup` with no arguments does,
   for every install route. Skills that setup did not install are left exactly as
