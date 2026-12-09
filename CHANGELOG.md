@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.21
 
 - A copy of `harklight-agent` run with its own identity or state directory
   (`HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_AGENT_STATE_DIR` or the matching
@@ -16,6 +16,9 @@
   reason `grouped_choices_unsupported`, the same refusal the Server gives when a
   device the person uses cannot show groups: send each question as its own
   request. A Server refusal's `message` is now also the command's error text.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.20
 
