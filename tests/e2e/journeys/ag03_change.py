@@ -46,9 +46,11 @@ def run(j):
             "a whole message from a file replaces the content")
 
     named = j.path("choices.json", json.dumps([{"id": "yes", "label": "Yes"}]))
-    agent.ok("revise", "--item-id", sent.item, "--base-revision", "3", "--title", title, "--choices-json", named)
-    j.equal(j.item(phone, sent.item)["message"]["answer_ui"]["actions"][0]["id"], "yes",
-            "revise replaces choices with named choices")
+    agent.ok("revise", "--item-id", sent.item, "--base-revision", "3", "--title", title, "--choices-json", named,
+             "--reply")
+    actions = j.item(phone, sent.item)["message"]["answer_ui"]["actions"]
+    j.equal([(a["id"], a["label"], a["kind"]) for a in actions], [("yes", "Yes", "value"), ("reply", "Other", "text")],
+            "revise replaces choices with named choices and keeps a written answer open")
 
     # Retract, by item and by message ID.
     done = agent.ok("retract", "--item-id", sent.item)
@@ -79,7 +81,8 @@ def run(j):
     third = j.send(agent, "--reply", "--supersedes-local", second.op, sender=sender)
     j.equal((state(second.item), state(third.item)), ("superseded", "open"), "--supersedes-local closes the earlier message")
     found = agent.ok("search", "--sender", sender, "--state", "superseded")["items"]
-    j.check({first.item, second.item} <= {m["item_id"] for m in found}, "search filters by state")
+    listed = {m["item_id"] for m in found}
+    j.check({first.item, second.item} <= listed and third.item not in listed, "search filters by state")
 
     # Repeating an operation does not apply it twice, and its key cannot carry another change.
     plain = j.send(agent, "--reply", sender=sender)
