@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     commands::{
         MessageFieldOptions, ProgressReport, parse_next_update_due, progress_content,
-        read_named_choices, revised_message_with_fields,
+        read_choice_groups, read_named_choices, revised_message_with_fields,
     },
     files,
     journal::{
@@ -58,6 +58,7 @@ pub fn submit(
         }
         return Err(JournalError::OperationConflict(op_id).into());
     }
+    writes::check_choice_groups(client, mutation.operation, op_id, &request["message"])?;
     writes::check_new_alarm(
         client,
         mutation.operation,
@@ -230,6 +231,8 @@ pub struct InteractiveRevision<'a> {
     pub clear_choices: bool,
     /// Named `{id, label}` choices from a JSON file, replacing the current choices.
     pub choices_json: Option<&'a Path>,
+    /// Grouped questions from `--choice-groups-json`, replacing the current answer controls.
+    pub choice_groups_json: Option<&'a Path>,
     pub fields: &'a MessageFieldOptions,
     pub file_ids: Option<&'a [String]>,
     pub files: &'a [PathBuf],
@@ -260,6 +263,11 @@ pub fn revise_interactive(
     if let Some(path) = revision.choices_json {
         fields.named_choices_ui = Some(
             read_named_choices(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
+        );
+    }
+    if let Some(path) = revision.choice_groups_json {
+        fields.choice_groups_ui = Some(
+            read_choice_groups(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
         );
     }
     let snapshot = client

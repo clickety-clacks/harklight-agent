@@ -50,8 +50,10 @@ impl WriteFailure {
             } else {
                 2
             },
+            detail: output["message"]
+                .as_str()
+                .map_or_else(|| "the server refused this operation".into(), str::to_owned),
             output: Some(output),
-            detail: "the server refused this operation".into(),
         }
     }
 }
@@ -325,6 +327,31 @@ pub(super) fn unsupported(operation: &str, key: Uuid, detail: &str) -> WriteFail
     }));
     failure.detail = detail.into();
     failure
+}
+
+/// Grouped questions go only to a Server that advertises `features.choice_groups`:
+/// an older Server would store them without checking the person's devices. The
+/// refusal matches the Server's own, so an agent handles one form.
+pub(super) fn check_choice_groups(
+    client: &AgentClient,
+    operation: &str,
+    key: Uuid,
+    message: &Value,
+) -> Result<(), WriteFailure> {
+    if !crate::commands::is_choice_groups(&message["answer_ui"]) {
+        return Ok(());
+    }
+    let features = client
+        .capabilities()
+        .map_err(|error| WriteFailure::local(error.to_string()))?;
+    if features["features"]["choice_groups"] == true {
+        return Ok(());
+    }
+    Err(WriteFailure::from_saved_refusal(json!({
+        "kind":"refused","operation":operation,"op_id":key,"status":400,
+        "error":"invalid_field","field":"answer_ui","reason":"choice_groups_unsupported",
+        "message":crate::commands::CHOICE_GROUPS_SPLIT_MESSAGE,
+    })))
 }
 
 pub(super) fn check_new_alarm(
