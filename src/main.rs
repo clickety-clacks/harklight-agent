@@ -782,6 +782,20 @@ struct FeedArgs {
     /// Declare that this consumer issues handoff receipts.
     #[arg(long)]
     ack2: bool,
+    /// Own and acknowledge conversations this sender ID started (ID* for a prefix); repeatable.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["shared", "groups", "snapshot"])]
+    owner: Vec<String>,
+    /// Hear only conversations these sender IDs started (ID* for a prefix); repeatable.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["shared", "groups", "snapshot"])]
+    filter_owner: Vec<String>,
+}
+
+impl FeedArgs {
+    /// Either owner flag selects the account-wide, owner-declared feed.
+    fn owners(&self) -> Option<feed::Owners> {
+        (!self.owner.is_empty() || !self.filter_owner.is_empty())
+            .then(|| feed::Owners::new(&self.owner, &self.filter_owner))
+    }
 }
 
 #[derive(Debug, Args)]
@@ -1142,6 +1156,8 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
         .with_ack2(args.feed.ack2);
     let client = if args.feed.shared || args.feed.groups {
         shared_client(client, "read", args.feed.groups)
+    } else if let Some(owners) = args.feed.owners() {
+        client.with_owners(owners)
     } else {
         client
     };
@@ -1192,15 +1208,22 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
             );
         }
         shared_client(client, "feed", args.groups).with_continuation(args.continuation.clone())
+    } else if let Some(owners) = args.and_then(FeedArgs::owners) {
+        client.with_owners(owners)
     } else {
         client
     };
+    // An owner-declared feed has no snapshot in its account-wide revisions,
+    // so an expired --after position ends the read instead.
+    let declared = args.is_some_and(|args| args.owners().is_some());
     let session = args.and_then(|args| args.session);
     let start = match args {
         Some(FeedArgs {
             after: Some(rev), ..
         }) => {
-            if shared || matches!(&cli.command, Command::Listen(args) if args.on_expired.is_some())
+            if shared
+                || declared
+                || matches!(&cli.command, Command::Listen(args) if args.on_expired.is_some())
             {
                 feed::Start::AfterUntilExpired(*rev)
             } else {
@@ -1227,6 +1250,12 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
                 .and_then(|_| stdout.flush())
                 .unwrap_or_else(|error| fail(error.to_string(), 1));
             std::process::exit(2);
+        }
+        if let Some(value) = error.machine_result() {
+            writeln!(stdout, "{value}")
+                .and_then(|_| stdout.flush())
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            std::process::exit(error.exit_code());
         }
         if error.is_internal_error() {
             fail(format!("{failure_context}: {error}"), error.exit_code());

@@ -85,15 +85,38 @@ pub fn with_account_argument(accounts: Option<&str>) -> Vec<Value> {
         .iter()
         .cloned()
         .map(|mut tool| {
+            let feed = matches!(tool["name"].as_str(), Some("read" | "listen"));
             if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
                 properties.insert(
                     "account".into(),
                     json!({"type": "string", "description": description}),
                 );
+                if feed {
+                    properties.extend(owner_arguments());
+                }
             }
             tool
         })
         .collect()
+}
+
+/// The Agent's owner declaration on `read` and `listen`.
+fn owner_arguments() -> [(String, Value); 2] {
+    let list = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    [
+        (
+            "owner".into(),
+            list(
+                "Sender IDs whose conversations this reader owns and acknowledges; an ID ending in * is a prefix. Either owner argument reads every connection of the account; rows carry owner and owned.",
+            ),
+        ),
+        (
+            "filter_owner".into(),
+            list(
+                "Hear only conversations started by these sender IDs; an ID ending in * is a prefix.",
+            ),
+        ),
+    ]
 }
 
 fn tool(name: &str) -> Option<&'static Value> {
@@ -978,11 +1001,14 @@ fn current_title(call: &Call<'_, '_>) -> Result<String> {
     })
 }
 
-fn feed_scope(argv: &mut Argv, args: &Args<'_>) {
+fn feed_scope(argv: &mut Argv, args: &Args<'_>) -> Result<()> {
     argv.field(args, "session", "--session")
         .flag("--all-sessions", args.flag("all_sessions"))
         .flag("--ack2", args.flag("ack2"))
-        .scope(args);
+        .scope(args)
+        .each("--owner", args.strings("owner")?)
+        .each("--filter-owner", args.strings("filter_owner")?);
+    Ok(())
 }
 
 fn shared(args: &Args<'_>) -> bool {
@@ -993,7 +1019,7 @@ fn shared(args: &Args<'_>) -> bool {
 /// the CLI's way to start shared activity. Returns the rows, position and continuation.
 fn pending_baseline(call: &Call<'_, '_>) -> Result<(Vec<Value>, Value, Option<String>)> {
     let mut argv = Argv::new(&["read", "--pending", "--prepare"]);
-    feed_scope(&mut argv, &call.args);
+    feed_scope(&mut argv, &call.args)?;
     let run = call.run(&argv);
     let prepared = run
         .stdout
@@ -1005,7 +1031,7 @@ fn pending_baseline(call: &Call<'_, '_>) -> Result<(Vec<Value>, Value, Option<St
     let continuation = prepared["continuation"].as_str().map(str::to_owned);
     let mut argv = Argv::new(&["read", "--pending"]);
     argv.opt("--resume", Some(token));
-    feed_scope(&mut argv, &call.args);
+    feed_scope(&mut argv, &call.args)?;
     let run = call.run(&argv);
     if run.code != Some(0) {
         return Err(failure(&run));
@@ -1019,7 +1045,7 @@ fn read(call: &mut Call<'_, '_>) -> Result<Value> {
     let a = &call.args;
     if a.present("after") {
         let mut argv = Argv::new(&["read"]);
-        feed_scope(&mut argv, a);
+        feed_scope(&mut argv, a)?;
         argv.field(a, "after", "--after")
             .field(a, "continuation", "--continuation");
         let run = call.run(&argv);
@@ -1034,7 +1060,7 @@ fn read(call: &mut Call<'_, '_>) -> Result<Value> {
         let mut result = json!({"baseline":baseline,"changes":[],"rev":rev});
         if let Some(continuation) = continuation {
             let mut argv = Argv::new(&["read"]);
-            feed_scope(&mut argv, a);
+            feed_scope(&mut argv, a)?;
             argv.opt("--after", scalar(&rev))
                 .opt("--continuation", Some(continuation.clone()));
             let run = call.run(&argv);
@@ -1051,7 +1077,7 @@ fn read(call: &mut Call<'_, '_>) -> Result<Value> {
         return Ok(result);
     }
     let mut argv = Argv::new(&["read"]);
-    feed_scope(&mut argv, a);
+    feed_scope(&mut argv, a)?;
     let run = call.run(&argv);
     if run.code != Some(0) {
         return Err(failure(&run));
@@ -1076,7 +1102,7 @@ fn listen(call: &mut Call<'_, '_>) -> Result<Value> {
     };
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut argv = Argv::new(&["listen", "--next"]);
-    feed_scope(&mut argv, a);
+    feed_scope(&mut argv, a)?;
     let mut result = json!({"baseline":[],"changes":[]});
     if shared(a) {
         let (baseline, rev, continuation) = pending_baseline(call)?;

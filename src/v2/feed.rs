@@ -7,11 +7,13 @@ use std::{
 };
 
 use reqwest::{
-    blocking::Response,
+    Url,
+    blocking::{Client, RequestBuilder, Response},
     header::{ACCEPT, CONTENT_TYPE},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -28,6 +30,51 @@ pub struct Change {
     pub rev: u64,
     pub kind: String,
     pub data: Value,
+    /// The sender ID that started the conversation (owner-declared reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Whether this reader owns the conversation (owner-declared reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned: Option<bool>,
+}
+
+/// An owner declaration: the sender IDs (or `prefix*`) whose conversations
+/// this reader owns and acknowledges, and the ones it hears. Each list is
+/// deduplicated and sorted, so the same declaration is one journal scope.
+#[derive(Debug, Clone, Serialize)]
+pub struct Owners {
+    owner: Vec<String>,
+    filter_owner: Vec<String>,
+}
+
+impl Owners {
+    pub fn new(owner: &[String], filter_owner: &[String]) -> Self {
+        let canonical = |list: &[String]| {
+            let set: BTreeSet<_> = list.iter().cloned().collect();
+            set.into_iter().collect()
+        };
+        Self {
+            owner: canonical(owner),
+            filter_owner: canonical(filter_owner),
+        }
+    }
+}
+
+/// The journal scope of a reader: its session filter (empty for all
+/// sessions), and for an owner-declared reader a digest of its declaration,
+/// whose account-wide cursor must not mix with another declaration's.
+pub(crate) fn journal_scope(session: Option<Uuid>, owners: Option<&Owners>) -> String {
+    let scope = session.map(|id| id.to_string()).unwrap_or_default();
+    match owners {
+        None => scope,
+        Some(owners) => {
+            let declaration = serde_json::to_vec(owners).expect("owner lists serialize");
+            format!(
+                "{scope}:owners:{}",
+                hex::encode(Sha256::digest(declaration))
+            )
+        }
+    }
 }
 
 impl Change {
@@ -96,6 +143,8 @@ pub enum FeedError {
     InternalClosing { request_id: Option<String> },
     #[error("could not emit agent feed output: {0}")]
     Output(io::Error),
+    #[error("the Server does not support owner declarations")]
+    OwnersUnsupported,
 }
 
 impl FeedError {
@@ -109,6 +158,7 @@ impl FeedError {
 
     pub fn exit_code(&self) -> i32 {
         match self {
+            Self::OwnersUnsupported => 5,
             Self::Api(V2Error::Http {
                 token: Some(token), ..
             }) if token == "unsupported" => 5,
@@ -120,9 +170,45 @@ impl FeedError {
             _ => 1,
         }
     }
+
+    pub fn machine_result(&self) -> Option<Value> {
+        match self {
+            Self::OwnersUnsupported => {
+                Some(json!({"kind":"unsupported","operation":"owner_declaration"}))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl AgentClient {
+    /// Read the account-wide feed, owning and hearing the declared senders.
+    pub fn with_owners(mut self, owners: Owners) -> Self {
+        self.owners = Some(owners);
+        self
+    }
+
+    /// An owner-declared reader POSTs its declaration to the feed routes.
+    fn feed_request(&self, client: &Client, url: Url) -> RequestBuilder {
+        match &self.owners {
+            Some(owners) => client.post(url).json(owners),
+            None => client.get(url),
+        }
+    }
+
+    fn declared<T>(&self, result: Result<T, V2Error>) -> Result<T, FeedError> {
+        match result {
+            Err(V2Error::Http {
+                status: 404,
+                token: Some(token),
+                ..
+            }) if self.owners.is_some() && token == "not_found" => {
+                Err(FeedError::OwnersUnsupported)
+            }
+            result => Ok(result?),
+        }
+    }
+
     pub fn with_ack2(mut self, ack2: bool) -> Self {
         self.ack2 = ack2;
         self
@@ -168,9 +254,12 @@ impl AgentClient {
             url.query_pairs_mut()
                 .append_pair("session", &session.to_string());
         }
-        let request = self.client.get(url).header(ACCEPT, "application/json");
-        let value =
-            self.read_json(self.continuation_request(Self::delivery_request(request, ack2)))?;
+        let request = self
+            .feed_request(&self.client, url)
+            .header(ACCEPT, "application/json");
+        let value = self.declared(
+            self.read_json(self.continuation_request(Self::delivery_request(request, ack2))),
+        )?;
         let batch: Batch = serde_json::from_value(value).map_err(|_| FeedError::InvalidChange)?;
         let mut previous = after;
         for change in &batch.changes {
@@ -204,12 +293,13 @@ impl AgentClient {
         if self.focus {
             url.query_pairs_mut().append_pair("focus", "1");
         }
-        let request = stream_client
-            .get(url)
+        let request = self
+            .feed_request(stream_client, url)
             .header(ACCEPT, "text/event-stream")
             .header("Last-Event-ID", after.to_string());
-        let response =
-            self.send_checked(self.continuation_request(Self::delivery_request(request, ack2)))?;
+        let response = self.declared(
+            self.send_checked(self.continuation_request(Self::delivery_request(request, ack2))),
+        )?;
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -224,6 +314,7 @@ impl AgentClient {
         Ok(EventStream {
             request_id: header(&response, "Request-Id").map(str::to_owned),
             shared: self.shared,
+            declared: self.owners.is_some(),
             reader: BufReader::new(response),
         })
     }
@@ -242,13 +333,16 @@ impl AgentClient {
         if let Some(page) = page {
             url.query_pairs_mut().append_pair("page", page);
         }
-        let request = self.client.get(url).header(ACCEPT, "application/json");
-        Ok(self.read_json(Self::delivery_request(request, ack2))?)
+        let request = self
+            .feed_request(&self.client, url)
+            .header(ACCEPT, "application/json");
+        self.declared(self.read_json(Self::delivery_request(request, ack2)))
     }
 }
 
 struct EventStream {
     shared: bool,
+    declared: bool,
     reader: BufReader<Response>,
     request_id: Option<String>,
 }
@@ -279,7 +373,7 @@ impl EventStream {
                     id = None;
                     continue;
                 }
-                let data: Value =
+                let mut data: Value =
                     serde_json::from_str(&data.join("\n")).map_err(|_| FeedError::InvalidChange)?;
                 let parsed = match (event.as_str(), id) {
                     ("focus", None) if data["focus"].is_object() => Event::Focus(data),
@@ -294,10 +388,23 @@ impl EventStream {
                         if matches!(kind, "message" | "entry" | "advisory")
                             || (self.shared && matches!(kind, "seen" | "answer")) =>
                     {
+                        // An owner-declared feed carries the change's owner
+                        // and owned members beside its data.
+                        let (owner, owned) = match data.as_object_mut() {
+                            Some(object) if self.declared => (
+                                object
+                                    .remove("owner")
+                                    .and_then(|owner| owner.as_str().map(str::to_owned)),
+                                object.remove("owned").and_then(|owned| owned.as_bool()),
+                            ),
+                            _ => (None, None),
+                        };
                         let change = Change {
                             rev,
                             kind: event,
                             data,
+                            owner,
+                            owned,
                         };
                         change.resource_key()?;
                         Event::Change(change)
@@ -336,7 +443,7 @@ pub fn run(
     } else {
         Some(client.identity.device_client_with_timeout(stream_timeout)?)
     };
-    let scope = session.map(|id| id.to_string()).unwrap_or_default();
+    let scope = journal_scope(session, client.owners.as_ref());
     let uses_journal = matches!(start, Start::Journal) && !matches!(mode, Mode::Focus);
     let saved = if uses_journal {
         journal.v2_feed_cursor(&scope)?
@@ -631,10 +738,18 @@ fn emit_change(
     output: &mut impl FnMut(&Value) -> io::Result<()>,
     change: &Change,
 ) -> Result<(), FeedError> {
-    emit_value(
-        output,
-        json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())}),
-    )
+    emit_value(output, change_value(change))
+}
+
+fn change_value(change: &Change) -> Value {
+    let mut value = json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())});
+    if let Some(owner) = &change.owner {
+        value["owner"] = owner.as_str().into();
+    }
+    if let Some(owned) = change.owned {
+        value["owned"] = owned.into();
+    }
+    value
 }
 
 const MAX_BACKOFF_SECS: u64 = 25;
@@ -892,6 +1007,8 @@ fn add_snapshot(
         kind: kind.to_owned(),
         rev,
         data,
+        owner: None,
+        owned: None,
     };
     change.resource_key()?;
     records.push(change);
@@ -1662,5 +1779,90 @@ mod tests {
         assert!(matches!(error, FeedError::Output(_)));
         assert_eq!(journal.v2_feed_cursor("").unwrap(), Some(40));
         live.requests();
+    }
+
+    #[test]
+    fn owner_declared_read_posts_its_declaration_and_keeps_its_own_checkpoint() {
+        let (_root, journal) = open();
+        let session = Uuid::new_v4();
+        let (mut chat, mut answer) = retained_turns(session);
+        chat["owner"] = "app:a,b".into();
+        chat["owned"] = true.into();
+        answer["owner"] = "app:other".into();
+        answer["owned"] = false.into();
+        let server = SlowServer::sequence(vec![
+            delivery_start(40, "first"),
+            delivery_page(40, vec![chat.clone(), answer.clone()], None),
+            FixtureResponse::json(json!({"rev":40,"changes":[],"more":false})),
+        ]);
+        let owners = Owners::new(&["app:a,b".into(), "tool:*".into(), "app:a,b".into()], &[]);
+        let declared = client(&server).with_owners(owners.clone());
+        let mut output = Vec::new();
+        run(
+            &declared,
+            &journal,
+            Some(session),
+            Start::Journal,
+            Mode::Read,
+            |value| {
+                output.push(value.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut settled = answer.clone();
+        settled["pending"] = false.into();
+        assert_eq!(output[1], chat);
+        assert_eq!(output[2], settled);
+        let body = json!({"owner":["app:a,b","tool:*"],"filter_owner":[]});
+        for request in server.requests() {
+            assert!(
+                request.line.starts_with("POST /v2/agent/"),
+                "{}",
+                request.line
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&request.body).unwrap(),
+                body
+            );
+        }
+        let scope = journal_scope(Some(session), Some(&owners));
+        let other = Owners::new(&["app:a,b".into()], &[]);
+        assert_eq!(journal.v2_feed_cursor(&scope).unwrap(), Some(40));
+        assert_eq!(journal.v2_feed_cursor(&session.to_string()).unwrap(), None);
+        assert_eq!(
+            journal
+                .v2_feed_cursor(&journal_scope(Some(session), Some(&other)))
+                .unwrap(),
+            None
+        );
+        assert_eq!(journal_scope(Some(session), None), session.to_string());
+    }
+
+    #[test]
+    fn owner_declaration_without_server_support_is_unsupported() {
+        let (_root, journal) = open();
+        let server = SlowServer::sequence(vec![FixtureResponse {
+            status: "404 Not Found",
+            headers: &[("Content-Type", "application/json")],
+            body: r#"{"error":"not_found","retryable":false,"request_id":"unsupported"}"#.into(),
+            truncate: false,
+        }]);
+        let declared = client(&server).with_owners(Owners::new(&[], &["app:a".into()]));
+        let error = run(
+            &declared,
+            &journal,
+            None,
+            Start::After(3),
+            Mode::Read,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(error.exit_code(), 5);
+        assert_eq!(
+            error.machine_result(),
+            Some(json!({"kind":"unsupported","operation":"owner_declaration"}))
+        );
+        server.requests();
     }
 }
