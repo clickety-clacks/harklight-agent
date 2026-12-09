@@ -169,10 +169,12 @@ def run(j):
             "a written answer settles a custom answer screen")
     # Long bodies: a reply and a structured result well over 64 KB.
     big = ask("--answer-ui", screen, "--file", picture)
-    long = "a long pasted reply " * 5000
-    phone.ok("person-reply", "--item-id", big.item, "--text", long)
+    long = "a long pasted reply " * 10000
+    # One command-line argument cannot carry this much, so post it as the app does.
+    status, got = j.device_request(phone, "POST", f"/v2/items/{big.item}/replies", {"text": long})
+    j.equal(status, 200, "a 200 KB reply is accepted")
     entries = agent.ok("message-entries", "--item-id", big.item)["entries"]
-    j.check(long in [e.get("text") for e in entries], "a 100 KB reply arrives whole")
+    j.check(long in [e.get("text") for e in entries], "a 200 KB reply arrives whole")
     rows = [{"choice": "blue", "note": f"row {n}"} for n in range(4000)]
     big_file = j.path("big.json", json.dumps(rows))
     j.check(os.path.getsize(big_file) > 64 * 1024, "the result is over 64 KB")
@@ -303,7 +305,7 @@ def ordering(j, agent, phone, session):
             break
         query = f"?limit=2&before={got['entries'][0]['entry_id']}"
     j.equal([e for p in pages for e in p], whole["entries"], "pages before each other cover every entry once")
-    j.check(all(len(p) == 2 for p in pages[1:]), "each page is the size asked for")
+    j.check(len(pages[0]) <= 2 and all(len(p) == 2 for p in pages[1:]), "each page is the size asked for")
 
     # Arrivals between two pages move nothing that was already there.
     for _ in range(4):
@@ -330,6 +332,7 @@ def ordering(j, agent, phone, session):
     j.fixture("start")
     items = whole_inbox(phone)
     ids = [i["item_id"] for i in items]
+    j.equal(items[ids.index(alarm.item)]["message"].get("alarm"), True, "the inbox marks the Alarm")
     j.check(ids.index(alarm.item) < ids.index(newer.item), "an older Alarm ranks before a newer message")
     alarms = [bool(i["message"].get("alarm")) for i in items if not i.get("terminal")]
     j.equal(alarms, sorted(alarms, reverse=True), "every open Alarm precedes the ordinary messages")
