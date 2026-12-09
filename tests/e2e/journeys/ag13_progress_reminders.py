@@ -154,4 +154,4 @@ def next_reminder(j, agent, item, session, number):
 
 
 JOURNEYS = [Journey("AG-13 Progress due time on send and update", ["send", "mcp"], due_time),
-            Journey("AG-13b a Progress reminder reaches the agent", ["progress-reminders"], reminder)]
+            Journey("AG-13b a Progress reminder reaches the agent", ["fyi-progress"], reminder)]
