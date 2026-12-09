@@ -115,6 +115,8 @@ def main():
         try:
             item.run(context)
             row.update(status="pass", detail="")
+        except journeys.DoesNotApply as reason:
+            row.update(status="does_not_apply", detail=str(reason))
         except journeys.NotRun as reason:
             row.update(status="not_run", detail=str(reason))
         except Exception as error:  # a journey's failure never stops the others
@@ -129,6 +131,13 @@ def main():
         print(f"{row['status']:8} {item.name} ({row['duration_ms'] / 1000:.1f}s) {row['detail'][:300]}", flush=True)
 
     report.data["servers"] = server_rows(suite.stack())  # including those journeys added
+    # Journeys for a feature the Server under test predates leave the result and
+    # are named in its note (contract C2), so they neither pass nor fail the leg.
+    skipped = [r for r in report.data["operations"] if r["status"] == "does_not_apply"]
+    if skipped:
+        report.data["operations"] = [r for r in report.data["operations"] if r["status"] != "does_not_apply"]
+        report.data["note"] = "Left out because the Server under test predates the feature: " + "; ".join(
+            f"{r['name'].split()[0]} ({r['detail']})" for r in skipped)
     report.data["finished_at"] = now()
     report.data["passed"] = all(r["status"] == "pass" for r in report.data["operations"])
     report.write()

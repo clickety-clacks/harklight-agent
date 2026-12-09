@@ -12,7 +12,7 @@ import subprocess
 
 from harness import Failed, wait_until
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 
 
 def chat(item, text):
@@ -40,7 +40,7 @@ def supported(j, agent):
     """Owner declarations need a Server with the account feed (AG-11 runs the previous release)."""
     probe = agent.run("read", "--all-sessions", "--owner", j.sender("probe"))
     if probe.code == 5 and "owner_declaration" in probe.out:
-        raise NotRun("the Server has no owner-declared delivery")
+        raise DoesNotApply("the Server has no owner-declared delivery")
     return agent
 
 

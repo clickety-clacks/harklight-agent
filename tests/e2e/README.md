@@ -22,6 +22,8 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 
 Without an archive the install journeys report `not_run`.
 
+A journey for a feature the Server under test predates (owner declarations, shared messages, Progress reminders, grouped choices, the Chat window setting) is left out of `result.json`, and its `note` names it and says why.
+
 `--only AG-03,AG-06b` runs single journeys by hand.
 
 By hand:
