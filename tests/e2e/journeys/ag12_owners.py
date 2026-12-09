@@ -458,5 +458,5 @@ JOURNEYS = [
     Journey("AG-12i Server rollback and re-upgrade", ["upgrade"], rollback),
     Journey("AG-12j shared conversations on the owner feed", ["feed", "shared-groups"], shared),
     Journey("AG-12k a connection removed during a declared baseline", ["feed"], revoked),
-    Journey("AG-12k a focus follower acknowledges nothing", ["feed", "focus-priority"], focus_follower),
+    Journey("AG-12l a focus follower acknowledges nothing", ["feed", "focus-priority"], focus_follower),
 ]
