@@ -337,6 +337,7 @@ def shared(j):
     """Shared conversations join the account feed: the sender that started one owns it."""
     from .ag09_shared_groups import start, theirs
     name, agent, people, devices = start(j, "owners")
+    supported(j, agent)
     other = j.agent("other", server=name)
     owner = j.sender("shared")
     sent = agent.ok("send", "--session", "new", "--sender-id", owner, "--type", "request",
