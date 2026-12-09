@@ -4,7 +4,7 @@ import re
 
 from harness import wait_until
 
-from . import Journey
+from . import Journey, NotRun
 
 
 def invitation(j, label):
@@ -144,4 +144,78 @@ def run(j):
     status = declined.run("enroll", "status")
     j.equal(status.json["state"], "declined", "enroll status says declined after the owner declines")
 
-JOURNEYS = [Journey("AG-01 set up and enrol", ["enroll"], run)]
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def refresh_after_upgrade(j):
+    """An upgraded Agent refreshes the skills setup installed the first time it runs."""
+    old_agent = os.environ.get("HARKLIGHT_E2E_PREVIOUS_AGENT")
+    if not old_agent:
+        raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_AGENT")
+    j.server()
+    # The person's phone is another computer, so its Agent never sees this one's skills.
+    elsewhere = j.path("phone-home")
+    os.makedirs(elsewhere)
+    phone = j.device().with_env(HOME=elsewhere, XDG_DATA_HOME=f"{elsewhere}/.local/share",
+                                XDG_STATE_HOME=f"{elsewhere}/.local/state", CODEX_HOME=f"{elsewhere}/.codex")
+    old = j.client(name="old computer", binary=old_agent)
+    os.makedirs(f"{j.home}/.claude")
+    os.makedirs(f"{j.home}/.codex")
+    claude_skill = f"{j.home}/.claude/skills/harklight/SKILL.md"
+    codex_skill = f"{j.home}/.agents/skills/harklight/SKILL.md"
+    other_skill = f"{j.home}/.claude/skills/mine/SKILL.md"
+    os.makedirs(os.path.dirname(other_skill))
+    with open(other_skill, "w") as f:
+        f.write("---\nname: mine\n---\nMy own skill.\n")
+
+    setup_and_answer(j, old, phone, ["setup", invitation(j, "older"), "--label", j.unique("Computer")])
+    before = read_bytes(claude_skill)
+    # The person replaces the Codex Harklight skill with their own.
+    with open(codex_skill, "w") as f:
+        f.write("---\nname: harklight\n---\nMy own Harklight notes.\n")
+    custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
+
+    # Upgrade: the same computer now runs the new Agent. Any command refreshes the skill.
+    new = j.client(name="new computer")
+    ran = new.run("journal-id")
+    j.equal(ran.code, 0, "the first command after the upgrade succeeds")
+    j.check(ran.json.get("journal_id"), "and prints its own result")
+    j.equal(ran.err, "", "a refresh that succeeds prints nothing")
+    after = read_bytes(claude_skill)
+    j.check(after != before and b"installed-by: harklight-agent setup" in after,
+            "the skill the older setup installed now has the new version's text")
+    for path, text in custom.items():
+        j.equal(read_bytes(path), text, f"a skill setup did not install is unchanged: {path}")
+    new.ok("journal-id")
+    again = new.run("setup")
+    j.equal(again.code, 0, "setup after the upgrade succeeds")
+    j.equal(read_bytes(claude_skill), after, "the refreshed skill is the one setup installs")
+    for path, text in custom.items():
+        j.equal(read_bytes(path), text, f"and setup leaves the person's skill unchanged: {path}")
+
+    # A refresh that fails reports it and the command still runs; the next run tries again.
+    version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
+    j.check(os.path.exists(version_file), "the Agent records the version whose skills it installed")
+    os.remove(version_file)
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    directory = os.path.dirname(claude_skill)
+    os.chmod(directory, 0o555)
+    try:
+        failed = new.run("journal-id")
+    finally:
+        os.chmod(directory, 0o755)
+    j.equal(failed.code, 0, "a failed refresh does not stop the command")
+    j.check(failed.json.get("journal_id"), "the command prints its own result")
+    j.check("Could not refresh the Harklight skill" in failed.err and claude_skill in failed.err,
+            "and says which skill it could not refresh")
+    j.equal(read_bytes(claude_skill), before, "the skill is left as it was")
+    retried = new.run("journal-id")
+    j.equal((retried.code, retried.err), (0, ""), "the next command refreshes it quietly")
+    j.equal(read_bytes(claude_skill), after, "with the new version's text")
+
+
+JOURNEYS = [Journey("AG-01 set up and enrol", ["enroll"], run),
+            Journey("AG-01b skill refresh after an upgrade", ["enroll"], refresh_after_upgrade)]

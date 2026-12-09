@@ -47,6 +47,10 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Connect this computer to Harklight or refresh an existing setup.
+    ///
+    /// With no arguments on a connected computer, setup shows the connection
+    /// and refreshes the Harklight skill it installed. After an upgrade, the
+    /// first harklight-agent command refreshes that skill the same way.
     Setup {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
@@ -883,6 +887,9 @@ fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     selection::select(&mut cli, &matches);
+    if !matches!(cli.command, Command::Setup { .. }) {
+        setup::refresh_after_upgrade();
+    }
     if let Command::Setup {
         invitation,
         label,

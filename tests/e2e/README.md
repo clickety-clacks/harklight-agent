@@ -41,6 +41,7 @@ has every command the journey ran and what it printed.
 | Journey | Covers |
 |---|---|
 | AG-01 | setup, enrolment, owner approval and decline, named accounts, capabilities |
+| AG-01b | after an upgrade from an older Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT`), the first command refreshes the skill setup installed and leaves the person's own skills unchanged; a failed refresh does not stop the command |
 | AG-02 | every kind of message and option; get, list, entries, search, paging |
 | AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
 | AG-04 | the person's inbox and answers, Seen, dismiss; the agent's wake, result and receipt |

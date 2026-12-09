@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- After an upgrade, the first `harklight-agent` command refreshes the Harklight
+  skill that setup installed, as `harklight-agent setup` with no arguments does,
+  for every install route. Skills that setup did not install are left exactly as
+  they are. A refresh that fails says why on stderr and the command still runs.
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.
 - `revise` and `progress` work on a message that was sent with `--supersedes`
