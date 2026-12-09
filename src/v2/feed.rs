@@ -97,7 +97,7 @@ fn known_change_kind(kind: &str) -> bool {
 
 fn skipped_kind_notice(kind: &str) {
     eprintln!(
-        "listen: skipped unknown live-update kind \"{kind}\"; upgrade harklight-agent to receive it"
+        "harklight-agent: skipped unknown live-update kind \"{kind}\"; upgrade harklight-agent to receive it"
     );
 }
 

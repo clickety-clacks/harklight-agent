@@ -41,7 +41,8 @@
   take `owner` and `filter_owner` arrays. Requires a Server with owner
   declarations; an older Server results in `unsupported` (exit 5).
 
-Compatibility: protocol 0.2. Works with every supported Server; a Server that
+Compatibility: protocol 0.2, Harklight API version 2026-12-09 (the baseline,
+today's API). Works with every supported Server; a Server that
 predates API versions ignores the version header. A newer Server keeps this
 listener working when it adds live-update kinds this version does not know.
 
