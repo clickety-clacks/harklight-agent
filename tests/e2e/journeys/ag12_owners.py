@@ -310,7 +310,7 @@ def listening(j):
 
 
 def rollback(j):
-    """A Server rolled back and upgraded again makes a declared reader re-baseline instead of missing work."""
+    """A declared reader misses no work across a Server rollback and re-upgrade."""
     previous = os.environ.get("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
     if not previous:
         raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
@@ -324,11 +324,13 @@ def rollback(j):
     j.check(any(chat(sent.item, "before rollback")(r) for r in rows), "the declared reader saves a checkpoint")
 
     j.fixture("upgrade", "--server-package", previous, server=name)
+    rolled_back_to = tuple(int(n) for n in j.server(name)["version"].split("."))
     phone.ok("person-reply", "--item-id", sent.item, "--text", "while rolled back")
     j.fixture("upgrade", "--server-package", j.server()["package_dir"], server=name)
 
     rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
-    j.check(any(r.get("kind") == "baseline" for r in rows), "the declared reader re-baselines")
+    if rolled_back_to < (0, 2, 49):  # no account log before 0.2.49
+        j.check(any(r.get("kind") == "baseline" for r in rows), "the declared reader re-baselines")
     got = next((r for r in rows if chat(sent.item, "while rolled back")(r)), None)
     j.check(got is not None and got.get("owned") is True,
             "the Chat written by the rolled-back Server reaches its owner after the re-upgrade")
