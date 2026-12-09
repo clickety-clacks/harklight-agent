@@ -112,6 +112,13 @@ def run(j):
     j.equal((by_id["item"]["item_id"], by_id["view"]), (request.item, "account"),
             "message-get finds a message by sender and message ID")
 
+    # Search by session and by message ID.
+    for args, what in ((["--session", request.session], "session"), (["--message-id", message_id], "message ID")):
+        found = agent.ok("search", *args)["items"]
+        j.equal([m["item_id"] for m in found], [request.item], f"search filters by {what}")
+    found = agent.ok("search", "--session", request.session, "--sender", j.sender())
+    j.equal(found["items"], [], "search filters combine")
+
     for n in range(3):
         agent.ok("reply", "--item-id", written.item, "--body", f"note {n}")
     newest = agent.ok("message-entries", "--item-id", written.item, "--limit", "2")
@@ -126,7 +133,8 @@ def run(j):
     # Another agent of the same account reads it as an account view.
     other = j.agent("other")
     foreign = other.ok("message-get", "--item-id", request.item)
-    j.check(request.title in json.dumps(foreign), "another connection of the account can read the message")
+    j.equal((foreign["view"], foreign["item"]["item_id"], foreign["item"]["message"]["title"]),
+            ("account", request.item, request.title), "another connection of the account reads it as an account view")
 
     # Prepare is offline until execute; execute and retry give one message.
     op = str(uuid.uuid4())
