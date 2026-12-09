@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.45"
+version: "0.2.48"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -139,6 +139,10 @@ not evidence that a particular app version or notification displayed the name.
   body for context and your recommendation.
 - **Open question (`--type request --reply`, no choices):** Use only when the
   answer genuinely cannot be a set of options.
+- **Grouped questions (`--type request --choice-groups-json FILE`):** Several
+  related questions in one request. Each group has its own question and its own
+  choices; Harklight adds Other to every group. Use it when the questions belong
+  together; otherwise send separate requests.
 
 Create Progress with the currently supported creation syntax:
 
@@ -177,7 +181,31 @@ The answer is the chosen choice, with an optional note in
 that supports Other. A request needs choices (`--choice` or `--choices-json`)
 or `--reply`; either is enough. An FYI cannot be combined with choices or
 `--reply`. Repeated `--choice` options submit their exact label as a JSON string.
-Every send carries a valid
+For grouped questions, write a JSON file holding an array of groups, each with
+an `id`, a `question` and `choices` (labels, or `{"id", "label"}` objects as in
+`--choices-json`):
+
+```sh
+cat > groups.json <<'JSON'
+[{"id": "day", "question": "Which day?", "choices": ["Tuesday", "Thursday"]},
+ {"id": "place", "question": "Where?", "choices": ["Office", "Park"]}]
+JSON
+harklight-agent send --session new --sender-id "Claude Code" --type request \
+  --title "Plan the offsite" --choice-groups-json groups.json
+```
+
+The person must answer every group, with a choice or Other's text, before
+submitting. The answer is one `terminal.outcome` of kind `groups` with one entry
+per group, in group order: `{"id": "day", "answer": {"kind": "choice", "id",
+"label", "note"?}}` or `{"id": "place", "answer": {"kind": "reply", "text"}}`.
+The raw `terminal.answer` is an object keyed by group id. A person who cannot
+show the groups may instead write one reply to the whole message, which arrives
+as an ordinary `reply`. If a grouped send is refused with reason
+`choice_groups_unsupported`, a device or browser the person uses, or the Server,
+cannot show grouped questions: send each question as its own request message
+with its own choices. Sending the groups again is refused the same way.
+
+Every other send carries a valid
 `attention-client.actions/1` descriptor: text actions return the entered JSON
 string; value actions return their exact JSON value, and a note never changes
 that value. The Seen action is:
@@ -408,7 +436,9 @@ harklight-agent retract --item-id "$HARKLIGHT_ITEM"
 Use the current base revision and stop acting on a stale draft after revision;
 the CLI refuses a stale base revision before sending ("base revision does not
 match the current message", exit 2). `--choice` replaces the whole set of
-choices; Harklight adds Other again automatically. `--clear-choices` removes
+choices; Harklight adds Other again automatically. `--choice-groups-json`
+replaces the answer controls with grouped questions; a revision without it
+keeps a grouped request's groups. `--clear-choices` removes
 the choices; with `--reply` it leaves only the text Reply of an open question.
 Retraction deliberately withdraws an open request by its item ID; it is not a
 person answer and does not erase history. Its optional

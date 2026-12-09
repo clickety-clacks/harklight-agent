@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "send",
-      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -39,6 +39,58 @@
           "reply": {
             "type": "boolean",
             "description": "Offer a written answer (Reply)."
+          },
+          "choice_groups": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Several related questions in one request (--choice-groups-json), type request; use instead of choices. Each group has an id, a question and its choices (labels or {id, label}); Harklight adds Other to every group. The person answers every group before submitting; the answer is terminal.outcome kind groups with one entry per group. If refused with reason choice_groups_unsupported, send each question as its own request.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "choices"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "choices": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
           },
           "choices": {
             "type": "array",
@@ -302,6 +354,22 @@
             "minimum": 0,
             "maximum": 3600,
             "description": "How long to wait (default 60)."
+          },
+          "owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Sender ids you answer for (--owner). An entry ending in * is a prefix. Only your own conversations are marked Delivered; you hear every connection of the account."
+          },
+          "filter_owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
           }
         },
         "required": []
@@ -341,6 +409,22 @@
           "continuation": {
             "type": "string",
             "minLength": 1
+          },
+          "owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Sender ids you answer for (--owner). An entry ending in * is a prefix. Only your own conversations are marked Delivered; you hear every connection of the account."
+          },
+          "filter_owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
           }
         },
         "required": []
@@ -456,6 +540,58 @@
           "reply": {
             "type": "boolean",
             "description": "Offer a written answer (Reply)."
+          },
+          "choice_groups": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Replace the answer controls with grouped questions (--choice-groups-json): each group an id, a question and its choices; Harklight adds Other to every group. Leave it out to keep a grouped request's groups. If refused with reason choice_groups_unsupported, send each question as its own request.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "choices"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "choices": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
           },
           "choices": {
             "type": "array",

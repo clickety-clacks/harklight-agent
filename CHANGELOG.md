@@ -19,6 +19,15 @@ running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.19
 
+- Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
+  `choice_groups` argument ask several questions in one request, each with its
+  own question, choices and Other. The answer has one entry per group
+  (`terminal.outcome` kind `groups`). `revise` keeps a grouped request's groups
+  or replaces them with `--choice-groups-json`. On a Server without
+  `features.choice_groups` the send is refused with `invalid_field` `answer_ui`,
+  reason `choice_groups_unsupported`, the same refusal the Server gives when a
+  device the person uses cannot show groups: send each question as its own
+  request. A Server refusal's `message` is now also the command's error text.
 - `send` (Progress) and `progress` take `--next-update-due WHEN`, an RFC 3339
   time or a duration from now such as `45m`, `6h` or `2d`: when you expect to
   send the next update. It is sent as `next_update_due_at_ms`, and
