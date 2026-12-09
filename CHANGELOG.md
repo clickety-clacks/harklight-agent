@@ -16,6 +16,14 @@
 - `listen --follow --all-sessions --after REV --on-expired exit` prints
   `cursor_expired` and exits 2 when its position expires, as the session form
   does, instead of falling back to a snapshot.
+- `read` and `listen` take `--owner ID` and `--filter-owner ID` (repeatable,
+  `ID*` for a prefix) to declare which conversations they own. A declared
+  reader hears every connection of the account, the Server acknowledges only
+  the conversations started by its owner IDs, and each row carries `owner` and
+  `owned`; an observed (`owned: false`) baseline row carries `pending: false`.
+  Each declaration keeps its own checkpoint. The MCP `read` and `listen` tools
+  take `owner` and `filter_owner` arrays. Requires a Server with owner
+  declarations; an older Server results in `unsupported` (exit 5).
 
 ## 0.2.18
 

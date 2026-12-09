@@ -52,6 +52,7 @@ pub struct AgentClient {
     shared: bool,
     groups: bool,
     continuation: Option<String>,
+    owners: Option<feed::Owners>,
 }
 
 impl AgentClient {
@@ -69,6 +70,7 @@ impl AgentClient {
             shared: false,
             groups: false,
             continuation: None,
+            owners: None,
         })
     }
 

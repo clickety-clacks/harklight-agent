@@ -583,6 +583,33 @@ receipts for the turns it receives. On an older Server the feed works as
 before and the capability is unknown. An active baseline retains its original
 declaration through retries until the checkpoint is covered.
 
+### Owner-declared delivery
+
+Several systems can share one connection, each sending under its own sender
+ID. Give `read` or `listen` `--owner ID` to read every connection of the
+account and acknowledge only the conversations that ID started; the owner of a
+conversation is the sender ID of the message that started it. Repeat
+`--owner` for several IDs; an ID ending in `*` matches by prefix. Add
+`--filter-owner ID` (also repeatable, `*` for a prefix) to hear only those
+owners' conversations; `--filter-owner` alone hears them without
+acknowledging anything. `--session` and `--all-sessions` work as before.
+Every listener hears everything it reads; only the owner acknowledges it.
+
+Each row carries `owner` and `owned`. `owned: true` means this reader owns the
+conversation and the Server marked it Delivered. `owned: false` is an
+observation that stays pending for its owner; in a baseline it carries
+`pending: false`. These flags work with every `read` and `listen` form,
+including `--after`, `--on-expired exit` and `read --pending`, but not with
+`--snapshot`, `--shared` or `--groups`. Positions are account-wide revisions,
+not the positions of an undeclared reader, so never pass a checkpoint between
+the two. The CLI keeps a separate checkpoint for each session scope and
+declaration, so readers with different declarations can share a state
+directory; an expired `--after` position prints `cursor_expired` and exits 2.
+A Server without owner declarations results in
+`{"kind":"unsupported","operation":"owner_declaration"}` (exit 5). The MCP
+`read` and `listen` tools take the same declaration as `owner` and
+`filter_owner` string arrays.
+
 ### Hosted upgrade to 0.2.1
 
 With the Server that supports the delivery baseline, keep using
