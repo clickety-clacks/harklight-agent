@@ -85,14 +85,21 @@ def run(j):
             ("Ship", "choice-1", "after lunch"), "the agent hears the choice and its note")
 
     # Handoff receipt, then the result.
-    receipt = agent.ok("receipt", "--item-id", first.item)
+    receipt = agent.ok("receipt", "--item-id", first.item, "--agent", "e2e")
     j.equal(receipt["response"]["message"]["terminal"]["delivery"]["outcome"], "handed", "receipt reports the handoff")
+    handed = receipt["response"]["message"]["terminal"]["delivery"]
+    j.equal((handed["delivered"], handed["agent"]), (True, "e2e"), "delivered, to the agent it names")
     result = agent.ok("result", "--item-id", first.item, "--status", "applied")
     j.equal(result["kind"], "committed", "result commits")
     seen = j.item(phone, first.item)
     j.equal(seen["result"]["status"], "applied", "the person sees the agent's result")
     entries = agent.ok("message-entries", "--item-id", first.item)["entries"]
     j.equal([e["result"]["status"] for e in entries if e["kind"] == "result"], ["applied"], "the result is an entry")
+
+    delivery = agent.ok("message-get", "--item-id", first.item)["message"]["terminal"]["delivery"]
+    j.equal((delivery["delivered"], delivery["acted"]), (True, True), "the answer is delivered and acted on")
+    twice = agent.refused("result", "--item-id", first.item, "--status", "received")
+    j.equal(twice.json["error"], "already_closed", "one result settles it")
 
     # Other: the request offers it, and it is answered with the person's own words.
     other = ask()
@@ -185,9 +192,9 @@ def run(j):
     by_id = ask()
     listed = next(i for i in phone.ok("inbox", "--limit", "100")["items"] if i["item_id"] == by_id.item)
     message = listed["message"]
-    got = phone.ok("item-get", "--message-id", message["message_id"], "--sender-id", message["sender_id"])
+    got = phone.ok("item-get", f"--message-id={message['message_id']}", "--sender-id", message["sender_id"])
     j.equal(got["item"]["item_id"], by_id.item, "item-get resolves a sender and message ID")
-    phone.ok("answer", "--message-id", message["message_id"], "--sender-id", message["sender_id"],
+    phone.ok("answer", f"--message-id={message['message_id']}", "--sender-id", message["sender_id"],
              "--request-revision", "1", "--choice", "choice-2")
     j.equal(wake(by_id.session, by_id.item)["answer"], "Hold", "answer resolves a sender and message ID")
     late = phone.refused("answer", "--item-id", by_id.item, "--request-revision", "1", "--choice", "choice-1")
