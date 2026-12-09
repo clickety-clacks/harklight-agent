@@ -669,7 +669,9 @@ for waiting Chat on answered items during a historical snapshot. Server
 
 Use `focus` to read current focus; it prints `{"clients":[...]}`.
 `focus --follow` prints one JSON line per change, starting with the current
-value: `{"kind":"focus","data":{"focus":{"clients":[...]}}}`. A live
+value: `{"kind":"focus","data":{"focus":{"clients":[...]}}}`. It reads the
+feed as a hear-only reader that owns no conversations, so it never marks Chat
+or answers Delivered and leaves them pending for their owner. A live
 `listen --follow` feed includes those focus lines only with `--focus`; without
 it, the Server sends no focus events to the feed.
 Use `show --item-id ID [--chat]` to request
