@@ -55,6 +55,19 @@ pub struct AgentClient {
     owners: Option<feed::Owners>,
 }
 
+/// The Harklight API version this build speaks (baseline: today's API).
+pub const API_VERSION_PIN: &str = "2026-12-09";
+pub const API_VERSION_HEADER: &str = "Harklight-Api-Version";
+
+/// The version sent on every request: `HARKLIGHT_API_VERSION` when set and
+/// non-empty, otherwise the build's pin.
+pub fn api_version() -> String {
+    match std::env::var("HARKLIGHT_API_VERSION") {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_owned(),
+        _ => API_VERSION_PIN.to_owned(),
+    }
+}
+
 impl AgentClient {
     pub fn new(identity: EnrolledIdentity) -> Result<Self, ConfigError> {
         let client = identity.device_client()?;
@@ -107,6 +120,9 @@ impl AgentClient {
         });
         if me["features"]["alarm"] == true {
             capabilities["alarm"] = true.into();
+        }
+        if !me["api"].is_null() {
+            capabilities["api"] = me["api"].clone();
         }
         Ok(capabilities)
     }
@@ -208,6 +224,7 @@ impl AgentClient {
     }
 
     fn send(&self, request: RequestBuilder) -> Result<Response, V2Error> {
+        let request = request.header(API_VERSION_HEADER, api_version());
         let request = if self.groups {
             request.header("Harklight-Features", "shared_messages,groups")
         } else if self.shared {
@@ -255,20 +272,28 @@ impl AgentClient {
                 .filter(|token| error_status(token).is_some())
                 .map(|token| (token, body))
         });
-        let (token, field, recipients, organization_ids, reason, message, sender_id, granted_senders) =
-            match refusal {
-                Some((token, body)) => (
-                    Some(token),
-                    body.field,
-                    body.recipients,
-                    body.organization_ids,
-                    body.reason,
-                    body.message,
-                    body.sender_id,
-                    body.granted_senders,
-                ),
-                None => (None, None, None, None, None, None, None, None),
-            };
+        let (
+            token,
+            field,
+            recipients,
+            organization_ids,
+            reason,
+            message,
+            sender_id,
+            granted_senders,
+        ) = match refusal {
+            Some((token, body)) => (
+                Some(token),
+                body.field,
+                body.recipients,
+                body.organization_ids,
+                body.reason,
+                body.message,
+                body.sender_id,
+                body.granted_senders,
+            ),
+            None => (None, None, None, None, None, None, None, None),
+        };
         Err(V2Error::Http {
             status,
             request_id,
@@ -436,7 +461,10 @@ pub enum V2Error {
         #[source]
         source: reqwest::Error,
     },
-    #[error("server returned HTTP {status}: {token:?}{} (request ID {request_id:?})", refusal_detail(reason, message))]
+    #[error(
+        "server returned HTTP {status}: {token:?}{} (request ID {request_id:?})",
+        refusal_detail(reason, message)
+    )]
     Http {
         status: u16,
         token: Option<String>,
