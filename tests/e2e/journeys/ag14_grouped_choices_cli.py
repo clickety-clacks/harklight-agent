@@ -1,4 +1,4 @@
-"""AG-13 Grouped questions: several questions in one request, one answer per group."""
+"""AG-14 Grouped questions: several questions in one request, one answer per group."""
 import json
 
 from . import Journey
@@ -78,4 +78,4 @@ def run(j):
     j.equal([g["id"] for g in got["groups"]], ["day", "place"], "MCP send delivers the grouped questions")
 
 
-JOURNEYS = [Journey("AG-13 grouped questions", ["send", "answer", "mcp"], run)]
+JOURNEYS = [Journey("AG-14 grouped questions through the CLI and MCP", ["send", "answer", "mcp"], run)]
