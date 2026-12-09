@@ -1,11 +1,13 @@
 """AG-10 One MCP session that calls all 32 tools."""
 import base64
+import hashlib
 import json
 import uuid
 
 from harness import Failed
 
 from . import Journey
+from .ag04_answer import PNG, SCREEN
 from .ag09_shared_groups import make_group, start
 
 
@@ -95,7 +97,7 @@ def run(j):
         return mcp.ok("send", **arguments)["message"]
 
     # Send, with every field mapped, and the default sender.
-    sent = send(title=j.unique("MCP ask"), type="request", choices=["Yes", "--no"],
+    sent = send(title="-" + j.unique("MCP ask"), type="request", choices=["Yes", "--no"],
                   body="-starts with a hyphen", importance="high", by_when="2031-01-02T03:04:05Z", stake="s",
                   thread="t", display_name="MCP", session="new", default={"choice": "Yes", "at": "2031-01-02T03:04:05Z"},
                   choice_styles={"Yes": "primary"},
@@ -104,6 +106,7 @@ def run(j):
     j.check(item and session, "send returns the item and session")
     mine = phone.ok("item_get", item_id=item)["item"]
     message = mine["message"]
+    j.check(message["title"].startswith("-"), "a title that starts with a hyphen stays a title")
     j.equal((message["body"], message["stake"], message["thread"], message["urgency"]),
             ("-starts with a hyphen", "s", "t", "high"), "every field reaches the person")
     j.equal([a["label"] for a in message["answer_ui"]["actions"]][:2], ["Yes", "--no"], "choices keep their text")
@@ -118,18 +121,61 @@ def run(j):
     j.check(item in json.dumps(mcp.ok("messages", session=session)), "messages")
     j.check(item in json.dumps(mcp.ok("search", q=message["title"])), "search")
     j.check(item in json.dumps(phone.ok("inbox", limit=100)), "inbox")
-    start_read = mcp.ok("read", session=session)
-    j.check("rev" in json.dumps(start_read), "read returns a position")
+    by_name = phone.ok("item_get", message_id=message["message_id"], sender=connection)["item"]
+    j.equal(by_name["item_id"], item, "item_get finds a message by its sender and message ID")
+    for text in ("first", "second"):
+        phone.ok("person_reply", item_id=item, text=text)
+    newest = phone.ok("item_get", message_id=message["message_id"], sender=connection, entries=True, limit=1)
+    [last] = newest["entries"]["entries"]
+    older = phone.ok("item_get", item_id=item, entries=True, before=last["entry_id"], limit=1)["entries"]["entries"]
+    j.equal((last["text"], [e["text"] for e in older]), ("second", ["first"]), "and pages back through its entries")
+
+    began = mcp.ok("read", session=session)
+    j.equal(sorted(began), ["baseline", "changes", "rev"], "a first read returns a baseline, changes and a position")
+    phone.ok("person_reply", item_id=item, text="third")
+    later = mcp.ok("read", session=session, after=began["rev"])
+    j.equal(sorted(later), ["changes", "rev"], "reading after a position returns no baseline")
+    j.check("third" in json.dumps(later["changes"]) and "first" not in json.dumps(later["changes"])
+            and later["rev"] > began["rev"], "only what changed since, and the new position")
 
     # Files.
     upload = mcp.ok("file_upload", name="b.bin", content_base64=b64(b"uploaded"))
+    j.equal(sorted(upload), ["file_ids", "op_id"], "file_upload returns the IDs and the operation")
     [file_id] = upload["file_ids"]
     got, _ = mcp.tool("file_get", file_id=mine["files"][0]["file_id"])
     resource = next(c for c in got["content"] if c["type"] in ("resource", "image"))
     blob = resource.get("data") or resource["resource"].get("blob") or b64(resource["resource"]["text"].encode())
     j.equal(base64.b64decode(blob), b"inline", "file_get returns the file's bytes")
-    spare = mcp.ok("file_upload", name="c.bin", content_base64=b64(b"spare"))["file_ids"]
-    mcp.ok("discard_uploads", file_ids=spare)
+    spare = [mcp.ok("file_upload", name=n, content_base64=b64(b"spare"))["file_ids"][0] for n in ("c.bin", "d.bin")]
+    key = str(uuid.uuid4())
+    j.equal(mcp.ok("discard_uploads", file_ids=spare, op_id=key), {"discarded": spare, "op_id": key},
+            "discard_uploads discards each file and says which")
+    kept = mcp.ok("file_upload", name="e.bin", content_base64=b64(b"spare"))["file_ids"][0]
+    key = str(uuid.uuid4())
+    result, value = mcp.tool("discard_uploads", file_ids=[kept, "no-such-upload"], op_id=key)
+    j.equal((result.get("isError"), value.get("error"), value.get("discarded"), value.get("op_id")),
+            (True, "not_found", [kept], key), "a failed discard says what was already discarded")
+    # What it reports discarded is gone: an unused upload attaches, a discarded one does not.
+    # (Without a session the Server refuses any attachment, so the sends name one.)
+    live = mcp.ok("file_upload", name="f.bin", content_base64=b64(b"live"))["file_ids"][0]
+    send(title=j.unique("Live"), type="fyi", session="new", file_ids=[live])
+    for gone in spare + [kept]:
+        mcp.error("send", title=j.unique("Gone"), type="fyi", session="new", file_ids=[gone])
+
+    pictured = send(title=j.unique("Picture"), type="request", reply=True, session="new",
+                    files=[{"name": "p.png", "content_type": "image/png", "content_base64": b64(PNG)}])["item_id"]
+    [picture] = phone.ok("item_get", item_id=pictured)["item"]["files"]
+    got, value = mcp.tool("file_get", file_id=picture["file_id"])
+    j.equal(value, {"kind": "file", "file_id": picture["file_id"], "content_type": "image/png",
+                    "size": len(PNG), "sha256": picture["sha256"]}, "file_get describes the file")
+    image = next(c for c in got["content"] if c["type"] == "image")
+    j.equal((image["mimeType"], base64.b64decode(image["data"])), ("image/png", PNG), "a picture comes as an image")
+
+    # The inbox, a page at a time.
+    first = phone.ok("inbox", limit=1)
+    second = phone.ok("inbox", limit=1, page=first["next_page"])
+    j.check(len(first["items"]) == 1 and len(second["items"]) == 1
+            and first["items"][0]["item_id"] != second["items"][0]["item_id"], "inbox pages through")
 
     # The person chats with a file; the agent listens, acknowledges and replies.
     phone.ok("person_reply", item_id=item, text="why?", file_ids=[])
@@ -144,6 +190,9 @@ def run(j):
     mcp.ok("reply", item_id=item, body="because", file_ids=[file_id], in_reply_to=entry["entry_id"])
     entries = mcp.ok("message_entries", item_id=item)
     j.check("because" in json.dumps(entries), "message_entries")
+    [attached] = next(e for e in entries["entries"] if e.get("text") == "because")["files"]
+    j.equal((attached["name"], attached["sha256"]), ("b.bin", hashlib.sha256(b"uploaded").hexdigest()),
+            "an uploaded file keeps its name and bytes")
     quiet = mcp.ok("listen", session=send(title=j.unique("Quiet"), type="fyi", session="new")["session"],
                    timeout_seconds=1)
     j.equal(quiet["timed_out"], True, "listen stops at its timeout when nothing arrives")
@@ -160,6 +209,19 @@ def run(j):
     j.equal(phone.ok("item_get", item_id=item)["item"]["message"]["title"], message["title"],
             "revise without a title keeps the current one")
     mcp.error("revise", item_id=item, base_revision=1, title="stale")
+    whole = send(title=j.unique("Whole"), type="fyi", session="new")["item_id"]
+    mcp.ok("revise", item_id=whole, base_revision=1, message={"title": "Replaced whole", "body": "all of it", "created_at": 1})
+    replaced = phone.ok("item_get", item_id=whole)["item"]["message"]
+    j.equal((replaced["title"], replaced.get("body")), ("Replaced whole", "all of it"), "revise takes a whole message")
+
+    custom = send(title=j.unique("Screen"), type="request", session="new", answer_ui=json.loads(json.dumps(SCREEN)),
+                  files=[{"name": "cover.png", "content_base64": b64(PNG)}])
+    selections = [{"input_id": "cover-choice", "action_id": "blue"}]
+    phone.ok("answer", item_id=custom["item_id"], request_revision=1, result=None, selections=selections)
+    answered = phone.ok("item_get", item_id=custom["item_id"])["item"]
+    terminal = answered["terminal"]
+    j.equal((terminal["state"], terminal.get("answer"), terminal.get("selections")),
+            ("answered", {"kind": "result", "value": None}, selections), "a null result and its selections are the answer")
     phone.ok("answer", item_id=item, request_revision=2, choice="choice-1", comment="note")
     mcp.ok("result", item_id=item, status="applied")
 
@@ -185,13 +247,23 @@ def run(j):
     one = send(title=title, type="fyi", op_id=key)
     two = send(title=title, type="fyi", op_id=key)
     j.equal(two["item_id"], one["item_id"], "the same op_id returns the same message")
-    refused = mcp.error("send", title=title + " other", type="fyi", op_id=key)
-    j.check("conflict" in refused, "a used op_id with other arguments is a conflict")
+    result, value = mcp.tool("send", title=title + " other", type="fyi", op_id=key)
+    j.equal((result.get("isError"), value.get("error"), value.get("op_id")), (True, "operation_conflict", key),
+            "a used op_id with other arguments is a conflict")
 
     # Shared chat close.
-    shared = send(title=j.unique("Shared"), type="request", reply=True,
+    shared = send(title=j.unique("Shared"), type="request", reply=True, session="new",
                     person_ids=[people["owner"], people["bob"]])
     j.check(theirs(phone, shared["item_id"]), "a shared send reaches the person")
+    mine = theirs(phone, shared["item_id"])
+    phone.ok("person_reply", item_id=mine, text="shared waiting", shared=True)
+    began = mcp.ok("read", session=shared["session"], shared=True)
+    j.check("shared waiting" in json.dumps(began["baseline"]) and began.get("continuation"),
+            "a first shared read starts from what is pending, with a continuation")
+    phone.ok("person_reply", item_id=mine, text="shared later", shared=True)
+    later = mcp.ok("read", session=shared["session"], shared=True, after=began["rev"],
+                   continuation=began["continuation"])
+    j.check("shared later" in json.dumps(later["changes"]), "and the continuation reads on")
     mcp.ok("chat_close", item_id=shared["item_id"])
 
     unused = sorted(set(tools) - mcp.calls - phone.calls)
