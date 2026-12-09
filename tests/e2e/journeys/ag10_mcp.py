@@ -155,6 +155,12 @@ def run(j):
     result, value = mcp.tool("discard_uploads", file_ids=[kept, "no-such-upload"], op_id=key)
     j.equal((result.get("isError"), value.get("error"), value.get("discarded"), value.get("op_id")),
             (True, "not_found", [kept], key), "a failed discard says what was already discarded")
+    # What it reports discarded is gone: an unused upload attaches, a discarded one does not.
+    # (Without a session the Server refuses any attachment, so the sends name one.)
+    live = mcp.ok("file_upload", name="f.bin", content_base64=b64(b"live"))["file_ids"][0]
+    send(title=j.unique("Live"), type="fyi", session="new", file_ids=[live])
+    for gone in spare + [kept]:
+        mcp.error("send", title=j.unique("Gone"), type="fyi", session="new", file_ids=[gone])
 
     pictured = send(title=j.unique("Picture"), type="request", reply=True, session="new",
                     files=[{"name": "p.png", "content_type": "image/png", "content_base64": b64(PNG)}])["item_id"]
@@ -204,9 +210,9 @@ def run(j):
             "revise without a title keeps the current one")
     mcp.error("revise", item_id=item, base_revision=1, title="stale")
     whole = send(title=j.unique("Whole"), type="fyi", session="new")["item_id"]
-    mcp.ok("revise", item_id=whole, base_revision=1, message={"title": "Replaced whole", "created_at": 1})
-    j.equal(phone.ok("item_get", item_id=whole)["item"]["message"]["title"], "Replaced whole",
-            "revise takes a whole message")
+    mcp.ok("revise", item_id=whole, base_revision=1, message={"title": "Replaced whole", "body": "all of it", "created_at": 1})
+    replaced = phone.ok("item_get", item_id=whole)["item"]["message"]
+    j.equal((replaced["title"], replaced.get("body")), ("Replaced whole", "all of it"), "revise takes a whole message")
 
     custom = send(title=j.unique("Screen"), type="request", session="new", answer_ui=json.loads(json.dumps(SCREEN)),
                   files=[{"name": "cover.png", "content_base64": b64(PNG)}])
