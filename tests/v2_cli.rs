@@ -225,6 +225,7 @@ fn granted_agent_reads_fall_back_on_a_forbidden_own_view() {
 #[test]
 fn feed_refuses_missing_or_conflicting_scope_before_io() {
     let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let home = std::env::temp_dir().join(Uuid::new_v4().to_string());
     let session = Uuid::new_v4().to_string();
     for command in [
         &["read"][..],
@@ -235,6 +236,8 @@ fn feed_refuses_missing_or_conflicting_scope_before_io() {
         for start in [&[][..], &["--snapshot"][..], &["--after", "5"][..]] {
             for scope in [&[][..], &["--all-sessions", "--session", &session][..]] {
                 let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+                    .env("HOME", &home)
+                    .env_remove("XDG_STATE_HOME")
                     .arg("--identity-dir")
                     .arg(root.join("identity"))
                     .arg("--ca-file")
@@ -256,6 +259,7 @@ fn feed_refuses_missing_or_conflicting_scope_before_io() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

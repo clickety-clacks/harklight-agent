@@ -23,7 +23,8 @@ messages. Answer the test question on your phone to finish.
 If you interrupt the approval wait, run `harklight-agent setup` to resume with the same code.
 Once connected, the same command shows the Server, account and device and refreshes the
 installed skill. Run setup yourself when you want to install or refresh the
-skill. Setup also accepts an invitation file and an optional
+skill. After an upgrade, the first `harklight-agent` command refreshes the skill
+setup installed (see [Upgrading](#upgrading-while-agents-are-running)). Setup also accepts an invitation file and an optional
 `--label "Connection name"`, which prefills the name shown when you approve.
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
@@ -62,7 +63,8 @@ Agents use one `harklight` skill and one `harklight` MCP entry for every account
   each is for listed in its description. Without it (or with an empty one), tools use
   the MCP server's own connection.
 - Setup installs the skill and refreshes it when setup installed it before. It leaves
-  any other skill named `harklight` unchanged and says so.
+  any other skill named `harklight` unchanged and says so. The first command after an
+  upgrade refreshes the skill setup installed in the same way.
 
 `harklight-agent setup` with no arguments shows the connection, lists the accounts
 and refreshes the skill.
@@ -261,6 +263,20 @@ Running processes keep their version and new commands use the new one. Don't cop
 new binary over the installed file: Linux refuses while it is running, and on macOS
 overwriting a running signed binary in place is unsafe. Identities, journals and
 `HARKLIGHT_*` settings carry over unchanged.
+
+Upgrades refresh the installed skill automatically, whichever way you installed the
+new version. The first time a newer version runs any command, it refreshes the Harklight
+skill that setup installed for Claude Code and Codex
+(`~/.claude/skills/harklight/SKILL.md` and `~/.agents/skills/harklight/SKILL.md`), as
+`harklight-agent setup` does. It leaves a skill that setup did not install, and every
+other skill, exactly as it is, and it does not add a skill that isn't there. The
+refresh prints nothing when it works. If it can't write the skill, the command still
+runs, prints why on stderr, and the next command tries again. To refresh by hand, run
+`harklight-agent setup` with no arguments. The Agent records the version it refreshed
+for in `skill-version` in its state directory (`~/.local/state/harklight-agent` on
+Linux, or `$XDG_STATE_HOME/harklight-agent`; `~/Library/Application Support/Harklight/Agent`
+on macOS). An older copy on the same computer, or a version you downgrade to, leaves the
+newer version's skill in place until you run `harklight-agent setup` by hand.
 
 Don't run Agent 0.2.6 or older on an identity whose journal a newer Agent created:
 the older Agent starts a separate journal, so operations saved in the newer journal
