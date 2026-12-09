@@ -235,6 +235,8 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
+    /// Wait for or follow live updates. A live-update kind this version does
+    /// not know is skipped with one stderr line advising an upgrade.
     Listen(ListenArgs),
     Read(ReadArgs),
     /// Read an authoritative sent message and its file references.
@@ -255,7 +257,9 @@ enum Command {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         revision: Option<u64>,
     },
-    /// Discover the Server identity and shared messaging capabilities.
+    /// Discover the Server identity and shared messaging capabilities. Every
+    /// request carries Harklight-Api-Version (HARKLIGHT_API_VERSION overrides
+    /// the built-in pin); --local reports it as api_version.
     Capabilities {
         /// Report CLI support without connecting to a Server or opening a journal.
         #[arg(long)]
@@ -983,7 +987,8 @@ fn main() {
         Command::Capabilities { local: true } => println!(
             "{}",
             serde_json::json!({
-                "cli_features": {"progress_kind": true}, "progress_wire": "legacy"
+                "cli_features": {"progress_kind": true}, "progress_wire": "legacy",
+                "api_version": harklight_agent::v2::api_version()
             })
         ),
         Command::Capabilities { local: false }

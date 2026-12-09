@@ -2,6 +2,18 @@
 
 ## 0.2.19
 
+- `listen` and `read` skip a live-update kind this version does not know,
+  instead of treating it as an invalid change and reconnecting forever. The
+  position moves past it, the listener keeps going, and one line on stderr
+  names the skipped kind and advises upgrading `harklight-agent`. Nothing new is
+  printed on stdout. Malformed changes of known kinds are still refused.
+- Every request, including the `listen` stream, now carries `Harklight-Api-Version`,
+  the dated version of the Harklight API this build speaks (`2026-12-09`, the
+  API as it is today). Set `HARKLIGHT_API_VERSION` to send a different one.
+  `capabilities --local` reports it as `api_version`, and `capabilities`
+  reports the Server's `api` block from `/v2/me` when the Server sends one.
+  Output is otherwise unchanged.
+
 - `send` (Progress) and `progress` take `--next-update-due WHEN`, an RFC 3339
   time or a duration from now such as `45m`, `6h` or `2d`: when you expect to
   send the next update. It is sent as `next_update_due_at_ms`, and
@@ -50,6 +62,11 @@
 
 Upgrading: switch a link to the new version in one step, or use Homebrew;
 running processes keep their version. Don't copy over the installed binary.
+
+Compatibility: protocol 0.2, Harklight API version 2026-12-09 (the baseline,
+today's API). Works with every supported Server; a Server that
+predates API versions ignores the version header. A newer Server keeps this
+listener working when it adds live-update kinds this version does not know.
 
 ## 0.2.18
 

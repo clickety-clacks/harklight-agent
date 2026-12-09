@@ -52,6 +52,7 @@ def run(j):
     local = computer.ok("capabilities", "--local")
     j.equal((local["cli_features"]["progress_kind"], local["progress_wire"]), (True, "legacy"),
             "capabilities --local reports CLI features without a Server")
+    j.equal(local["api_version"], "2026-12-09", "and the Harklight API version it speaks")
     unused = j.path("no-identity")
     computer.ok("--identity-dir", unused, "capabilities", "--local")
     j.check(not os.path.exists(unused), "and creates no identity")
