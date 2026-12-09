@@ -14,9 +14,10 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 |---|---|
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
-| `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01) |
-| `HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE` | the release before it (IN-01b, IN-01c) |
+| `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01, UP-01) |
+| `HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE` | the release before it (IN-01b, IN-01c, UP-01) |
 | `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
+| `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` | set by the release run's upgrade leg: UP-01 upgrades the stack's Server package to this one |
 
 Without an archive the install journeys report `not_run`.
 
@@ -50,6 +51,7 @@ has every command the journey ran and what it printed.
 | AG-10 | one MCP session that calls every tool |
 | N-01 | push registration; the alerts and count updates sent to the registered address |
 | IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
+| UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
 
 AG-11 is this same suite run against the previous Server release; the runner
 chooses the stack.
