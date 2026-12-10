@@ -12,23 +12,35 @@ description: >-
 
 Harklight is an attention-based UI that shows this agent's questions and notices
 in the person's attention list (iPhone app or web) and returns their answers.
-The person connects this computer with `harklight-agent setup` and uses the
-same command to refresh the skill. After setup, the `harklight-agent` command needs no connection options.
-If you need to check which Server and account this computer uses, ask the person to run `harklight-agent setup` with no arguments and share
-the status it prints. Connecting a disconnected computer requires their
-invitation and approval.
+
+Each agent app on this computer gets its own connection, covering all of that app's agents,
+so the person can see which app sent a message and remove one without touching the others.
+The person creates and approves a separate invitation for each app, for example:
+
+```sh
+harklight-agent setup --account claude-code --label 'Claude Code on <computer>' '<invitation link>'
+harklight-agent setup --account codex --label 'Codex on <computer>' '<invitation link>'
+```
+
+Run `harklight-agent accounts` to see this computer's accounts. Pass your own
+app's with `--account <app>` on every `harklight-agent` command, including the
+ones shown below, for example `harklight-agent --account claude-code send ...`.
+Don't use another app's connection, or Tightbeam's Harklight folders or
+connection.
+If you need to check which Server and account a connection uses, ask the person
+to run `harklight-agent --account <name> setup` and share the status it prints.
 
 `--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
-or `Codex`. Several agents can share this computer's connection; each picks
+or `Codex`. All of one app's agents share its connection; each picks
 its own name. The person sees it next to the connection's name, for example
 `Claude Code · via Build box tool`. `--display-name` sets the name the person
 sees on notifications.
 
-**Claude Code:** After a send, run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
+**Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
 
-**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
+**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent --account codex read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
 
-**Antigravity:** After a send, run `harklight-agent listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
+**Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
 
 If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
 

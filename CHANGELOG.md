@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The README and setup help recommend giving each agent app its own named
+  connection, with a `--label`, and not reusing Tightbeam's.
+- Setup of a connection in folders chosen with `--identity-dir` or
+  `HARKLIGHT_IDENTITY_DIR` no longer prints an account name or a desktop agent
+  entry to copy; it says how to set up your own agents.
+- Setup of a named account prints a desktop agent entry with
+  `--account <name>` and none of the first connection's settings.
+- With only named accounts and none chosen, commands now say to pass
+  `--account`, and list the accounts, instead of
+  asking for a CA file.
 - The CLI speaks Harklight API version `2026-12-12` (it was `2026-12-11`), where
   the person's Seen checkmark is named Acknowledged. Output now carries
   `acknowledged` on sent messages, answer outcome kind `acknowledged`, shared

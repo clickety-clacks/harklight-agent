@@ -3110,7 +3110,8 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     assert_eq!(directory_snapshot(&waiting), waiting_before);
 
     // The MCP entry names the command as it was run, through a link, and the
-    // first connection's settings from the environment.
+    // account alone, without the first connection's settings from the
+    // environment.
     let linked = root.join("bin/harklight-agent");
     fs::create_dir_all(linked.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_harklight-agent"), &linked).unwrap();
@@ -3129,10 +3130,7 @@ fn setup_adds_an_account_beside_an_existing_connection() {
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let entry = format!(
-        r#""harklight": {{"args":["--identity-dir","{}","--ca-file","{}","--state-dir","{}","--device-port","1","mcp"],"command":"{}"}}"#,
-        existing.display(),
-        root.join("existing-ca.pem").display(),
-        inherited_state.display(),
+        r#""harklight": {{"args":["--account","localhost","mcp"],"command":"{}"}}"#,
         linked.display()
     );
     assert!(stdout.contains(&entry), "{stdout}");
@@ -3315,7 +3313,18 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         .arg("setup")
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Left the Harklight skill"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Left the Harklight skill"));
+    assert!(
+        stdout.contains("This connection belongs to the system that uses"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("setup --account claude-code --label 'Claude Code on <computer>'"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Account name:"), "{stdout}");
+    assert!(!stdout.contains("mcpServers"), "{stdout}");
     assert_eq!(device(output), "fixture");
     assert_eq!(
         fs::read_to_string(&custom).unwrap(),
@@ -3478,6 +3487,30 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("already set up"));
     assert_eq!(directory_snapshot(&account), before);
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn commands_with_only_named_accounts_say_how_to_choose_one() {
+    let (server, identity) = SlowServer::mutual_tls_sequence(Vec::new());
+    let fixture = CliFixture::new(&server, identity);
+    named_account(&fixture, "claude-code", "named");
+    named_account(&fixture, "codex", "other");
+
+    let setup = home_cli(&fixture.0).arg("setup").output().unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+    let guidance = String::from_utf8(setup.stdout).unwrap();
+    assert!(guidance.contains("setup --account claude-code --label"));
+    assert!(!guidance.contains("This computer is not connected"));
+
+    let output = home_cli(&fixture.0).arg("messages").output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "There is no default Harklight connection on this computer. Pass --account <name>. Accounts: claude-code, codex."
+        ),
+        "{output:?}"
+    );
     assert!(server.requests().is_empty());
 }
 
