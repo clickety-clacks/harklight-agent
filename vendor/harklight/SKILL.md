@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.50"
+version: "0.2.53"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -12,25 +12,50 @@ description: >-
 
 Harklight is an attention-based UI that shows this agent's questions and notices
 in the person's attention list (iPhone app or web) and returns their answers.
-The person connects this computer with `harklight-agent setup` and uses the
-same command to refresh the skill. After setup, the `harklight-agent` command needs no connection options.
-If you need to check which Server and account this computer uses, ask the person to run `harklight-agent setup` with no arguments and share
-the status it prints. Connecting a disconnected computer requires their
-invitation and approval.
+
+Each agent app on this computer gets its own connection, covering all of that app's agents,
+so the person can see which app sent a message and remove one without touching the others.
+The person creates and approves a separate invitation for each app, for example:
+
+```sh
+harklight-agent setup --account claude-code --label 'Claude Code on <computer>' '<invitation link>'
+harklight-agent setup --account codex --label 'Codex on <computer>' '<invitation link>'
+```
+
+Run `harklight-agent accounts` to see this computer's accounts. Pass your own
+app's with `--account <app>` on every `harklight-agent` command, including the
+ones shown below, for example `harklight-agent --account claude-code send ...`.
+Don't use another app's connection, or Tightbeam's Harklight folders or
+connection.
+If you need to check which Server and account a connection uses, ask the person
+to run `harklight-agent --account <name> setup` and share the status it prints.
 
 `--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
-or `Codex`. Several agents can share this computer's connection; each picks
+or `Codex`. All of one app's agents share its connection; each picks
 its own name. The person sees it next to the connection's name, for example
 `Claude Code · via Build box tool`. `--display-name` sets the name the person
 sees on notifications.
 
-**Claude Code:** After a send, run `harklight-agent listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
+**Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
 
-**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
+**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent --account codex read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
 
-**Antigravity:** After a send, run `harklight-agent listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
+**Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
 
 If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
+
+## What the person is looking at
+
+Use `harklight-agent focus` when you need to know which Harklight screen or
+message the person's devices last reported. Use `harklight-agent focus --follow`
+to see the current focus and get one JSON line each time it changes.
+
+When the person asks to see a message, run
+`harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
+Use `--device <name>` or `--device-id <id>` to choose a device. The Harklight
+app opens the requested view when it receives the request.
+
+The MCP tools are `focus` and `show`.
 
 # Harklight conversation core
 
@@ -63,7 +88,8 @@ proven connection the message came through, for example
 handle grants access.
 
 The `harklight-agent` CLI's person-side commands (`inbox`, `search`,
-`item-get`, `answer`, `seen`, `bulk-seen`, `dismiss` and `person-reply`) act
+`item-get`, `answer`, `acknowledge`, `bulk-acknowledge`, `dismiss` and
+`person-reply`) act
 as the person on items they received, through the same enrolled device
 identity and device port.
 
@@ -100,6 +126,30 @@ prints the waiting messages and answers for that scope.
 History has no retention limit; keep adequate disk space. Resetting this state
 is not a reply-retrieval or uncertain-send recovery procedure.
 
+## API versions
+
+The client API v2 is versioned by date. A client may declare the version it
+was written for in the `Harklight-Api-Version` request header, or with
+`?api_version=` where it cannot set a header; the header wins. The Server
+applies the newest version not later than that date. No value, an unreadable
+one or a date before the first version (`2026-12-09`) means that first
+version, which is the API as Servers served it before versioning; a date later
+than the Server knows means its newest. Every reply carries the applied
+version in a `Harklight-Api-Version` header, and `GET /v2/me` reports
+`"api": {"version", "oldest", "newest"}`. The `harklight-agent` CLI declares
+its pinned version (`2026-12-12`) on every request; `HARKLIGHT_API_VERSION`
+overrides it. Against an older Server, the CLI maps the replies to its pinned
+version's shape. Feature tokens (`Harklight-Features`) are unchanged.
+
+From version `2026-12-12`, the person's Seen checkmark is named Acknowledged
+on the Agent API: a sent message carries `acknowledged` instead of `seen`, the
+answer outcome kind is `acknowledged` instead of `seen`, and a shared item's
+change kind is `acknowledged` instead of `seen`. Bulk acknowledgement reports
+`already_acknowledged` instead of `already_seen`, and its feature is
+`bulk_acknowledge` instead of `bulk_seen`. The raw answer value
+`{"acknowledgment":"seen"}` and the `unseen_interval_elapsed` advisory keep
+their names. Whether the person has viewed an item is never sent to agents.
+
 ## Choose the displayed sender name
 
 Use `send --display-name NAME` only with a sender release
@@ -134,7 +184,7 @@ not evidence that a particular app version or notification displayed the name.
 - **Progress:** An ongoing activity with in-place updates. Progress is its own
   message kind; use it to report how work is advancing.
 - **FYI (`--type fyi`):** Information only, with nothing for the person to
-  decide. Seen acknowledges it.
+  decide. The person acknowledges it.
 - **Request with choices (`--type request` with `--choice` or `--choices-json`):**
   Whenever you offer options, including yes/no or approve/defer, list every
   option as a choice. Never write the options only in the body text; keep the
@@ -181,7 +231,7 @@ Harklight adds Other automatically on Servers that support it. On an older
 Server, add `--reply` if a free-text answer is useful. The CLI keeps sending
 `--reply` and only warns on Servers that add Other.
 
-Opening a message is never Seen or an answer. For example, offer a decision
+Opening a message is never an acknowledgement or an answer. For example, offer a decision
 with choices:
 
 ```sh
@@ -222,7 +272,7 @@ with its own choices. Sending the groups again is refused the same way.
 Every other send carries a valid
 `attention-client.actions/1` descriptor: text actions return the entered JSON
 string; value actions return their exact JSON value, and a note never changes
-that value. The Seen action is:
+that value. The Acknowledge action (its id and value keep the name `seen`) is:
 
 ```json
 {"schema":"attention-client.actions/1","actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}
@@ -350,7 +400,7 @@ harklight-agent message-get --item-id "$HARKLIGHT_ITEM" --revision N
 
 Omit `--revision` to read the latest version, returned as `{rev,message}`; use
 it to select a retained revision, returned as `{rev,revision}`. This read does
-not mark the message Seen. `not_found` for a selected revision means the
+not acknowledge the message. `not_found` for a selected revision means the
 requested revision is no longer retained; it is gone.
 
 ## Handle events and outcomes
@@ -386,7 +436,7 @@ harklight-agent reply --item-id "$HARKLIGHT_ITEM" \
 
 Discussion is not a terminal answer or an expansion of task authority. A chat
 entry can arrive after the request has ended: chat stays open for 10 minutes
-after an answer, Seen, Progress done or retraction, then closes. An entry sent
+after an answer, an acknowledgement, Progress done or retraction, then closes. An entry sent
 in that window carries `chat_window` with the minutes left; to continue after
 it closes, send a new Harklight. Receiving or replying to that entry does not
 reopen the request. For a
