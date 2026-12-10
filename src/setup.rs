@@ -33,6 +33,10 @@ use crate::{
 /// label; it never reads `/v2/me` `sender_names`.
 const SETUP_SENDER: &str = "Harklight Agent setup";
 
+/// The example account name and label for an agent app a person runs.
+const EXAMPLE_ACCOUNT: &str = "claude-code";
+const EXAMPLE_LABEL: &str = "Claude Code on <computer>";
+
 pub(super) fn run(
     cli: &mut Cli,
     invitation: Option<&OsStr>,
@@ -73,7 +77,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "This computer is not connected. Create an invitation in Connections and run `harklight-agent setup <invitation>`."
+                "To connect an agent app, create a new invitation in Connections and run `harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'`. Use the name and label for your app."
             );
             list_accounts(cli);
             return;
@@ -192,6 +196,24 @@ fn enroll(
 }
 
 fn print_usage(cli: &Cli, directory: &std::path::Path) {
+    // A connection in folders named by --identity-dir or HARKLIGHT_IDENTITY_DIR
+    // belongs to whatever uses them, so don't offer settings to copy.
+    if cli.first.identity_dir.is_some()
+        && cli
+            .account
+            .as_deref()
+            .is_none_or(|name| name == account::DEFAULT)
+    {
+        println!(
+            "This connection belongs to the system that uses {}. Don't use it for your own agents; give each agent app its own connection with a new invitation. For Claude Code:",
+            directory.display()
+        );
+        println!(
+            "  harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'"
+        );
+        println!("For: {}", account::purpose(directory));
+        return;
+    }
     let name = cli.account.as_deref().unwrap_or(account::DEFAULT);
     println!("Account name: {name}");
     println!(
@@ -201,7 +223,11 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
     println!("For: {}", account::purpose(directory));
     let command = invoked_path().display().to_string();
     let first = &cli.first;
-    let mut args: Vec<String> = if Some(first_identity_dir(cli)) == default_identity_dir().ok()
+    // A named account's entry names only the account, never the first
+    // connection's settings.
+    let mut args: Vec<String> = if name != account::DEFAULT {
+        vec!["--account".into(), name.into()]
+    } else if Some(first_identity_dir(cli)) == default_identity_dir().ok()
         && first.ca_file.is_none()
         && first.device_port.is_none()
         && first.state_dir.is_none()

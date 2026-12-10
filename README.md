@@ -12,15 +12,31 @@ choose **Copy full link**. On the computer that runs Claude Code or Codex:
 
 ```sh
 brew install clickety-clacks/tap/harklight-agent
-harklight-agent setup 'harklight://join#…'
 ```
 
-In **Connections**, choose **Review exact request**, match the displayed code, check the
-**Connection name** and approve the connection. The connection name names this computer's
-agent tool, which several agents can share; each agent picks its own sender name on its
-messages. Answer the test question on your phone to finish.
+Each agent app on a computer gets its own connection, covering all of that app's agents,
+so you can see which app sent a message and remove one without touching the others.
+Run the line for your app, with its own invitation, replacing `<computer>` with a name
+you'll recognise:
 
-If you interrupt the approval wait, run `harklight-agent setup` to resume with the same code.
+```sh
+harklight-agent setup --account claude-code --label 'Claude Code on <computer>' 'harklight://join#…'
+harklight-agent setup --account codex --label 'Codex on <computer>' 'harklight://join#…'
+```
+
+`--label` fills in the name shown when you approve. That app's agents then pass its
+account on every command: `harklight-agent --account claude-code <command>` for Claude
+Code, `harklight-agent --account codex <command>` for Codex.
+
+If Tightbeam also runs on this computer, it has its own Harklight folders and connection.
+Don't reuse them for another app.
+
+In **Connections**, choose **Review exact request**, match the displayed code, check the
+**Connection name** and approve the connection. All of that app's agents share it;
+each agent picks its own sender name on its messages. Answer the test question on your phone to finish.
+
+If you interrupt the approval wait, run `harklight-agent --account claude-code setup` (or
+`--account codex`) to resume with the same code.
 Once connected, the same command shows the Server, account and device and refreshes the
 installed skill. Run setup yourself when you want to install or refresh the
 skill. After an upgrade, the first `harklight-agent` command refreshes the skill
@@ -56,9 +72,7 @@ Agents use one `harklight` skill and one `harklight` MCP entry for every account
   it is for, its Server, whether it is still waiting for approval, which one
   commands use by default, and how to run a command on it.
 - `harklight-agent --account <name> <command>` uses that account, from any project.
-  A command without `--account` uses the first connection, as before, or the account
-  `HARKLIGHT_ACCOUNT` names. An agent keeps using the same account for a message and
-  its replies.
+  Use the same account for a message and its replies.
 - Every MCP tool takes an optional `account` argument, with the accounts and what
   each is for listed in its description. Without it (or with an empty one), tools use
   the MCP server's own connection.
@@ -74,11 +88,10 @@ A command chooses its identity in this order:
 1. `--identity-dir` or `--account` on the command line (not both);
 2. `HARKLIGHT_IDENTITY_DIR` in the environment, together with `HARKLIGHT_CA_FILE`,
    `HARKLIGHT_DEVICE_PORT` and `HARKLIGHT_AGENT_STATE_DIR`, exactly as before;
-3. `HARKLIGHT_ACCOUNT` in the environment, for example set for one project;
+3. `HARKLIGHT_ACCOUNT` in the environment;
 4. the default identity directory.
 
-`HARKLIGHT_ACCOUNT` set for a project makes that account the one its commands use
-without `--account`. `--account default` selects the first connection, from 2 or 4, with
+`--account default` selects the first connection, from 2 or 4, with
 its settings. Any other account uses the Server, CA and device port it saved at
 setup and keeps its journal in the default state directory. Inherited `HARKLIGHT_CA_FILE`,
 `HARKLIGHT_DEVICE_PORT` and `HARKLIGHT_AGENT_STATE_DIR` values describe another
@@ -95,14 +108,14 @@ Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 wait for my answer.” Claude Code sends as `Claude Code`.
 
 **Waking on a reply: supported.** After sending, Claude runs
-`harklight-agent listen --next --session <session>` as a background Bash command and ends
+`harklight-agent --account claude-code listen --next --session <session>` as a background Bash command and ends
 its turn. When you reply, the command exits and Claude Code starts a new turn with your
 answer, even if the session was idle. Claude handles it, records the handoff and outcome,
 and arms the command again if it still expects a reply. The session must stay open: an
 interactive terminal or a `claude --bg` session.
 
-For a short wait, Claude can instead stream `harklight-agent listen --follow --session
-<session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
+For a short wait, Claude can instead stream `harklight-agent --account claude-code listen --follow
+--session <session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
 continue a session that isn't open anywhere, run
 `claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
 research preview, can push events into a running session, but Harklight has no channel
@@ -127,7 +140,7 @@ question and is idle waiting for your answer. Remove the entry to turn off notic
         "hooks": [
           {
             "type": "command",
-            "command": "harklight-agent send --sender-id 'Claude Code' --type fyi --title 'Claude Code is waiting' >/dev/null",
+            "command": "harklight-agent --account claude-code send --sender-id 'Claude Code' --type fyi --title 'Claude Code is waiting' >/dev/null",
             "async": true
           }
         ]
@@ -144,13 +157,14 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
 **Waking on a reply: supported, with a wake loop.** Codex can't wake itself, so run this
-loop in another terminal while you wait. Get the Codex session ID from `/status` (or ask the
+loop in another terminal while you wait. That terminal is outside Codex, so the loop names
+the account. Get the Codex session ID from `/status` (or ask the
 agent for `$CODEX_THREAD_ID`) and the Harklight session handle from the agent's send:
 
 ```sh
 THREAD=<codex session id>
 HARKLIGHT_SESSION=<session handle>
-while out=$(harklight-agent listen --next --session "$HARKLIGHT_SESSION"); do
+while out=$(harklight-agent --account codex listen --next --session "$HARKLIGHT_SESSION"); do
   codex queue --thread "$THREAD" --resume --message "Harklight update for session $HARKLIGHT_SESSION:
 $out"
 done
@@ -166,7 +180,7 @@ turn at once. If it is busy, it runs when the current turn ends. If it isn't ope
   or enable network access for the session.
 
 Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
-up with `harklight-agent read --session <session>` when its work resumes. For a headless
+up with `harklight-agent --account codex read --session <session>` when its work resumes. For a headless
 run, or a thread that isn't open anywhere, the loop can call
 `codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
 
@@ -176,13 +190,16 @@ Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed thro
 
 ## Antigravity
 
+Give Antigravity its own connection too, with `setup --account antigravity`.
+
 The Antigravity CLI (`agy`) reads skills from `~/.agents/skills`. Setup installs the
 Harklight skill there when Codex is present; otherwise copy `~/.claude/skills/harklight`
 there, or the skill from a Server package. In Antigravity, ask “Ask me through Harklight
 whether to proceed, then wait for my answer.”
 
 **Waking on a reply: supported.** After sending, the agent runs
-`harklight-agent listen --next --session <session>` as a background `run_command` and
+`harklight-agent --account antigravity listen --next --session <session>` as a background
+`run_command` and
 ends its turn. When you reply, the command exits and Antigravity wakes the agent with your
 answer. The agent handles it and arms the command again if it still expects a reply. The
 conversation must stay open in `agy`.
@@ -191,9 +208,14 @@ conversation must stay open in `agy`.
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
 such as Claude Desktop and Cursor as a local MCP server over stdio. It works with a
-self-hosted Server or Hosted, and needs no new process on the Server. Run
-`harklight-agent setup` on the computer first; the MCP server uses that connection,
-so its messages show the same connection name.
+self-hosted Server or Hosted, and needs no new process on the Server. Give each desktop
+app its own connection first, for example for Claude Desktop:
+
+```sh
+harklight-agent setup --account claude-desktop --label 'Claude Desktop on <computer>' 'harklight://join#…'
+```
+
+The app's entry names that account; its messages show that connection's name.
 
 Each tool runs the matching `harklight-agent` command with the same identity, state
 directory and journal, so behaviour, refusals and `op_id` retries are the CLI's own.
@@ -213,17 +235,20 @@ Desktop apps don't read your shell's `PATH`, so use the full path that
   "mcpServers": {
     "harklight": {
       "command": "/opt/homebrew/bin/harklight-agent",
-      "args": ["mcp"]
+      "args": ["--account", "claude-desktop", "mcp"]
     }
   }
 }
 ```
 
-Cursor reads the same `mcpServers` entry from `~/.cursor/mcp.json`. One entry reaches
+Cursor reads an `mcpServers` entry like this from `~/.cursor/mcp.json`; give it its own
+connection and use `cursor` in place of `claude-desktop`. One entry can reach
 every account on the computer: each tool takes an optional `account` argument naming
-one from `harklight-agent accounts`, and uses the first connection without it. If setup used
+one from `harklight-agent accounts`, and uses the entry's own account (`claude-desktop` here)
+without it. If setup used
 a non-default identity or state directory, add them to the entry with `env`, for example
 `"env": {"HARKLIGHT_IDENTITY_DIR": "/path/to/identity"}`, or as arguments before `mcp`.
+Don't point another app's entry at Tightbeam's Harklight folders.
 Restart the desktop app after changing its configuration.
 
 Desktop agents aren't woken when a reply arrives. While the agent is running, it waits by

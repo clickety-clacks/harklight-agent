@@ -58,6 +58,7 @@ enum Command {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
         /// Name shown for this computer in Connections (defaults to its host name).
+        /// Recommended: choose a name you will recognise there.
         #[arg(long)]
         label: Option<String>,
         /// What this account is for, shown to agents by `harklight-agent accounts`.
@@ -1173,7 +1174,7 @@ fn run_mcp(cli: &Cli) -> i32 {
         let invitation_ca = directory.join("invitation-ca.pem");
         let ca_file = ca_file
             .or_else(|| invitation_ca.is_file().then_some(invitation_ca))
-            .ok_or("provide --ca-file or HARKLIGHT_CA_FILE")?;
+            .ok_or_else(|| missing_ca_message(&directory))?;
         let identity = EnrolledIdentity::load_with_device_port(&directory, &ca_file, device_port)
             .map_err(|error| error.to_string())?;
         let me = AgentClient::new(identity)
@@ -1350,6 +1351,22 @@ fn identity_dir(cli: &Cli) -> PathBuf {
         .unwrap_or_else(|error| fail(error.to_string(), 1))
 }
 
+/// Why `directory` has no CA to use. When it is the default identity directory
+/// and only named accounts are set up, say how to choose one.
+fn missing_ca_message(directory: &std::path::Path) -> String {
+    let names = account::names();
+    if !names.is_empty()
+        && !account::is_enrolled(directory)
+        && default_identity_dir().is_ok_and(|default| default == directory)
+    {
+        return format!(
+            "There is no default Harklight connection on this computer. Pass --account <name>. Accounts: {}.",
+            names.join(", ")
+        );
+    }
+    "provide --ca-file or HARKLIGHT_CA_FILE".into()
+}
+
 fn device_identity(cli: &Cli) -> EnrolledIdentity {
     let identity_dir = identity_dir(cli);
     let invitation_ca = identity_dir.join("invitation-ca.pem");
@@ -1357,7 +1374,7 @@ fn device_identity(cli: &Cli) -> EnrolledIdentity {
         .ca_file
         .as_deref()
         .or_else(|| invitation_ca.is_file().then_some(invitation_ca.as_path()))
-        .unwrap_or_else(|| fail("provide --ca-file or HARKLIGHT_CA_FILE".into(), 1));
+        .unwrap_or_else(|| fail(missing_ca_message(&identity_dir), 1));
     EnrolledIdentity::load_with_device_port(&identity_dir, ca_file, cli.device_port)
         .unwrap_or_else(|error| fail(error.to_string(), 1))
 }
