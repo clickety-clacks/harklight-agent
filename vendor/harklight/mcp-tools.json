@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "send",
-      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. Get the answer with listen or read.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1376,7 +1376,7 @@
     },
     {
       "name": "seen",
-      "description": "Mark an item Seen as the person, like `harklight-agent seen`.",
+      "description": "Acknowledge an item as the person, like `harklight-agent acknowledge`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1410,7 +1410,7 @@
     },
     {
       "name": "bulk_seen",
-      "description": "Mark an exact snapshot of FYIs Seen in one request, like `harklight-agent bulk-seen` (features.bulk_seen).",
+      "description": "Acknowledge an exact snapshot of FYIs in one request, like `harklight-agent bulk-acknowledge` (features.bulk_acknowledge).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1453,7 +1453,7 @@
           "items"
         ]
       },
-      "result": "The Server's response unchanged, {results: [{item_id, request_revision, outcome}]} with outcome marked, already_seen, stale, ineligible or retryable, plus op_id."
+      "result": "The Server's response unchanged, {results: [{item_id, request_revision, outcome}]} with outcome marked, already_acknowledged, stale, ineligible or retryable, plus op_id."
     },
     {
       "name": "dismiss",
