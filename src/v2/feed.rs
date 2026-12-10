@@ -1344,7 +1344,7 @@ mod tests {
             assert!(
                 request
                     .headers
-                    .contains(&("harklight-api-version".into(), "2026-12-09".into()))
+                    .contains(&("harklight-api-version".into(), "2026-12-11".into()))
             );
         }
     }

@@ -60,11 +60,9 @@ def run(j):
     j.check(SPLIT in text, "MCP send reports the same refusal")
 
     # Once the app declares the grouped version, the send goes through. The agent
-    # declares it too, so it hears the answer in the grouped form, and the phone's
-    # later reads keep declaring it.
+    # declares it too (its own pin), so it hears the answer in the grouped form,
+    # and the phone's later reads keep declaring it.
     phone_declares(GROUPED_VERSION)
-    agent = agent.with_env(HARKLIGHT_API_VERSION=GROUPED_VERSION)
-    phone = phone.with_env(HARKLIGHT_API_VERSION=GROUPED_VERSION)
 
     # One request with two groups; Harklight adds Other to each.
     sent = j.send(agent, "--choice-groups-json", groups)

@@ -55,8 +55,8 @@ pub struct AgentClient {
     owners: Option<feed::Owners>,
 }
 
-/// The Harklight API version this build speaks (baseline: today's API).
-pub const API_VERSION_PIN: &str = "2026-12-09";
+/// The Harklight API version this build speaks: grouped questions (2026-12-11).
+pub const API_VERSION_PIN: &str = "2026-12-11";
 pub const API_VERSION_HEADER: &str = "Harklight-Api-Version";
 
 /// The version sent on every request: `HARKLIGHT_API_VERSION` when set and

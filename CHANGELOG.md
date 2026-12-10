@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+- The Agent now speaks Harklight API version `2026-12-11` (grouped questions;
+  it also covers `2026-12-10`, which changes nothing for the Agent). Reads,
+  `listen` and MCP results include the per-group answer (`terminal.outcome`
+  kind `groups`); a Server that applies an older version to a client leaves it
+  out. `HARKLIGHT_API_VERSION` still overrides the pin.
+
 ## 0.2.22
 
 - `focus --follow` no longer acknowledges anything. It read the change feed as
