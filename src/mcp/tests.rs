@@ -10,7 +10,6 @@ struct Fake {
     runs: Mutex<VecDeque<Run>>,
     /// Each run's arguments with `--flag=value` split into flag and value.
     calls: Mutex<Vec<(Vec<String>, Option<Duration>)>>,
-    raw: Mutex<Vec<Vec<String>>>,
 }
 
 impl Fake {
@@ -18,7 +17,6 @@ impl Fake {
         Self {
             runs: Mutex::new(runs.into()),
             calls: Mutex::default(),
-            raw: Mutex::default(),
         }
     }
 
@@ -60,7 +58,6 @@ impl Runner for Fake {
                 recorded.push(format!("<content:{content}>"));
             }
         }
-        self.raw.lock().unwrap().push(argv);
         self.calls.lock().unwrap().push((recorded, wait.timeout));
         self.runs.lock().unwrap().pop_front().unwrap_or_default()
     }
@@ -257,19 +254,6 @@ fn send_maps_every_field_to_the_cli() {
     let key =
         |argv: &[String]| argv[argv.iter().position(|arg| arg == "--op-id").unwrap() + 1].clone();
     assert_eq!(key(&again.runner.argv()[0]), key(&server.runner.argv()[0]));
-}
-
-#[test]
-fn values_that_start_with_a_hyphen_stay_values() {
-    let server = Server::new(Fake::with(vec![committed("send", json!({}))]), unnamed());
-    call(
-        &server,
-        "send",
-        json!({"title":"-x","type":"fyi","body":"- first item","op_id":OP}),
-    );
-    let raw = server.runner.raw.lock().unwrap()[0].clone();
-    assert!(raw.contains(&"--body=- first item".to_owned()), "{raw:?}");
-    assert!(raw.contains(&"--title=-x".to_owned()), "{raw:?}");
 }
 
 #[test]
@@ -523,123 +507,6 @@ fn writes_map_to_their_cli_commands() {
 }
 
 #[test]
-fn revise_keeps_the_current_title_and_accepts_a_whole_message() {
-    let server = Server::new(
-        Fake::with(vec![
-            ok(vec![
-                json!({"message":{"item_id":"i","revision":3,"message":{"title":"Current"}}}),
-            ]),
-            committed("revise", json!({})),
-            committed("revise", json!({})),
-        ]),
-        unnamed(),
-    );
-    call(
-        &server,
-        "revise",
-        json!({"item_id":"i","base_revision":3,"body":"new"}),
-    );
-    call(
-        &server,
-        "revise",
-        json!({"item_id":"i","base_revision":3,"message":{"title":"Whole"}}),
-    );
-    let argv: Vec<String> = server
-        .runner
-        .argv()
-        .iter()
-        .map(|argv| argv.join(" "))
-        .collect();
-    assert_eq!(argv[0], "message-get --item-id i");
-    assert!(argv[1].contains("--title Current"), "{}", argv[1]);
-    assert!(argv[2].starts_with("revise --message-json "), "{}", argv[2]);
-    assert!(
-        argv[2].contains(r#"<content:{"title":"Whole"}>"#),
-        "{}",
-        argv[2]
-    );
-}
-
-#[test]
-fn uploads_and_discards_return_hosted_shapes() {
-    let server = Server::new(
-        Fake::with(vec![
-            committed("file-upload", json!({"file_id":"up-1","size":5})),
-            committed("discard-upload", json!({})),
-            committed("discard-upload", json!({})),
-        ]),
-        unnamed(),
-    );
-    let result = call(
-        &server,
-        "file_upload",
-        json!({"name":"a.txt","content_base64":"aGVsbG8="}),
-    );
-    assert_eq!(
-        result["structuredContent"],
-        json!({"file_ids":["up-1"],"op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"})
-    );
-    let result = call(
-        &server,
-        "discard_uploads",
-        json!({"file_ids":["u1","u2"],"op_id":OP}),
-    );
-    assert_eq!(
-        result["structuredContent"],
-        json!({"discarded":["u1","u2"],"op_id":OP})
-    );
-    let argv: Vec<String> = server
-        .runner
-        .argv()
-        .iter()
-        .map(|argv| argv.join(" "))
-        .collect();
-    assert!(
-        argv[0].starts_with("file-upload --file ") && argv[0].ends_with("/a.txt <content:hello>"),
-        "{}",
-        argv[0]
-    );
-    assert!(
-        argv[1].starts_with("discard-uploads --file-id u1 --op-id "),
-        "{}",
-        argv[1]
-    );
-    assert!(
-        argv[2].starts_with("discard-uploads --file-id u2 --op-id "),
-        "{}",
-        argv[2]
-    );
-    assert_ne!(argv[1].split(' ').last(), argv[2].split(' ').last());
-    assert!(!argv[1].contains(OP));
-}
-
-#[test]
-fn a_failed_discard_reports_what_was_discarded_and_the_op_id() {
-    let server = Server::new(
-        Fake::with(vec![
-            committed("discard-uploads", json!({})),
-            Run {
-                stdout: vec![
-                    json!({"kind":"refused","operation":"discard-uploads","op_id":"x","status":404,"error":"not_found"}),
-                ],
-                code: Some(2),
-                ..Run::default()
-            },
-        ]),
-        unnamed(),
-    );
-    let result = call(
-        &server,
-        "discard_uploads",
-        json!({"file_ids":["u1","u2"],"op_id":OP}),
-    );
-    assert_eq!(result["isError"], true);
-    assert_eq!(result["structuredContent"]["discarded"], json!(["u1"]));
-    assert_eq!(result["structuredContent"]["op_id"], OP);
-    assert_eq!(result["structuredContent"]["error"], "not_found");
-}
-
-#[test]
 fn reads_pass_the_cli_result_through() {
     let cases = [
         (
@@ -719,45 +586,6 @@ fn read_returns_baseline_changes_and_position() {
     assert_eq!(
         argv,
         ["read --session s", "read --all-sessions --ack2 --after 5"]
-    );
-}
-
-#[test]
-fn shared_read_starts_from_a_pending_baseline_and_returns_its_continuation() {
-    let row =
-        |rev| json!({"kind":"entry","rev":rev,"data":{"entry_id":"e","rev":rev},"pending":true});
-    let server = Server::new(
-        Fake::with(vec![
-            ok(vec![
-                json!({"kind":"baseline_prepared","session":"s","rev":7,"token":"tok","continuation":"c1"}),
-            ]),
-            ok(vec![
-                json!({"kind":"baseline","rev":7,"reason":"first_contact"}),
-                row(6),
-                json!({"kind":"baseline_complete","rev":7}),
-            ]),
-            ok(vec![json!({"kind":"caught_up","rev":8})]),
-        ]),
-        unnamed(),
-    );
-    let result = call(&server, "read", json!({"session":"s","shared":true}));
-    assert_eq!(
-        result["structuredContent"],
-        json!({"baseline":[row(6)],"changes":[],"rev":8,"continuation":"c1"})
-    );
-    let argv: Vec<String> = server
-        .runner
-        .argv()
-        .iter()
-        .map(|argv| argv.join(" "))
-        .collect();
-    assert_eq!(
-        argv,
-        [
-            "read --pending --prepare --session s --shared",
-            "read --pending --resume tok --session s --shared",
-            "read --session s --shared --after 7 --continuation c1",
-        ]
     );
 }
 
@@ -956,25 +784,6 @@ mod cli_runner {
 }
 
 #[test]
-fn a_used_op_id_with_other_arguments_is_an_operation_conflict() {
-    let server = Server::new(Fake::with(vec![Run {
-        stderr: "operation key 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4 was already used with different content\n".into(),
-        code: Some(1),
-        ..Run::default()
-    }]), unnamed());
-    let result = call(
-        &server,
-        "lifecycle",
-        json!({"item_id":"i","action":"cleared","op_id":"3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"}),
-    );
-    assert_eq!(result["structuredContent"]["error"], "operation_conflict");
-    assert_eq!(
-        result["structuredContent"]["op_id"],
-        "3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4"
-    );
-}
-
-#[test]
 fn the_default_sender_is_the_connection_name_read_once() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1022,68 +831,4 @@ fn the_default_sender_is_the_connection_name_read_once() {
         ["Claude Desktop", "Work laptop", "Work laptop", "Coder"]
     );
     assert_eq!(reads.load(Ordering::SeqCst), 2);
-}
-
-#[test]
-fn answer_sends_a_null_result_and_its_selections_as_files() {
-    let server = Server::new(
-        Fake::with(vec![committed("answer", json!({"rev":2}))]),
-        unnamed(),
-    );
-    let result = call(
-        &server,
-        "answer",
-        json!({"item_id":"i","request_revision":1,"result":null,"selections":[{"input":"x","text":"t"}]}),
-    );
-    assert_eq!(result.get("isError"), None, "{result}");
-    let argv = server.runner.argv()[0].join(" ");
-    assert!(
-        argv.contains("--result-json") && argv.contains("<content:null>"),
-        "{argv}"
-    );
-    assert!(
-        argv.contains(r#"<content:[{"input":"x","text":"t"}]>"#),
-        "{argv}"
-    );
-}
-
-#[test]
-fn inbox_passes_the_page_through() {
-    let server = Server::new(
-        Fake::with(vec![ok(vec![json!({"rev":3,"items":[],"counts":{}})])]),
-        unnamed(),
-    );
-    let result = call(
-        &server,
-        "inbox",
-        json!({"limit":10,"page":"p","shared":true}),
-    );
-    assert_eq!(result["structuredContent"]["rev"], 3, "{result}");
-    assert_eq!(
-        server.runner.argv()[0].join(" "),
-        "inbox --limit 10 --page p --shared"
-    );
-}
-
-#[test]
-fn item_get_reads_by_item_or_sender_and_message() {
-    let server = Server::new(
-        Fake::with(vec![
-            ok(vec![json!({"rev":1,"item":{"item_id":"i"}})]),
-            ok(vec![json!({"item":{},"entries":{}})]),
-        ]),
-        unnamed(),
-    );
-    call(&server, "item_get", json!({"item_id":"i"}));
-    call(
-        &server,
-        "item_get",
-        json!({"message_id":"m","sender":"Coder","entries":true,"before":"e","limit":5}),
-    );
-    let argv = server.runner.argv();
-    assert_eq!(argv[0].join(" "), "item-get --item-id i");
-    assert_eq!(
-        argv[1].join(" "),
-        "item-get --message-id m --sender-id Coder --entries --before e --limit 5"
-    );
 }

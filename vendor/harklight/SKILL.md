@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.45"
+version: "0.2.50"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -29,6 +29,8 @@ sees on notifications.
 **Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
 
 **Antigravity:** After a send, run `harklight-agent listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
+
+If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
 
 # Harklight conversation core
 
@@ -139,6 +141,10 @@ not evidence that a particular app version or notification displayed the name.
   body for context and your recommendation.
 - **Open question (`--type request --reply`, no choices):** Use only when the
   answer genuinely cannot be a set of options.
+- **Grouped questions (`--type request --choice-groups-json FILE`):** Several
+  related questions in one request. Each group has its own question and its own
+  choices; Harklight adds Other to every group. Use it when the questions belong
+  together; otherwise send separate requests.
 
 Create Progress with the currently supported creation syntax:
 
@@ -159,6 +165,18 @@ Use optional `--note` on the progress update for accompanying text. The current
 the legacy transport representation. Describe the activity as Progress, and
 revise it in place rather than sending a new message for every update.
 
+Say when you expect to send the next update with `--next-update-due` on the
+send or on any `progress` update: an RFC 3339 time or a duration from now such
+as `45m`, `6h` or `2d`. Without it, Harklight expects the next update one day
+later; each update sets the due time afresh. If the due time passes with no
+update while the bar is below 100%, Harklight reminds you with a
+`progress_update_due` advisory on the feed (`reminder` 1 or 2, `due_at_ms`,
+`percent`, `text`): at most two, 24 hours apart, never sooner than 30 minutes
+after an update. Answer it with a progress update, or finish or retract the
+message, and acknowledge it with `advisory-ack`. Progress is never bounced.
+The option needs a Server that advertises `progress_reminders`; on an older
+Server the CLI refuses it and sends nothing.
+
 Harklight adds Other automatically on Servers that support it. On an older
 Server, add `--reply` if a free-text answer is useful. The CLI keeps sending
 `--reply` and only warns on Servers that add Other.
@@ -174,10 +192,34 @@ harklight-agent send --session new --sender-id "Claude Code" --type request \
 
 The answer is the chosen choice, with an optional note in
 `terminal.outcome.note`, or Other's written text as a `reply` on a Server
-that supports Other. A request needs choices (`--choice` or `--choices-json`)
+that supports Other. A request needs choices (`--choice`, `--choices-json` or `--choice-groups-json`)
 or `--reply`; either is enough. An FYI cannot be combined with choices or
 `--reply`. Repeated `--choice` options submit their exact label as a JSON string.
-Every send carries a valid
+For grouped questions, write a JSON file holding an array of groups, each with
+an `id`, a `question` and `choices` (labels, or `{"id", "label"}` objects as in
+`--choices-json`):
+
+```sh
+cat > groups.json <<'JSON'
+[{"id": "day", "question": "Which day?", "choices": ["Tuesday", "Thursday"]},
+ {"id": "place", "question": "Where?", "choices": ["Office", "Park"]}]
+JSON
+harklight-agent send --session new --sender-id "Claude Code" --type request \
+  --title "Plan the offsite" --choice-groups-json groups.json
+```
+
+The person must answer every group, with a choice or Other's text, before
+submitting. The answer is one `terminal.outcome` of kind `groups` with one entry
+per group, in group order: `{"id": "day", "answer": {"kind": "choice", "id",
+"label", "note"?}}` or `{"id": "place", "answer": {"kind": "reply", "text"}}`.
+The raw `terminal.answer` is an object keyed by group id. A person who cannot
+show the groups may instead write one reply to the whole message, which arrives
+as an ordinary `reply`. If a grouped send is refused with reason
+`grouped_choices_unsupported`, a device or browser the person uses, or the Server,
+cannot show grouped questions: send each question as its own request message
+with its own choices. Sending the groups again is refused the same way.
+
+Every other send carries a valid
 `attention-client.actions/1` descriptor: text actions return the entered JSON
 string; value actions return their exact JSON value, and a note never changes
 that value. The Seen action is:
@@ -408,7 +450,9 @@ harklight-agent retract --item-id "$HARKLIGHT_ITEM"
 Use the current base revision and stop acting on a stale draft after revision;
 the CLI refuses a stale base revision before sending ("base revision does not
 match the current message", exit 2). `--choice` replaces the whole set of
-choices; Harklight adds Other again automatically. `--clear-choices` removes
+choices; Harklight adds Other again automatically. `--choice-groups-json`
+replaces the answer controls with grouped questions; a revision without it
+keeps a grouped request's groups. `--clear-choices` removes
 the choices; with `--reply` it leaves only the text Reply of an open question.
 Retraction deliberately withdraws an open request by its item ID; it is not a
 person answer and does not erase history. Its optional

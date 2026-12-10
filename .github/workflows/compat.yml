@@ -1,0 +1,188 @@
+name: Compatibility
+
+# The built x86_64 Linux Agent against Tightbeam {current, previous} and Harklight Server current,
+# using the matrix cell workflow and harness in the public tightbeam repository (compat/harklight).
+# Every input is checked against its SHA256SUMS; failures name the operation that failed.
+#
+# The Release workflow calls this with its built artifacts. Only the cell against the current Tightbeam
+# (with the current Server) stops publication when it fails; the cell against the previous Tightbeam always
+# runs and feeds only the compatibility line and compatibility.json.
+# Run it alone with workflow_dispatch: it builds the Linux binary from the selected ref first.
+# Pull requests that change it run it too.
+#
+# The tightbeam commit below is pinned in four places (the window and declare checkouts, the cell workflow and
+# its harness_ref); move them together.
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: Artifact in the calling run holding harklight-agent-*-x86_64-unknown-linux-gnu.tar.gz and its SHA256SUMS.
+        required: true
+        type: string
+      version:
+        description: The Agent version under test.
+        required: true
+        type: string
+    outputs:
+      statement:
+        description: The release-notes compatibility line computed from the cells that passed.
+        value: ${{ jobs.declare.outputs.statement }}
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/compat.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: inputs.artifact == ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: compat-build-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - name: Build release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/build"
+          cargo build --locked --release --target "$TARGET"
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="harklight-agent-$version-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/harklight-agent" README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -r "dist/$name"
+          (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compat-agent-build
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  window:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: compat-window-${{ github.ref }}-${{ inputs.artifact }}
+      cancel-in-progress: true
+    outputs:
+      tightbeam: ${{ steps.window.outputs.tightbeam }}
+      current: ${{ steps.window.outputs.current }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: clickety-clacks/tightbeam
+          ref: 59bd991693c5b2a5b482b9f694ecf64830378b40
+          sparse-checkout: compat/harklight
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: window
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          window=$(node compat/harklight/window.mjs tightbeam)
+          echo "tightbeam=$window" >> "$GITHUB_OUTPUT"
+          echo "current=$(jq -r '.[-1].version' <<<"$window")" >> "$GITHUB_OUTPUT"
+
+  cell:
+    needs: [build, window]
+    if: ${{ !cancelled() && needs.window.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tightbeam: ${{ fromJSON(needs.window.outputs.tightbeam) }}
+    uses: clickety-clacks/tightbeam/.github/workflows/harklight-compat.yml@59bd991693c5b2a5b482b9f694ecf64830378b40
+    with:
+      harness_ref: 59bd991693c5b2a5b482b9f694ecf64830378b40
+      label: agent-tightbeam-${{ matrix.tightbeam.version }}-server-current
+      tightbeam_release: ${{ matrix.tightbeam.tag }}
+      agent_artifact: ${{ inputs.artifact || 'compat-agent-build' }}
+      server_release: latest
+      # The publish decision is made below from the cell results, so a red cell against the previous
+      # Tightbeam does not fail this workflow.
+      report_only: true
+
+  declare:
+    needs: [build, window, cell]
+    if: ${{ !cancelled() && needs.window.result == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      statement: ${{ steps.declare.outputs.statement }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: clickety-clacks/tightbeam
+          ref: 59bd991693c5b2a5b482b9f694ecf64830378b40
+          sparse-checkout: compat/harklight
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: harklight-compat-agent-tightbeam-*
+          path: compat-results
+      - name: Compute the compatibility statement from the cells that passed
+        id: declare
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version || needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p compatibility compat-results
+          line=$(node compat/harklight/declare.mjs harklight-agent "$VERSION" compat-results compatibility/compatibility.json)
+          echo "statement=$line" >> "$GITHUB_OUTPUT"
+          { echo "## Harklight Agent $VERSION"; echo; echo "$line"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compatibility
+          path: compatibility/compatibility.json
+          overwrite: true
+          if-no-files-found: error
+      - name: Stop publication when the cell against the current Tightbeam failed
+        shell: bash
+        env:
+          CURRENT: ${{ needs.window.outputs.current }}
+        run: |
+          set -euo pipefail
+          blocked=false found=false
+          for cell in $(find compat-results -name cell.json | sort); do
+            version=$(jq -r '.versions.tightbeam' "$cell")
+            passed=$(jq -r '.passed' "$cell")
+            if [[ "$version" == "$CURRENT" ]]; then
+              found=true
+              [[ "$passed" == true ]] || blocked=true
+              echo "current Tightbeam $version: $([[ $passed == true ]] && echo passed || echo FAILED)"
+            else
+              echo "previous Tightbeam $version: $([[ $passed == true ]] && echo passed || echo FAILED) (reported in the compatibility line only)"
+            fi
+          done
+          if [[ $found != true ]]; then
+            echo "::error::No result for the cell against the current Tightbeam $CURRENT"
+            exit 1
+          fi
+          if [[ $blocked == true ]]; then
+            echo "::error::The cell against the current Tightbeam $CURRENT failed; publication stops. Its annotations name the failing operations."
+            exit 1
+          fi

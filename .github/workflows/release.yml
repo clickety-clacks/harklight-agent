@@ -198,9 +198,18 @@ jobs:
           [ "$installed" = "harklight-agent $VERSION" ]
           brew uninstall harklight-agent
 
+  # The built x86_64 Linux binary against Tightbeam {current, previous} and Harklight Server
+  # current. A failing cell stops publication.
+  compat:
+    needs: [validate, formula]
+    uses: ./.github/workflows/compat.yml
+    with:
+      artifact: release-files
+      version: ${{ needs.validate.outputs.version }}
+
   release:
     if: needs.validate.outputs.publish == 'true'
-    needs: [validate, build, formula, install-check]
+    needs: [validate, build, formula, install-check, compat]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -209,14 +218,20 @@ jobs:
         with:
           name: release-files
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: compatibility
+          path: dist
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: ${{ needs.compat.outputs.statement }}
           prerelease: ${{ contains(needs.validate.outputs.version, '-') }}
           files: |
             dist/harklight-agent-*.tar.gz
             dist/SHA256SUMS
+            dist/compatibility.json
 
   fleet-delivery:
     # A release published with the workflow token does not trigger other

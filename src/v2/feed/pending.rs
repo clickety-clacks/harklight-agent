@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{
     AgentClient, Change, FeedError, V2Error,
-    delivery::{next_delivery_page, settled_turn, valid_pending_change},
+    delivery::{next_delivery_page, not_pending, settled_value, valid_pending_change},
     emit_change, emit_value,
 };
 
@@ -43,7 +43,7 @@ impl PendingError {
             } => Some(json!({
                 "kind":"token_invalid", "reason":reason, "field":field, "request_id":request_id,
             })),
-            Self::Feed(_) => None,
+            Self::Feed(error) => error.machine_result(),
         }
     }
 }
@@ -104,13 +104,8 @@ pub fn run(
             opened = true;
         }
         for change in &changes {
-            if settled_turn(change) {
-                emit_value(
-                    &mut output,
-                    json!({
-                        "kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone()),"pending":false,
-                    }),
-                )?;
+            if not_pending(change) {
+                emit_value(&mut output, settled_value(change))?;
             } else {
                 emit_change(&mut output, change)?;
             }

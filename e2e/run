@@ -1,0 +1,3 @@
+#!/bin/sh
+# Harklight Agent end-to-end suite (contract C2). See tests/e2e/README.md.
+exec python3 "$(cd "$(dirname "$0")/.." && pwd)/tests/e2e/run.py" "$@"
