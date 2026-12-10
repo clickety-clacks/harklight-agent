@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.25
 
 - The CLI speaks Harklight API version `2026-12-12` (it was `2026-12-11`), where
   the person's Seen checkmark is named Acknowledged. Output now carries
@@ -15,6 +15,9 @@
   `bulk-acknowledge` (`POST /v2/items/{id}/acknowledge` and
   `POST /v2/items/acknowledge`, or the `/seen` routes on an older Server).
   `seen` and `bulk-seen` still work as before. The MCP tools keep their names.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.24
 
