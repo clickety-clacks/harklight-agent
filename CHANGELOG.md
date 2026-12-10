@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- The skill installed by `harklight-agent setup` now teaches agents to read
+  and follow focus and to open a message or its Chat with `show`.
+
 ## 0.2.23
 
 - The Agent now speaks Harklight API version `2026-12-11` (grouped questions;
