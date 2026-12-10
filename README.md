@@ -694,7 +694,7 @@ advisory delivery.
 
 Before preparing a send, run `harklight-agent capabilities --local`. This
 reads no identity, contacts no Server and opens no journal. A supporting CLI
-prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-09"}`.
+prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-11"}`.
 `api_version` is the dated Harklight API version this CLI sends in the
 `Harklight-Api-Version` header on every request; set `HARKLIGHT_API_VERSION`
 to override it. `capabilities` adds the Server's `api` block when it sends one.
