@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::journal::{JournalError, JournalStore};
 
-use super::{AgentClient, V2Error, header};
+use super::{API_VERSION_HEADER, AgentClient, V2Error, header, versions};
 
 mod delivery;
 pub mod pending;
@@ -91,8 +91,15 @@ pub(crate) fn journal_scope_in(
 
 /// Change kinds this build understands. Anything else is a live-update kind
 /// from a newer Server: it is skipped with a note on stderr, never fatal.
+/// `acknowledged` was `seen` before the pin; `seen` still arrives when
+/// `HARKLIGHT_API_VERSION` asks for an earlier version.
 fn known_change_kind(kind: &str) -> bool {
-    matches!(kind, "message" | "entry" | "advisory" | "seen" | "answer")
+    matches!(kind, "message" | "entry" | "advisory" | "answer") || shared_change_kind(kind)
+}
+
+/// Change kinds a feed carries only for shared items.
+fn shared_change_kind(kind: &str) -> bool {
+    matches!(kind, "acknowledged" | "seen" | "answer")
 }
 
 fn skipped_kind_notice(kind: &str) {
@@ -107,7 +114,7 @@ impl Change {
             "message" => self.data["item_id"].as_str(),
             "entry" => self.data["entry_id"].as_str(),
             "advisory" => self.data["advisory"]["advisory_id"].as_str(),
-            "seen" => self.data["event_id"].as_str(),
+            "acknowledged" | "seen" => self.data["event_id"].as_str(),
             "answer" => self.data["answer_id"].as_str(),
             _ => None,
         };
@@ -296,7 +303,7 @@ impl AgentClient {
                 continue;
             }
             change.resource_key()?;
-            if !self.shared && matches!(change.kind.as_str(), "seen" | "answer") {
+            if !self.shared && shared_change_kind(&change.kind) {
                 return Err(FeedError::InvalidChange);
             }
             if change.rev <= previous || change.rev > batch.rev {
@@ -352,6 +359,7 @@ impl AgentClient {
         }
         Ok(EventStream {
             request_id: header(&response, "Request-Id").map(str::to_owned),
+            maps: versions::maps_reply(header(&response, API_VERSION_HEADER)),
             shared: self.shared,
             declared: self.owners.is_some(),
             reader: BufReader::new(response),
@@ -389,6 +397,8 @@ impl AgentClient {
 
 struct EventStream {
     shared: bool,
+    /// The stream is in a version before the pin and is mapped to it.
+    maps: bool,
     declared: bool,
     reader: BufReader<Response>,
     request_id: Option<String>,
@@ -436,7 +446,7 @@ impl EventStream {
                     ),
                     (kind, Some(rev))
                         if matches!(kind, "message" | "entry" | "advisory")
-                            || (self.shared && matches!(kind, "seen" | "answer")) =>
+                            || (self.shared && shared_change_kind(kind)) =>
                     {
                         // An owner-declared feed carries the change's owner
                         // and owned members beside its data.
@@ -449,9 +459,14 @@ impl EventStream {
                             ),
                             _ => (None, None),
                         };
+                        let (kind, data) = if self.maps {
+                            versions::event(event, rev, data)
+                        } else {
+                            (event, data)
+                        };
                         let change = Change {
                             rev,
-                            kind: event,
+                            kind,
                             data,
                             owner,
                             owned,
@@ -462,15 +477,8 @@ impl EventStream {
                     (kind, id)
                         if !matches!(
                             kind,
-                            "focus"
-                                | "heartbeat"
-                                | "closing"
-                                | "message"
-                                | "entry"
-                                | "advisory"
-                                | "seen"
-                                | "answer"
-                        ) =>
+                            "focus" | "heartbeat" | "closing" | "message" | "entry" | "advisory"
+                        ) && !shared_change_kind(kind) =>
                     {
                         skipped_kind_notice(kind);
                         Event::Skipped(id)
@@ -1341,11 +1349,10 @@ mod tests {
         assert_eq!(output[1]["rev"], 17);
         assert_eq!(output.len(), 2);
         for request in server.requests() {
-            assert!(
-                request
-                    .headers
-                    .contains(&("harklight-api-version".into(), "2026-12-11".into()))
-            );
+            assert!(request.headers.contains(&(
+                "harklight-api-version".into(),
+                crate::v2::API_VERSION_PIN.into()
+            )));
         }
     }
 
@@ -1420,7 +1427,7 @@ mod tests {
                 status: "200 OK",
                 headers: &[("Content-Type", "text/event-stream")],
                 body: format!(
-                    "id: 17\nevent: seen\ndata: {seen}\n\nevent: closing\ndata: {{\"reason\":\"cursor_expired\"}}\n\n"
+                    "id: 17\nevent: acknowledged\ndata: {seen}\n\nevent: closing\ndata: {{\"reason\":\"cursor_expired\"}}\n\n"
                 ),
                 truncate: false,
             },
@@ -1458,7 +1465,10 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, FeedError::CursorExpired { rev: 17 }));
         assert_eq!(output[4], json!({"kind":"caught_up","rev":12}));
-        assert_eq!(output[5], json!({"kind":"seen","rev":17,"data":seen}));
+        assert_eq!(
+            output[5],
+            json!({"kind":"acknowledged","rev":17,"data":seen})
+        );
         let requests = server.requests();
         for request in &requests {
             assert!(
@@ -1511,7 +1521,7 @@ mod tests {
         let answer = json!({
             "rev":38,"kind":"message","data":{
                 "item_id":"answered","session":session,"rev":38,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],
+                "revision":1,"message":{},"acknowledged":false,"files":[],
                 "terminal":{"state":"answered","at_ms":100,"answer":null,
                     "delivery":{"delivered":false}}
             }
@@ -1540,7 +1550,7 @@ mod tests {
         let mut stale_answer = answer.clone();
         stale_answer["rev"] = 42.into();
         stale_answer["data"]["rev"] = 42.into();
-        stale_answer["data"]["seen"] = true.into();
+        stale_answer["data"]["acknowledged"] = true.into();
         answer["rev"] = 45.into();
         answer["data"]["rev"] = 45.into();
         let mut ack1 = chat.clone();
@@ -1733,7 +1743,7 @@ mod tests {
             expired(),
             FixtureResponse::json(json!({"rev":40,"messages":[{
                 "item_id":"item","session":session,"rev":39,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],
+                "revision":1,"message":{},"acknowledged":false,"files":[],
                 "advisories":[{"advisory_id":"notice","advisory_type":"possible_contradictions"}]
             }], "next_page":"later"})),
             FixtureResponse::json(json!({"rev":41,"entries":[{
@@ -1744,7 +1754,7 @@ mod tests {
             }],"older":false})),
             FixtureResponse::json(json!({"rev":47,"messages":[{
                 "item_id":"answered","session":session,"rev":42,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],"terminal":{
+                "revision":1,"message":{},"acknowledged":false,"files":[],"terminal":{
                     "state":"answered","at_ms":100,"answer":null
                 }
             }]})),

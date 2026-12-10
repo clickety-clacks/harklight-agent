@@ -112,14 +112,14 @@ def run(j):
     got = agent.ok("message-get", "--item-id", decided, "--shared")
     j.check("answered" in json.dumps(got), "the decider's answer settles it")
 
-    # A shared FYI is marked Seen against the revision the person saw.
+    # A shared FYI is acknowledged against the revision the person saw.
     note = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "fyi", "--title", j.unique("Note"),
                     "--person-id", people["alice"], "--person-id", people["bob"])["item_id"]
     own = theirs(alice, note)
     agent.ok("revise", "--item-id", note, "--shared", "--base-revision", "1", "--title", j.unique("Note again"))
-    marked = alice.ok("seen", "--item-id", own, "--shared", "--request-revision", "2")
-    j.equal(marked["kind"], "committed", "a person marks a shared FYI Seen")
-    j.equal(view(alice, own)["seen"], True, "and sees it as Seen")
+    marked = alice.ok("acknowledge", "--item-id", own, "--shared", "--request-revision", "2")
+    j.equal(marked["kind"], "committed", "a person acknowledges a shared FYI")
+    j.equal(view(alice, own)["acknowledged"], True, "and sees it as Acknowledged")
 
     # To a group, by ID and by name.
     label = j.unique("Release team")

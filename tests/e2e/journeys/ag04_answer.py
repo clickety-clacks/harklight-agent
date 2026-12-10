@@ -211,25 +211,26 @@ def run(j):
     again = phone.refused("answer", "--item-id", gone.item, "--request-revision", "1", "--comment", "Hi")
     j.equal(again.json["error"], "already_retracted", "a retracted message cannot be answered")
 
-    # Seen, bulk Seen and dismiss.
+    # Acknowledge, bulk Acknowledge (and their earlier names) and dismiss.
     fyi = [ask("--body", f"n{n}", kind="fyi") for n in range(3)]
-    phone.ok("seen", "--item-id", fyi[0].item)
-    j.listen_until(agent, lambda l: l["data"]["item_id"] == fyi[0].item and l["data"]["seen"],
-                   "Seen", "--session", fyi[0].session, "--ack2")
-    j.equal(j.item(phone, fyi[0].item)["seen"], True, "Seen marks the FYI and the agent hears it")
+    phone.ok("acknowledge", "--item-id", fyi[0].item)
+    j.listen_until(agent, lambda l: l["data"]["item_id"] == fyi[0].item and l["data"]["acknowledged"],
+                   "Acknowledged", "--session", fyi[0].session, "--ack2")
+    j.equal(j.item(phone, fyi[0].item)["acknowledged"], True,
+            "Acknowledge marks the FYI and the agent hears it")
     agent.ok("revise", "--item-id", fyi[2].item, "--base-revision", "1", "--title", fyi[2].title + " v2")
-    done = phone.ok("bulk-seen", "--item", f"{fyi[1].item}:1", "--item", f"{fyi[2].item}:2")
+    done = phone.ok("bulk-acknowledge", "--item", f"{fyi[1].item}:1", "--item", f"{fyi[2].item}:2")
     j.equal([r["outcome"] for r in done["response"]["results"]], ["marked", "marked"],
-            "bulk Seen marks each FYI at the revision named for it")
-    j.equal([j.item(phone, f.item)["terminal"]["answer"] for f in fyi[1:]], [{"kind": "seen"}] * 2,
-            "bulk Seen settles each FYI in the snapshot as Seen")
+            "bulk Acknowledge marks each FYI at the revision named for it")
+    j.equal([j.item(phone, f.item)["terminal"]["answer"] for f in fyi[1:]], [{"kind": "acknowledged"}] * 2,
+            "bulk Acknowledge settles each FYI in the snapshot as Acknowledged")
 
     old = j.send(agent, kind="fyi", session=session)
     agent.ok("revise", "--item-id", old.item, "--base-revision", "1", "--title", old.title + " v2")
     now = j.send(agent, kind="fyi", session=session)
     done = phone.ok("bulk-seen", "--item", f"{old.item}:1", "--item", f"{now.item}:1")
     j.equal([r["outcome"] for r in done["response"]["results"]], ["stale", "marked"],
-            "bulk Seen reports each item: a changed one is stale, the others marked")
+            "bulk-seen, the earlier name, reports each item: a changed one is stale, the others marked")
 
     progress = agent.ok("send", "--session", session, "--sender-id", j.sender(), "--type", "progress",
                         "--title", j.unique("Job"), "--progress", "50", "--progress-stage", "run")

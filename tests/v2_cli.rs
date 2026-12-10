@@ -2897,7 +2897,7 @@ fn a_person_reply_answered_as_the_agent_is_an_unknown_outcome() {
 }
 
 #[test]
-fn bulk_seen_is_refused_when_the_server_does_not_advertise_it() {
+fn bulk_acknowledge_is_refused_when_the_server_does_not_advertise_it() {
     let (server, identity) =
         SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse::json(
             json!({"features":{"bulk_seen":false}}),
@@ -3764,4 +3764,249 @@ fn next_update_due_is_omitted_by_default_and_refused_on_an_older_server() {
         requests.lock().unwrap().last().unwrap(),
         "POST /v2/agent/messages HTTP/1.1"
     );
+}
+
+/// A reply from a Server at this build's pin.
+fn at_pin(body: Value) -> test_tls::FixtureResponse {
+    test_tls::FixtureResponse {
+        status: "200 OK",
+        headers: &[(
+            "Harklight-Api-Version",
+            harklight_agent::v2::API_VERSION_PIN,
+        )],
+        body: body.to_string(),
+        truncate: false,
+    }
+}
+
+fn api_version_of(request: &test_tls::RecordedRequest) -> Option<&str> {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name == "harklight-api-version")
+        .map(|(_, value)| value.as_str())
+}
+
+fn shared_me() -> Value {
+    json!({"server":{"id":"s"},"principal":{},"features":{"shared_messages":true}})
+}
+
+/// A shared FYI the person acknowledged, as the agent feed carries it in the
+/// shape at the pin (`acknowledged`) or before it (`seen`, no reply header).
+fn acknowledged_feed(checkmark: &str) -> (Value, String) {
+    let message = json!({
+        "item_id":"shared-a","revision":1,"rev":11,"sender":"app:fixture","files":[],
+        checkmark:true,
+        "message":{"title":"Build finished","answer_ui":{"schema":"attention-client.actions/1",
+            "actions":[{"id":"seen","label":"Seen","kind":"value","value":{"acknowledgment":"seen"}}]}},
+        "terminal":{"state":"answered","answer":{"acknowledgment":"seen"},"outcome":{"kind":checkmark}},
+    });
+    let event = json!({"item_id":"shared-a","event_id":"ack-a","request_revision":1});
+    let batch = json!({"rev":12,"more":false,"changes":[
+        {"rev":11,"kind":"message","data":message},
+        {"rev":12,"kind":checkmark,"data":event},
+    ]});
+    let mut streamed = message.clone();
+    streamed["rev"] = 13.into();
+    let stream = format!(
+        "id: 13\nevent: message\ndata: {streamed}\n\nid: 14\nevent: {checkmark}\ndata: {event}\n\n\
+         event: closing\ndata: {{\"reason\":\"revoked\"}}\n\n"
+    );
+    (batch, stream)
+}
+
+#[test]
+fn acknowledged_output_is_the_same_from_a_server_at_the_pin_and_a_baseline_server() {
+    use test_tls::FixtureResponse;
+
+    let session = Uuid::new_v4().to_string();
+    let mut outputs = Vec::new();
+    for at_the_pin in [true, false] {
+        let (batch, stream) = acknowledged_feed(if at_the_pin { "acknowledged" } else { "seen" });
+        let reply = if at_the_pin {
+            at_pin
+        } else {
+            FixtureResponse::json
+        };
+        let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+            reply(shared_me()),
+            reply(batch),
+            FixtureResponse {
+                status: "200 OK",
+                headers: if at_the_pin {
+                    &[
+                        ("Content-Type", "text/event-stream"),
+                        (
+                            "Harklight-Api-Version",
+                            harklight_agent::v2::API_VERSION_PIN,
+                        ),
+                    ]
+                } else {
+                    &[("Content-Type", "text/event-stream")]
+                },
+                body: stream,
+                truncate: false,
+            },
+        ]);
+        let fixture = CliFixture::new(&server, identity);
+        let output = fixture.run(&[
+            "listen",
+            "--follow",
+            "--shared",
+            "--session",
+            &session,
+            "--after",
+            "10",
+            "--continuation",
+            "scope",
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        for request in server.requests() {
+            assert_eq!(
+                api_version_of(&request),
+                Some(harklight_agent::v2::API_VERSION_PIN)
+            );
+        }
+        outputs.push(String::from_utf8(output.stdout).unwrap());
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    let rows: Vec<Value> = outputs[0]
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| matches!(row["kind"].as_str(), Some("message" | "acknowledged")))
+        .collect();
+    let kinds: Vec<_> = rows.iter().map(|row| row["kind"].clone()).collect();
+    assert_eq!(
+        kinds,
+        ["message", "acknowledged", "message", "acknowledged"]
+    );
+    for message in [&rows[0]["data"], &rows[2]["data"]] {
+        assert_eq!(message["acknowledged"], true);
+        assert!(message.get("seen").is_none(), "{message}");
+        assert_eq!(message["terminal"]["outcome"]["kind"], "acknowledged");
+        // Message content and the raw answer keep the Seen action's names.
+        assert_eq!(
+            message["terminal"]["answer"],
+            json!({"acknowledgment":"seen"})
+        );
+        assert_eq!(message["message"]["answer_ui"]["actions"][0]["id"], "seen");
+    }
+}
+
+#[test]
+fn baseline_replies_pass_through_when_harklight_api_version_asks_for_the_baseline() {
+    let (batch, _) = acknowledged_feed("seen");
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+        test_tls::FixtureResponse::json(shared_me()),
+        test_tls::FixtureResponse::json(batch.clone()),
+    ]);
+    let fixture = CliFixture::new(&server, identity);
+    let session = Uuid::new_v4().to_string();
+    let output = fixture
+        .command()
+        .env("HARKLIGHT_API_VERSION", "2026-12-09")
+        .args([
+            "read",
+            "--shared",
+            "--session",
+            &session,
+            "--after",
+            "10",
+            "--continuation",
+            "scope",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["kind"] != "caught_up")
+        .collect();
+    assert_eq!(rows[0]["data"], batch["changes"][0]["data"]);
+    assert_eq!(rows[1]["kind"], "seen");
+    for request in server.requests() {
+        assert_eq!(api_version_of(&request), Some("2026-12-09"));
+    }
+}
+
+#[test]
+fn acknowledge_uses_the_acknowledge_route_at_the_pin_and_seen_on_a_baseline_server() {
+    use test_tls::FixtureResponse;
+
+    let me = |bulk: &str| json!({"server":{"id":"s"},"principal":{},"features":{bulk:true}});
+    let item = |checkmark: &str| {
+        json!({"rev":5,"item":{"item_id":"item","rank":1,"rev":5,checkmark:true,
+            "terminal":{"state":"answered","answer":{"kind":checkmark}}}})
+    };
+    let bulk = |outcome: &str| json!({"rev":6,"results":[{"item_id":"item","request_revision":2,"outcome":outcome}]});
+    for (command, at_the_pin) in [
+        ("acknowledge", true),
+        ("acknowledge", false),
+        ("seen", true),
+        ("seen", false),
+    ] {
+        let responses = if at_the_pin {
+            vec![
+                at_pin(me("bulk_acknowledge")),
+                at_pin(item("acknowledged")),
+                at_pin(me("bulk_acknowledge")),
+                at_pin(bulk("already_acknowledged")),
+            ]
+        } else {
+            vec![
+                FixtureResponse::json(me("bulk_seen")),
+                FixtureResponse::json(item("seen")),
+                FixtureResponse::json(me("bulk_seen")),
+                FixtureResponse::json(bulk("already_seen")),
+            ]
+        };
+        let (server, identity) = SlowServer::mutual_tls_sequence(responses);
+        let fixture = CliFixture::new(&server, identity);
+        let one = person_write(&fixture, &[command, "--item-id", "item"]);
+        assert_eq!(one["operation"], "acknowledge");
+        assert_eq!(one["response"], item("acknowledged"), "{command}");
+        let bulk_command = if command == "seen" {
+            "bulk-seen"
+        } else {
+            "bulk-acknowledge"
+        };
+        let many = person_write(&fixture, &[bulk_command, "--item", "item:2"]);
+        assert_eq!(many["operation"], "bulk-acknowledge");
+        assert_eq!(many["response"], bulk("already_acknowledged"), "{command}");
+
+        let requests = server.requests();
+        let lines: Vec<_> = requests
+            .iter()
+            .map(|request| request.line.trim_end().to_owned())
+            .collect();
+        let route = if at_the_pin { "acknowledge" } else { "seen" };
+        assert_eq!(
+            lines,
+            [
+                "GET /v2/me HTTP/1.1".to_owned(),
+                format!("POST /v2/items/item/{route} HTTP/1.1"),
+                "GET /v2/me HTTP/1.1".to_owned(),
+                format!("POST /v2/items/{route} HTTP/1.1"),
+            ],
+            "{command}"
+        );
+        assert_eq!(
+            body_of(&requests[3]),
+            json!({"items":[{"item_id":"item","request_revision":2}]})
+        );
+    }
+}
+
+#[test]
+fn capabilities_local_reports_the_pin() {
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env_remove("HARKLIGHT_API_VERSION")
+        .args(["capabilities", "--local"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let local: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(local["api_version"], harklight_agent::v2::API_VERSION_PIN);
 }

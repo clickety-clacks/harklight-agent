@@ -485,7 +485,7 @@ mod tests {
     fn snapshot(session: Uuid, file_manifest: Value) -> Value {
         json!({"rev":8,"message":{
             "item_id":"opaque/item","session":session,"revision":3,"files":file_manifest,
-            "rev":7,"sender":"app:fixture","seen":false,
+            "rev":7,"sender":"app:fixture","acknowledged":false,
             "message":{
                 "title":"Building", "body":"Keep this body", "created_at":100,
                 "message_type":"fyi",
@@ -550,7 +550,7 @@ mod tests {
         let replay = SlowServer::sequence(vec![FixtureResponse {
             status: "200 OK",
             headers: &[("Idempotent-Replayed", "true")],
-            body: r#"{"rev":9,"message":{"item_id":"opaque/item","revision":4,"sender":"app:fixture","rev":9,"message":{},"seen":false,"files":[]}}"#.into(),
+            body: r#"{"rev":9,"message":{"item_id":"opaque/item","revision":4,"sender":"app:fixture","rev":9,"message":{},"acknowledged":false,"files":[]}}"#.into(),
             truncate: false,
         }]);
         let output = writes::retry(&client(&replay), &mut journal.store, key, None).unwrap();

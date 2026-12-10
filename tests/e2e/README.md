@@ -46,7 +46,7 @@ has every command the journey ran and what it printed.
 | AG-01b | after an upgrade from an older Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT`), the first command refreshes the skill setup installed and leaves the person's own skills unchanged; a failed refresh does not stop the command; an older copy leaves a newer copy's skill alone |
 | AG-02 | every kind of message and option; get, list, entries, search, paging |
 | AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
-| AG-04 | the person's inbox and answers, Seen, dismiss; the agent's wake, result and receipt |
+| AG-04 | the person's inbox and answers, Acknowledge (and its earlier name `seen`), dismiss; the agent's wake, result and receipt |
 | AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
 | AG-06, AG-06b | the change feed across restarts; lost answers and broken connections |
 | AG-07 | files |

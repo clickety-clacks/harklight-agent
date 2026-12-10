@@ -12,6 +12,19 @@
 - With only named accounts and none chosen, commands now say to pass
   `--account`, and list the accounts, instead of
   asking for a CA file.
+- The CLI speaks Harklight API version `2026-12-12` (it was `2026-12-11`), where
+  the person's Seen checkmark is named Acknowledged. Output now carries
+  `acknowledged` on sent messages, answer outcome kind `acknowledged`, shared
+  feed change kind `acknowledged`, bulk outcome `already_acknowledged` and the
+  feature `bulk_acknowledge`. Against a Server older than that version the
+  CLI maps its replies to the same shape, so output does not depend on the
+  Server. Set `HARKLIGHT_API_VERSION=2026-12-09` to keep the earlier shape. The
+  Seen action inside an FYI, the answer `choice` `seen`,
+  `unseen_interval_elapsed` and `agent_seen` keep their names.
+- The person-side `seen` and `bulk-seen` commands are now `acknowledge` and
+  `bulk-acknowledge` (`POST /v2/items/{id}/acknowledge` and
+  `POST /v2/items/acknowledge`, or the `/seen` routes on an older Server).
+  `seen` and `bulk-seen` still work as before. The MCP tools keep their names.
 
 ## 0.2.24
 
