@@ -48,6 +48,12 @@ def follow(agent, *declaration):
     return agent.stream("listen", "--follow", "--all-sessions", "--ack2", *declaration)
 
 
+def caught_up(*streams):
+    """Wait until each follower is past its start-up read, so what is posted next is live work to it."""
+    for stream in streams:
+        stream.event(lambda l: l.get("kind") == "caught_up", "the follower to catch up")
+
+
 def earlier(stream, match):
     for text in stream.seen:
         try:
@@ -77,6 +83,7 @@ def shared_connection(j):
 
     # Only A is listening. It hears B's work but leaves it pending for B.
     stream_a = follow(agent, *owners(a))
+    caught_up(stream_a)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "for a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "for b")
     phone.ok("answer", "--item-id", mb.item, "--request-revision", "1", "--choice", "choice-1")
@@ -100,6 +107,7 @@ def shared_connection(j):
 
     # Both listening: each gets its own answers and Chat and hears the other's.
     stream_b = follow(agent, *owners(b))
+    caught_up(stream_b)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "again a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "again b")
     phone.ok("answer", "--item-id", ma.item, "--request-revision", "1", "--choice", "choice-2")
@@ -141,6 +149,7 @@ def topology(j):
 
     # The same declaration on the shared connection gets the same live results.
     x_shared, x_own = follow(shared, *owners(x)), follow(own, *owners(x))
+    caught_up(x_shared, x_own)
     for sent in (on_shared, on_own, other):
         phone.ok("person-reply", "--item-id", sent.item, "--text", "after")
     for stream, where in ((x_shared, "shared"), (x_own, "own")):
@@ -159,6 +168,7 @@ def observer(j):
     ma, mb = j.send(agent, "--choice", "Yes", sender=a), j.send(agent, "--choice", "Yes", sender=b)
     nobody = follow(agent, *owners(j.sender("nobody")))
     only_a = agent.stream("listen", "--follow", "--all-sessions", "--filter-owner", a)
+    caught_up(nobody, only_a)
     phone.ok("person-reply", "--item-id", mb.item, "--text", "to b")
     phone.ok("person-reply", "--item-id", ma.item, "--text", "to a")
     for item, text in ((mb.item, "to b"), (ma.item, "to a")):
@@ -222,6 +232,7 @@ def one_identity(j):
     a, b = j.sender("a"), j.sender("b")
     ma, mb = j.send(agent, "--choice", "Yes", sender=a), j.send(agent, "--choice", "Yes", sender=b)
     sa, sb = follow(agent, *owners(a)), follow(agent, *owners(b))
+    caught_up(sa, sb)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "first a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "first b")
     j.equal(heard(sa, chat(ma.item, "first a"), "A's first Chat").get("owned"), True, "A gets its Chat")
@@ -414,6 +425,7 @@ def focus_follower(j):
     focused.event(focus, "the focus read")
     focused.event(focus, "the focus feed's first frame")
     observer = follow(agent, *owners(j.sender("nobody")))
+    caught_up(observer)
 
     # Work arriving while it follows.
     phone.ok("person-reply", "--item-id", ma.item, "--text", "live a")
