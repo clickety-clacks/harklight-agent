@@ -1,4 +1,4 @@
-"""AG-15 Progress is never bounced, Clear completed, and Seen versus Acknowledged.
+"""AG-16 Progress is never bounced, Clear completed, and Seen versus Acknowledged.
 
 The Server contract is harklight-server docs/progress-seen.md. Each journey
 starts its own Server with the feature switched on, because it changes the
@@ -90,16 +90,23 @@ def seen_split(j):
     j.check(synced and synced[-1]["seen"] is True, "the other device receives Seen through its feed")
 
     message = agent.ok("message-get", "--item-id", fyi.item)["message"]
-    j.equal((message.get("seen"), message.get("terminal")), (False, None),
+    # A CLI pinned at the split reads the checkmark as acknowledged; an older
+    # CLI reads it as seen. Either way the viewed state never reaches agents.
+    checkmark = message.get("acknowledged", message.get("seen"))
+    j.equal((checkmark, message.get("terminal")), (False, None),
             "the agent is not told about Seen")
+    if "acknowledged" in message:
+        j.check("seen" not in message, "the agent's message has no viewed member")
 
     status, old = j.device_request(tablet, "GET", f"/v2/items/{fyi.item}", server=name)
     j.equal(old["item"]["seen"], False, "a client on today's version still reads seen as acknowledged")
 
+    agent.lines("read", "--session", fyi.session)
     status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/acknowledge", {},
                                  headers=new, server=name)
     j.equal(status, 200, "the person acknowledges the FYI")
-    j.listen_until(agent, lambda l: l["data"]["item_id"] == fyi.item and l["data"]["seen"],
+    j.listen_until(agent, lambda l: l["data"]["item_id"] == fyi.item
+                   and l["data"].get("acknowledged", l["data"].get("seen")),
                    "the agent is told about the acknowledgement as before", "--session", fyi.session)
 
     bar = j.send(agent, "--progress", "10", "--progress-stage", "run", kind="progress", session=fyi.session)
@@ -112,7 +119,7 @@ def seen_split(j):
 
 
 JOURNEYS = [
-    Journey("AG-15a Progress is never bounced", ["fyi-progress", "focus-priority"], never_bounced),
-    Journey("AG-15b Clear completed", ["fyi-progress", "inbox"], clear_completed),
-    Journey("AG-15c Seen and Acknowledged", ["inbox", "answer", "feed"], seen_split),
+    Journey("AG-16a Progress is never bounced", ["fyi-progress", "focus-priority"], never_bounced),
+    Journey("AG-16b Clear completed", ["fyi-progress", "inbox"], clear_completed),
+    Journey("AG-16c Seen and Acknowledged", ["inbox", "answer", "feed"], seen_split),
 ]
