@@ -1,9 +1,12 @@
 # Release notes
 
-## Unreleased
+## 0.2.24
 
 - The skill installed by `harklight-agent setup` now teaches agents to read
   and follow focus and to open a message or its Chat with `show`.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.23
 
