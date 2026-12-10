@@ -268,7 +268,7 @@ def upgrade(j):
     if not previous or not old_agent:
         raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE and HARKLIGHT_E2E_PREVIOUS_AGENT")
     supported(j, j.agent())
-    name = j.extra_server("upgrade", package=previous)
+    name = j.extra_server("owner-upgrade", package=previous)
     old, phone = j.agent(server=name, binary=old_agent), j.device(server=name)
     a, b = j.sender("a"), j.sender("b")
     ma = j.send(old, "--choice", "Yes", sender=a)
