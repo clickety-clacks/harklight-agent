@@ -394,6 +394,60 @@ def revoked(j):
     j.check(delivered(phone, kept.item, "waiting"), "and marked delivered")
 
 
+def focus_follower(j):
+    """A focus follower beside two systems on one connection acknowledges nothing.
+
+    `focus --follow` reads the change feed only to print focus, so the Chat and
+    answers it is served stay pending until their owner reads them.
+    """
+    agent, phone = supported(j, j.agent()), j.device()
+    a, b = j.sender("a"), j.sender("b")
+    ma = j.send(agent, "--choice", "Yes", "--choice", "No", sender=a)
+    mb = j.send(agent, "--choice", "Yes", "--choice", "No", sender=b)
+    # Work waiting before the follower starts: its start-up catch-up must not take it.
+    phone.ok("person-reply", "--item-id", ma.item, "--text", "early a")
+    phone.ok("person-reply", "--item-id", mb.item, "--text", "early b")
+    phone.ok("answer", "--item-id", mb.item, "--request-revision", "1", "--choice", "choice-1")
+
+    focused = agent.stream("focus", "--follow")
+    focus = lambda l: l.get("kind") == "focus"
+    focused.event(focus, "the focus read")
+    focused.event(focus, "the focus feed's first frame")
+    observer = follow(agent, *owners(j.sender("nobody")))
+
+    # Work arriving while it follows.
+    phone.ok("person-reply", "--item-id", ma.item, "--text", "live a")
+    phone.ok("person-reply", "--item-id", mb.item, "--text", "live b")
+    heard(observer, chat(mb.item, "live b"), "the live Chat on another reader")
+    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus",
+                                 {"screen": "message", "item_id": ma.item, "ttl_s": 120})
+    j.equal(status, 200, "the device reports focus")
+    focused.event(lambda l: focus(l) and ma.item in json.dumps(l), "the focus change on the follower")
+    j.check(not_seen(focused, lambda l: l.get("kind") != "focus"), "the focus follower prints only focus")
+    j.check(not any(delivered(phone, m.item, text) for m, text in
+                    ((ma, "early a"), (mb, "early b"), (ma, "live a"), (mb, "live b"))),
+            "no Chat is marked delivered while only the focus follower and an observer read")
+
+    # A reads its own work; B's stays pending.
+    rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
+    mine = {r["data"].get("text") for r in rows if r.get("owned") is True and r.get("kind") == "entry"}
+    j.check({"early a", "live a"} <= mine, "A's read delivers both of its Chats")
+    j.check(delivered(phone, ma.item, "early a") and delivered(phone, ma.item, "live a"), "A's Chats are delivered")
+    j.check(not delivered(phone, mb.item, "early b") and not delivered(phone, mb.item, "live b"),
+            "B's Chats stay pending while B is away")
+
+    # B was offline the whole time: its pending read gets all of its work.
+    prepared = agent.ok("read", "--all-sessions", "--pending", "--prepare", "--ack2", *owners(b))
+    rows = agent.lines("read", "--all-sessions", "--pending", "--resume", prepared["token"], "--ack2", *owners(b))
+    mine = [r for r in rows if r.get("owned") is True]
+    for text in ("early b", "live b"):
+        j.check(any(chat(mb.item, text)(r) for r in mine), f"B's pending read delivers {text!r}")
+    j.check(any(answer(mb.item)(r) for r in mine), "B's pending read delivers its answer")
+    j.check(delivered(phone, mb.item, "early b") and delivered(phone, mb.item, "live b"),
+            "B's read marks its Chats delivered")
+    j.check(focused.process.poll() is None, "the focus follower is still running")
+
+
 JOURNEYS = [
     Journey("AG-12 two systems on one connection", ["feed", "chat"], shared_connection),
     Journey("AG-12b same owner on its own or a shared connection", ["feed"], topology),
@@ -406,4 +460,5 @@ JOURNEYS = [
     Journey("AG-12i Server rollback and re-upgrade", ["upgrade"], rollback),
     Journey("AG-12j shared conversations on the owner feed", ["feed", "shared-groups"], shared),
     Journey("AG-12k a connection removed during a declared baseline", ["feed"], revoked),
+    Journey("AG-12l a focus follower acknowledges nothing", ["feed", "focus-priority"], focus_follower),
 ]
