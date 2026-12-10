@@ -1,5 +1,5 @@
 //! The person side of the client API: the inbox and the person's own writes
-//! (answer, Seen, bulk Seen, Progress dismissal and Chat replies), with the
+//! (answer, Acknowledge, bulk Acknowledge, Progress dismissal and Chat replies), with the
 //! same `op_id` journaling and retry as the agent's writes.
 
 use std::path::PathBuf;
@@ -60,13 +60,14 @@ pub struct Answer<'a> {
 }
 
 /// Refuse a new operation that needs a Server feature the Server doesn't
-/// advertise in `GET /v2/me`. A journaled operation is resent as saved.
+/// advertise in `GET /v2/me` under any of `names` (the current name first).
+/// A journaled operation is resent as saved.
 fn require_feature(
     client: &AgentClient,
     journal: &JournalStore,
     op_id: Option<Uuid>,
     operation: &str,
-    feature: &str,
+    names: &[&str],
     description: &str,
 ) -> Result<(), WriteFailure> {
     if let Some(key) = op_id
@@ -77,9 +78,10 @@ fn require_feature(
     let me = client
         .read(&["me"], &[])
         .map_err(|error| WriteFailure::local(error.to_string()))?;
-    if me["features"][feature] == true {
+    if names.iter().any(|name| me["features"][name] == true) {
         return Ok(());
     }
+    let feature = names[0];
     Err(WriteFailure::from_saved_refusal(json!({
         "kind":"unsupported","operation":operation,"error":"unsupported","feature":feature,
     }))
@@ -111,7 +113,7 @@ pub fn answer(
             journal,
             op_id,
             "answer",
-            "ui1_selections",
+            &["ui1_selections"],
             "UI/1 answer selections",
         )?;
     }
@@ -139,7 +141,9 @@ pub fn answer(
     )
 }
 
-pub fn seen(
+/// Acknowledge an item as the person (`POST /v2/items/{id}/acknowledge`;
+/// `/seen` on a Server before the pin).
+pub fn acknowledge(
     client: &AgentClient,
     journal: &mut JournalStore,
     item_id: &str,
@@ -153,17 +157,18 @@ pub fn seen(
     writes::post(
         client,
         journal,
-        "seen",
+        "acknowledge",
         None,
         op_id,
-        &["items", item_id, "seen"],
+        &["items", item_id, "acknowledge"],
         body,
     )
 }
 
-/// Mark an exact snapshot of FYIs Seen (`POST /v2/items/seen`). A retry
-/// resends the same ordered snapshot, as the bulk Seen contract requires.
-pub fn bulk_seen(
+/// Acknowledge an exact snapshot of FYIs (`POST /v2/items/acknowledge`;
+/// `/v2/items/seen` on a Server before the pin). A retry resends the same
+/// ordered snapshot, as the bulk Acknowledge contract requires.
+pub fn bulk_acknowledge(
     client: &AgentClient,
     journal: &mut JournalStore,
     items: &[(String, u64)],
@@ -173,9 +178,10 @@ pub fn bulk_seen(
         client,
         journal,
         op_id,
-        "bulk-seen",
-        "bulk_seen",
-        "bulk Seen",
+        "bulk-acknowledge",
+        // `bulk_seen` when HARKLIGHT_API_VERSION asks for an earlier version.
+        &["bulk_acknowledge", "bulk_seen"],
+        "bulk Acknowledge",
     )?;
     let items: Vec<_> = items
         .iter()
@@ -184,10 +190,10 @@ pub fn bulk_seen(
     writes::post(
         client,
         journal,
-        "bulk-seen",
+        "bulk-acknowledge",
         None,
         op_id,
-        &["items", "seen"],
+        &["items", "acknowledge"],
         json!({"items":items}),
     )
 }
@@ -204,7 +210,7 @@ pub fn dismiss(
         journal,
         op_id,
         "dismiss",
-        "progress_dismissal",
+        &["progress_dismissal"],
         "Progress dismissal",
     )?;
     writes::post(
@@ -259,7 +265,7 @@ pub(super) fn valid_response(
     request: &Value,
     response: &Value,
 ) -> Option<bool> {
-    if kind == "bulk-seen" {
+    if kind == "bulk-acknowledge" {
         let (Some(sent), Some(results)) =
             (request["items"].as_array(), response["results"].as_array())
         else {
@@ -272,12 +278,19 @@ pub(super) fn valid_response(
                         && result["request_revision"] == sent["request_revision"]
                         && matches!(
                             result["outcome"].as_str(),
-                            Some("marked" | "already_seen" | "stale" | "ineligible" | "retryable")
+                            Some(
+                                "marked"
+                                    | "already_acknowledged"
+                                    | "already_seen"
+                                    | "stale"
+                                    | "ineligible"
+                                    | "retryable"
+                            )
                         )
                 }),
         );
     }
-    if !matches!(kind, "answer" | "seen" | "dismiss" | "person-reply") {
+    if !matches!(kind, "answer" | "acknowledge" | "dismiss" | "person-reply") {
         return None;
     }
     let Some(item_id) = path.get(1) else {
@@ -289,7 +302,7 @@ pub(super) fn valid_response(
     let item = &response["item"];
     let entry = &response["entry"];
     Some(match kind {
-        "answer" | "seen" => item["item_id"] == *item_id,
+        "answer" | "acknowledge" => item["item_id"] == *item_id,
         "dismiss" => item["item_id"] == *item_id && item["progress_dismissed"] == true,
         _ => {
             entry["item_id"] == *item_id

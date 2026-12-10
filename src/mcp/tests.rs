@@ -462,7 +462,7 @@ fn writes_map_to_their_cli_commands() {
         (
             "seen",
             json!({"item_id":"shared_i","request_revision":2,"shared":true,"op_id":OP}),
-            "seen --item-id shared_i --request-revision 2 --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
+            "acknowledge --item-id shared_i --request-revision 2 --shared --op-id 3f0c1a52-5d8e-4c39-9a52-0d4bd0f5b0b4",
         ),
         (
             "dismiss",
@@ -472,7 +472,7 @@ fn writes_map_to_their_cli_commands() {
         (
             "bulk_seen",
             json!({"items":[{"item_id":"a:b","request_revision":2},{"item_id":"c","request_revision":1}],"groups":true}),
-            "bulk-seen --item a:b:2 --item c:1 --groups",
+            "bulk-acknowledge --item a:b:2 --item c:1 --groups",
         ),
         (
             "answer",

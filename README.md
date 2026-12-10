@@ -112,7 +112,7 @@ Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and
 
 ### Optional waiting notices
 
-To have Claude Code send a Seen-only notice when you appear to be away, add this
+To have Claude Code send an FYI notice (Acknowledge only) when you appear to be away, add this
 [Notification hook](https://code.claude.com/docs/en/hooks#notification) to
 `~/.claude/settings.json`. If you already have hooks, add the entry to your existing
 `Notification` array. The hook also fires when Claude Code has already asked a Harklight
@@ -402,7 +402,7 @@ to catch up or use the same options with `listen --follow` to stay current.
 Use the continuation from the prepared baseline alongside its revision, then
 advance the revision as you accept changes. Start a fresh baseline if the
 Server reports an expired cursor. The shared feed identifies each person's
-Seen and each answer. Acknowledge an answer with
+Acknowledged (change kind `acknowledged`) and each answer. Acknowledge an answer with
 `receipt --item-id ID --answer-id ID`, and a reply with
 `receipt --shared --item-id ID --entry-id ID`.
 
@@ -507,10 +507,13 @@ items.
   (any JSON value, `null` included) with optional `--selections-json PATH`.
   With none of them the answer is "no comment". Selections need the Server's
   `ui1_selections` feature.
-- `seen --item-id ID` marks an item Seen. Add `--request-revision N` for a
-  shared item.
-- `bulk-seen --item ID:REVISION [--item ...]` marks an exact snapshot of FYIs
-  Seen in one request and returns each row's outcome. Needs `bulk_seen`.
+- `acknowledge --item-id ID` acknowledges an item (the checkmark). Add
+  `--request-revision N` for a shared item.
+- `bulk-acknowledge --item ID:REVISION [--item ...]` acknowledges an exact
+  snapshot of FYIs in one request and returns each row's outcome. Needs
+  `bulk_acknowledge` (`bulk_seen` on a Server before API version 2026-12-12).
+- `seen` and `bulk-seen`, the earlier names of these two commands, still work
+  the same way.
 - `dismiss --item-id ID --request-revision N` dismisses a Progress item.
   Needs `progress_dismissal`.
 - `person-reply --item-id ID --text TEXT` writes a Chat reply as the person.
@@ -694,10 +697,20 @@ advisory delivery.
 
 Before preparing a send, run `harklight-agent capabilities --local`. This
 reads no identity, contacts no Server and opens no journal. A supporting CLI
-prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-11"}`.
+prints `{"cli_features":{"progress_kind":true},"progress_wire":"legacy","api_version":"2026-12-12"}`.
 `api_version` is the dated Harklight API version this CLI sends in the
 `Harklight-Api-Version` header on every request; set `HARKLIGHT_API_VERSION`
-to override it. `capabilities` adds the Server's `api` block when it sends one.
+to override it, and the CLI's output follows the version you set.
+
+At `2026-12-12` the person's checkmark is Acknowledged: a sent message carries
+`acknowledged` (before: `seen`), the answer outcome kind is `acknowledged`, the
+shared feed's change kind is `acknowledged`, bulk outcome `already_acknowledged`
+and the `/v2/me` feature `bulk_acknowledge`. Whether the person has viewed an
+item is never sent to agents. The Seen action inside an FYI (`id` `seen`, value
+`{"acknowledgment":"seen"}`), the answer `choice` `seen`, the
+`unseen_interval_elapsed` advisory and `agent_seen` keep their names. A Server
+older than `2026-12-12` answers in the earlier shape, which the CLI maps to
+this one, so its output is the same on either Server. `capabilities` adds the Server's `api` block when it sends one.
 An older CLI rejects `--local`; treat that as an unavailable local feature
 and use the legacy `send --progress ...` argv before preparing anything.
 The default `capabilities` command still queries the Server.

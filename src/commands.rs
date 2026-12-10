@@ -567,25 +567,25 @@ fn validate_send_controls(
         Some(MessageType::Fyi) => {
             if !choices.is_empty() {
                 return Err(CommandError::new(
-                    "--type fyi carries only the Seen acknowledgment: remove --choice, or use --type request",
+                    "--type fyi carries only the Acknowledge action: remove --choice, or use --type request",
                     EXIT_REFUSED,
                 ));
             }
             if fields.reply {
                 return Err(CommandError::new(
-                    "--type fyi carries only the Seen acknowledgment: remove --reply, or use --type request",
+                    "--type fyi carries only the Acknowledge action: remove --reply, or use --type request",
                     EXIT_REFUSED,
                 ));
             }
             if fields.default_choice.is_some() || fields.default_at.is_some() {
                 return Err(CommandError::new(
-                    "--type fyi carries only the Seen acknowledgment: remove --default and --default-at, or use --type request",
+                    "--type fyi carries only the Acknowledge action: remove --default and --default-at, or use --type request",
                     EXIT_REFUSED,
                 ));
             }
             if !fields.choice_styles.is_empty() {
                 return Err(CommandError::new(
-                    "--type fyi carries only the Seen acknowledgment: remove --choice-style, or use --type request",
+                    "--type fyi carries only the Acknowledge action: remove --choice-style, or use --type request",
                     EXIT_REFUSED,
                 ));
             }
@@ -628,31 +628,31 @@ fn validate_revision_controls(
     if message_type == Some(MessageType::Fyi) {
         if !choices.is_empty() {
             return Err(CommandError::new(
-                "--type fyi carries only the Seen acknowledgment: remove --choice, or revise as --type request",
+                "--type fyi carries only the Acknowledge action: remove --choice, or revise as --type request",
                 EXIT_REFUSED,
             ));
         }
         if clear_choices {
             return Err(CommandError::new(
-                "--type fyi carries only the Seen acknowledgment: remove --clear-choices, or revise as --type request",
+                "--type fyi carries only the Acknowledge action: remove --clear-choices, or revise as --type request",
                 EXIT_REFUSED,
             ));
         }
         if fields.reply {
             return Err(CommandError::new(
-                "--type fyi carries only the Seen acknowledgment: remove --reply, or revise as --type request",
+                "--type fyi carries only the Acknowledge action: remove --reply, or revise as --type request",
                 EXIT_REFUSED,
             ));
         }
         if fields.default_choice.is_some() || fields.default_at.is_some() || fields.clear_default {
             return Err(CommandError::new(
-                "--type fyi carries only the Seen acknowledgment: remove --default, --default-at and --clear-default, or revise as --type request",
+                "--type fyi carries only the Acknowledge action: remove --default, --default-at and --clear-default, or revise as --type request",
                 EXIT_REFUSED,
             ));
         }
         if !fields.choice_styles.is_empty() {
             return Err(CommandError::new(
-                "--type fyi carries only the Seen acknowledgment: remove --choice-style, or revise as --type request",
+                "--type fyi carries only the Acknowledge action: remove --choice-style, or revise as --type request",
                 EXIT_REFUSED,
             ));
         }
@@ -805,7 +805,7 @@ fn validate_typed_answer_ui(
 ) -> Result<(), CommandError> {
     match message_type {
         Some(MessageType::Fyi) if *answer_ui != seen_answer_ui() => Err(CommandError::new(
-            "--type fyi carries only the Seen acknowledgment; revise with --type fyi to restore Seen, or use --type request with --choice or --reply",
+            "--type fyi carries only the Acknowledge action; revise with --type fyi to restore it, or use --type request with --choice or --reply",
             EXIT_REFUSED,
         )),
         Some(MessageType::Request) => {
@@ -845,7 +845,7 @@ fn validate_typed_answer_ui(
             }
             if actions.iter().any(|action| action["id"] == "seen") {
                 return Err(CommandError::new(
-                    "--type request cannot carry the Seen action: replace the controls with --choice or --reply, or revise as --type fyi",
+                    "--type request cannot carry the Acknowledge action: replace the controls with --choice or --reply, or revise as --type fyi",
                     EXIT_REFUSED,
                 ));
             }
@@ -1223,7 +1223,7 @@ pub(crate) fn revised_message_with_fields(
     let groups = fields.choice_groups_ui.as_ref();
     if groups.is_some() && message_type == Some(MessageType::Fyi) {
         return Err(CommandError::new(
-            "--type fyi carries only the Seen acknowledgment: remove --choice-groups-json, or revise as --type request",
+            "--type fyi carries only the Acknowledge action: remove --choice-groups-json, or revise as --type request",
             EXIT_REFUSED,
         ));
     }
@@ -1236,7 +1236,7 @@ pub(crate) fn revised_message_with_fields(
     }
     if named.is_some() && message_type == Some(MessageType::Fyi) {
         return Err(CommandError::new(
-            "--type fyi carries only the Seen acknowledgment: remove --choices-json, or revise as --type request",
+            "--type fyi carries only the Acknowledge action: remove --choices-json, or revise as --type request",
             EXIT_REFUSED,
         ));
     }

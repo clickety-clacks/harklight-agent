@@ -1327,7 +1327,7 @@ mod tests {
         let mut journal = TestJournal::new();
         let server = SlowServer::answer_after(
             Duration::ZERO,
-            r#"{"rev":2,"message":{"item_id":"item/a","rev":2,"sender":"app:fixture","revision":1,"message":{},"files":[],"seen":false},"entry":{"item_id":"item/a","entry_id":"entry/one","rev":2,"position":1,"request_revision":1,"author":"person","kind":"reply"}}"#,
+            r#"{"rev":2,"message":{"item_id":"item/a","rev":2,"sender":"app:fixture","revision":1,"message":{},"files":[],"acknowledged":false},"entry":{"item_id":"item/a","entry_id":"entry/one","rev":2,"position":1,"request_revision":1,"author":"person","kind":"reply"}}"#,
         );
         let key = Uuid::new_v4();
         let output = control(
@@ -1457,7 +1457,7 @@ mod tests {
             ),
         ] {
             let projection = entry_id.map_or_else(
-                || json!({"message":{"item_id":"item","rev":3,"sender":"app:fixture","revision":1,"message":{},"files":[],"seen":false}}),
+                || json!({"message":{"item_id":"item","rev":3,"sender":"app:fixture","revision":1,"message":{},"files":[],"acknowledged":false}}),
                 |id| json!({"entry":{"item_id":"item","entry_id":id,"rev":3,"position":1,"request_revision":1,"author":"person","kind":"reply"}}),
             );
             let mut body = json!({"rev":3,"status":"recorded","stage_outcome":"handed"});
@@ -1603,7 +1603,7 @@ mod tests {
         let mut journal = TestJournal::new();
         let server = SlowServer::answer_after(
             Duration::from_millis(120),
-            r#"{"rev":3,"message":{"item_id":"item","sender":"app:fixture","rev":3,"revision":1,"message":{},"files":[],"seen":false}}"#,
+            r#"{"rev":3,"message":{"item_id":"item","sender":"app:fixture","rev":3,"revision":1,"message":{},"files":[],"acknowledged":false}}"#,
         );
         let client = client_for(&server);
         let second_client = client.clone();

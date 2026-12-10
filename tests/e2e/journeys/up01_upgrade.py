@@ -39,7 +39,7 @@ def run(j):
         phone.ok("answer", "--item-id", sent.item, "--request-revision", "1", *args)
         j.listen_until(agent, line_for(sent.item), "the answer", "--session", sent.session, "--ack2")
 
-    # An answered request, a conversation, a Seen FYI, an open request with a file.
+    # An answered request, a conversation, an acknowledged FYI, an open request with a file.
     answered = j.send(agent, "--choice", "Ship", "--choice", "Hold", "--body", "the full question")
     answer(answered, "--choice", "choice-1", "--comment", "after lunch")
     agent.ok("result", "--item-id", answered.item, "--status", "applied")
@@ -67,10 +67,10 @@ def run(j):
                 "body": mine["message"].get("body"),
                 "choices": [(a.get("id"), a.get("label")) for a in
                             (mine["message"].get("answer_ui") or {}).get("actions", [])],
-                "agent_sees": (mine["seen"], end.get("state"), end.get("answer"), end.get("outcome"),
+                "agent_sees": (mine["acknowledged"], end.get("state"), end.get("answer"), end.get("outcome"),
                                (mine.get("result") or {}).get("status")),
                 "state": (theirs.get("terminal") or {}).get("state"),
-                "seen": theirs["seen"],
+                "acknowledged": theirs["acknowledged"],
                 "answer": (theirs.get("terminal") or {}).get("answer"),
                 "result": (theirs.get("result") or {}).get("status"),
                 "files": [(f["name"], f["sha256"]) for f in theirs["files"]],
@@ -80,9 +80,9 @@ def run(j):
 
     before = view()
     j.check(before["answered"]["answer"] and before["answered"]["result"] == "applied"
-            and before["fyi"]["seen"] and before["waiting"]["files"]
+            and before["fyi"]["acknowledged"] and before["waiting"]["files"]
             and {"why?", "because"} <= {text for _, _, text in before["chatted"]["entries"]},
-            f"the older Server holds an answer, a result, Seen, Chat and a file: {json.dumps(before)}")
+            f"the older Server holds an answer, a result, Acknowledged, Chat and a file: {json.dumps(before)}")
 
     was = (before_version, j.server(name)["source_commit"])
     j.fixture("upgrade", "--server-package", newer, server=name)

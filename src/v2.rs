@@ -7,6 +7,7 @@ use reqwest::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -53,10 +54,15 @@ pub struct AgentClient {
     groups: bool,
     continuation: Option<String>,
     owners: Option<feed::Owners>,
+    /// The `Harklight-Api-Version` of the first JSON reply this process read
+    /// (`None` inside: the Server sent none). Chooses the Acknowledge routes.
+    applied: Arc<OnceLock<Option<String>>>,
 }
 
-/// The Harklight API version this build speaks: grouped questions (2026-12-11).
-pub const API_VERSION_PIN: &str = "2026-12-11";
+/// The Harklight API version this build speaks: the person's checkmark is
+/// Acknowledged (Server `api_versions/seen_acknowledged_split.ex`). Replies
+/// from an older Server are mapped to this shape (`versions`).
+pub const API_VERSION_PIN: &str = "2026-12-12";
 pub const API_VERSION_HEADER: &str = "Harklight-Api-Version";
 
 /// The version sent on every request: `HARKLIGHT_API_VERSION` when set and
@@ -84,6 +90,7 @@ impl AgentClient {
             groups: false,
             continuation: None,
             owners: None,
+            applied: Arc::default(),
         })
     }
 
@@ -177,9 +184,14 @@ impl AgentClient {
         path: &[&str],
         write: JsonWrite<'_>,
     ) -> Result<(Value, Option<String>), V2Error> {
+        let path = if versions::acknowledges(path) {
+            versions::route(path, self.applied_version()?)
+        } else {
+            path.to_vec()
+        };
         let mut request = self
             .client
-            .request(method, self.url(path)?)
+            .request(method, self.url(&path)?)
             .header(ACCEPT, "application/json")
             .header("Idempotency-Key", write.key.to_string());
         if let Some(tag) = write.if_match {
@@ -205,6 +217,15 @@ impl AgentClient {
         Err(V2Error::InvalidResponse {
             request_id: header(&response, "Request-Id").map(str::to_owned),
         })
+    }
+
+    /// The version the Server applies to this CLI's requests, read from the
+    /// first JSON reply; `GET /v2/me` asks when nothing has been read yet.
+    fn applied_version(&self) -> Result<Option<&str>, V2Error> {
+        if self.applied.get().is_none() {
+            self.read(&["me"], &[])?;
+        }
+        Ok(self.applied.get().and_then(Option::as_deref))
     }
 
     fn url(&self, path: &[&str]) -> Result<Url, V2Error> {
@@ -317,12 +338,15 @@ impl AgentClient {
         &self,
         request: RequestBuilder,
     ) -> Result<(Value, Option<String>), V2Error> {
-        Self::decode_json(self.send_checked(request)?)
+        self.decode_json(self.send_checked(request)?)
     }
 
-    fn decode_json(response: Response) -> Result<(Value, Option<String>), V2Error> {
+    fn decode_json(&self, response: Response) -> Result<(Value, Option<String>), V2Error> {
         let status = response.status().as_u16();
         let request_id = header(&response, "Request-Id").map(str::to_owned);
+        let applied = header(&response, API_VERSION_HEADER).map(str::to_owned);
+        let maps = versions::maps_reply(applied.as_deref());
+        let _ = self.applied.set(applied);
         let bytes = response.bytes().map_err(|source| V2Error::ResponseRead {
             status,
             request_id: request_id.clone(),
@@ -331,6 +355,7 @@ impl AgentClient {
         serde_json::from_slice::<Value>(&bytes)
             .ok()
             .filter(Value::is_object)
+            .map(|value| if maps { versions::reply(value) } else { value })
             .map(|value| (value, request_id.clone()))
             .ok_or(V2Error::InvalidResponse { request_id })
     }
@@ -756,3 +781,5 @@ pub mod mutations;
 pub mod person;
 
 pub mod feed;
+
+mod versions;

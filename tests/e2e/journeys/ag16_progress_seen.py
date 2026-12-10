@@ -4,6 +4,8 @@ The Server contract is harklight-server docs/progress-seen.md. Each journey
 starts its own Server with the feature switched on, because it changes the
 person's priority levels or needs the feature flag.
 """
+import os
+
 from . import Journey, NotRun
 
 FLAG = ("--env", "ATTENTION_SERVER_PROGRESS_SEEN=1")
@@ -118,8 +120,39 @@ def seen_split(j):
     j.equal(now["item"]["seen"], False, "a Progress update makes the bar unseen again")
 
 
+def previous_agent(j):
+    """A previous Agent still receives the checkmark in its original vocabulary."""
+    binary = os.environ.get("HARKLIGHT_E2E_PREVIOUS_AGENT")
+    if not binary:
+        raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_AGENT")
+    name = j.extra_server("seen-previous-agent", *FLAG)
+    agent, phone = j.agent(server=name, binary=binary), j.device(server=name)
+    headers = {"harklight-api-version": SPLIT}
+    _, me = j.device_request(phone, "GET", "/v2/me", headers=headers, server=name)
+    if (me.get("api") or {}).get("newest", "") < SPLIT:
+        raise NotRun(f"the Server under test has no API version {SPLIT}")
+
+    fyi = j.send(agent, kind="fyi")
+    status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/seen",
+                                 {"request_revision": 1}, headers=headers, server=name)
+    j.equal(status, 200, "the person views the FYI")
+    message = agent.ok("message-get", "--item-id", fyi.item)["message"]
+    j.equal((message["seen"], message.get("terminal")), (False, None),
+            "viewing the FYI does not notify the previous Agent")
+    j.check("acknowledged" not in message, "the older wire shape is preserved")
+
+    agent.lines("read", "--session", fyi.session)
+    status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/acknowledge", {},
+                                 headers=headers, server=name)
+    j.equal(status, 200, "the person acknowledges the FYI")
+    j.listen_until(agent, lambda line: line["data"]["item_id"] == fyi.item
+                   and line["data"].get("seen"),
+                   "the previous Agent receives the checkmark", "--session", fyi.session)
+
+
 JOURNEYS = [
     Journey("AG-16a Progress is never bounced", ["fyi-progress", "focus-priority"], never_bounced),
     Journey("AG-16b Clear completed", ["fyi-progress", "inbox"], clear_completed),
     Journey("AG-16c Seen and Acknowledged", ["inbox", "answer", "feed"], seen_split),
+    Journey("AG-16d Previous Agent retains Seen checkmark", ["inbox", "answer", "feed"], previous_agent),
 ]
