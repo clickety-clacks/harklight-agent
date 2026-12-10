@@ -5,12 +5,14 @@ declares the owners it answers for with --owner and may narrow what it hears
 with --filter-owner. Rows it does not own are observations: never marked
 Delivered, still pending for their owner.
 """
+import hashlib
 import json
 import os
+import subprocess
 
 from harness import Failed, wait_until
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 
 
 def chat(item, text):
@@ -38,12 +40,18 @@ def supported(j, agent):
     """Owner declarations need a Server with the account feed (AG-11 runs the previous release)."""
     probe = agent.run("read", "--all-sessions", "--owner", j.sender("probe"))
     if probe.code == 5 and "owner_declaration" in probe.out:
-        raise NotRun("the Server has no owner-declared delivery")
+        raise DoesNotApply("the Server has no owner-declared delivery")
     return agent
 
 
 def follow(agent, *declaration):
     return agent.stream("listen", "--follow", "--all-sessions", "--ack2", *declaration)
+
+
+def caught_up(*streams):
+    """Wait until each follower is past its start-up read, so what is posted next is live work to it."""
+    for stream in streams:
+        stream.event(lambda l: l.get("kind") == "caught_up", "the follower to catch up")
 
 
 def earlier(stream, match):
@@ -75,6 +83,7 @@ def shared_connection(j):
 
     # Only A is listening. It hears B's work but leaves it pending for B.
     stream_a = follow(agent, *owners(a))
+    caught_up(stream_a)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "for a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "for b")
     phone.ok("answer", "--item-id", mb.item, "--request-revision", "1", "--choice", "choice-1")
@@ -98,6 +107,7 @@ def shared_connection(j):
 
     # Both listening: each gets its own answers and Chat and hears the other's.
     stream_b = follow(agent, *owners(b))
+    caught_up(stream_b)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "again a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "again b")
     phone.ok("answer", "--item-id", ma.item, "--request-revision", "1", "--choice", "choice-2")
@@ -139,6 +149,7 @@ def topology(j):
 
     # The same declaration on the shared connection gets the same live results.
     x_shared, x_own = follow(shared, *owners(x)), follow(own, *owners(x))
+    caught_up(x_shared, x_own)
     for sent in (on_shared, on_own, other):
         phone.ok("person-reply", "--item-id", sent.item, "--text", "after")
     for stream, where in ((x_shared, "shared"), (x_own, "own")):
@@ -157,6 +168,7 @@ def observer(j):
     ma, mb = j.send(agent, "--choice", "Yes", sender=a), j.send(agent, "--choice", "Yes", sender=b)
     nobody = follow(agent, *owners(j.sender("nobody")))
     only_a = agent.stream("listen", "--follow", "--all-sessions", "--filter-owner", a)
+    caught_up(nobody, only_a)
     phone.ok("person-reply", "--item-id", mb.item, "--text", "to b")
     phone.ok("person-reply", "--item-id", ma.item, "--text", "to a")
     for item, text in ((mb.item, "to b"), (ma.item, "to a")):
@@ -220,6 +232,7 @@ def one_identity(j):
     a, b = j.sender("a"), j.sender("b")
     ma, mb = j.send(agent, "--choice", "Yes", sender=a), j.send(agent, "--choice", "Yes", sender=b)
     sa, sb = follow(agent, *owners(a)), follow(agent, *owners(b))
+    caught_up(sa, sb)
     phone.ok("person-reply", "--item-id", ma.item, "--text", "first a")
     phone.ok("person-reply", "--item-id", mb.item, "--text", "first b")
     j.equal(heard(sa, chat(ma.item, "first a"), "A's first Chat").get("owned"), True, "A gets its Chat")
@@ -308,7 +321,7 @@ def listening(j):
 
 
 def rollback(j):
-    """A Server rolled back and upgraded again makes a declared reader re-baseline instead of missing work."""
+    """A declared reader misses no work across a Server rollback and re-upgrade."""
     previous = os.environ.get("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
     if not previous:
         raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
@@ -322,11 +335,13 @@ def rollback(j):
     j.check(any(chat(sent.item, "before rollback")(r) for r in rows), "the declared reader saves a checkpoint")
 
     j.fixture("upgrade", "--server-package", previous, server=name)
+    rolled_back_to = tuple(int(n) for n in j.server(name)["version"].split("."))
     phone.ok("person-reply", "--item-id", sent.item, "--text", "while rolled back")
     j.fixture("upgrade", "--server-package", j.server()["package_dir"], server=name)
 
     rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
-    j.check(any(r.get("kind") == "baseline" for r in rows), "the declared reader re-baselines")
+    if rolled_back_to < (0, 2, 49):  # no account log before 0.2.49
+        j.check(any(r.get("kind") == "baseline" for r in rows), "the declared reader re-baselines")
     got = next((r for r in rows if chat(sent.item, "while rolled back")(r)), None)
     j.check(got is not None and got.get("owned") is True,
             "the Chat written by the rolled-back Server reaches its owner after the re-upgrade")
@@ -357,6 +372,92 @@ def shared(j):
     got = pending(other, *owners(owner))
     j.check(got is not None and got.get("owned") is True,
             "the sender that started the shared conversation owns its Chat on any connection")
+    other.ok("receipt", "--item-id", sent["item_id"], "--shared", "--entry-id", got["data"]["entry_id"])
+
+
+def device_id(client):
+    """A connection's id: the SHA-256 of its certificate's public key."""
+    pem = os.path.join(client.env["HARKLIGHT_IDENTITY_DIR"], "identity.pem")
+    key = subprocess.run(["openssl", "x509", "-in", pem, "-pubkey", "-noout"],
+                         capture_output=True, check=True).stdout
+    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=key,
+                         capture_output=True, check=True).stdout
+    return hashlib.sha256(der).hexdigest()
+
+
+def revoked(j):
+    """A connection removed while a declared baseline is in progress does not wedge that baseline."""
+    first, second, phone = supported(j, j.agent("first")), j.agent("second"), j.device()
+    a = j.sender("a")
+    gone, kept = j.send(first, "--choice", "Yes", sender=a), j.send(second, "--choice", "Yes", sender=a)
+    for sent in (gone, kept):
+        phone.ok("person-reply", "--item-id", sent.item, "--text", "waiting")
+    prepared = second.ok("read", "--all-sessions", "--pending", "--prepare", "--ack2", *owners(a))
+
+    j.fixture("owner", "revoke-device", "--device", device_id(first))
+
+    rows = second.lines("read", "--all-sessions", "--pending", "--resume", prepared["token"], "--ack2", *owners(a))
+    j.equal(rows[-1].get("kind"), "baseline_complete", "the saved baseline still completes")
+    own = next((r for r in rows if chat(kept.item, "waiting")(r)), None)
+    j.check(own is not None and own.get("owned") is True, "the owner's Chat on a current connection is delivered")
+    lost = next((r for r in rows if chat(gone.item, "waiting")(r)), None)
+    j.check(lost is None or lost.get("owned") is False, "the removed connection's Chat is not owned")
+    j.check(delivered(phone, kept.item, "waiting"), "and marked delivered")
+
+
+def focus_follower(j):
+    """A focus follower beside two systems on one connection acknowledges nothing.
+
+    `focus --follow` reads the change feed only to print focus, so the Chat and
+    answers it is served stay pending until their owner reads them.
+    """
+    agent, phone = supported(j, j.agent()), j.device()
+    a, b = j.sender("a"), j.sender("b")
+    ma = j.send(agent, "--choice", "Yes", "--choice", "No", sender=a)
+    mb = j.send(agent, "--choice", "Yes", "--choice", "No", sender=b)
+    # Work waiting before the follower starts: its start-up catch-up must not take it.
+    phone.ok("person-reply", "--item-id", ma.item, "--text", "early a")
+    phone.ok("person-reply", "--item-id", mb.item, "--text", "early b")
+    phone.ok("answer", "--item-id", mb.item, "--request-revision", "1", "--choice", "choice-1")
+
+    focused = agent.stream("focus", "--follow")
+    focus = lambda l: l.get("kind") == "focus"
+    focused.event(focus, "the focus read")
+    focused.event(focus, "the focus feed's first frame")
+    observer = follow(agent, *owners(j.sender("nobody")))
+    caught_up(observer)
+
+    # Work arriving while it follows.
+    phone.ok("person-reply", "--item-id", ma.item, "--text", "live a")
+    phone.ok("person-reply", "--item-id", mb.item, "--text", "live b")
+    heard(observer, chat(mb.item, "live b"), "the live Chat on another reader")
+    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus",
+                                 {"screen": "message", "item_id": ma.item, "ttl_s": 120})
+    j.equal(status, 200, "the device reports focus")
+    focused.event(lambda l: focus(l) and ma.item in json.dumps(l), "the focus change on the follower")
+    j.check(not_seen(focused, lambda l: l.get("kind") != "focus"), "the focus follower prints only focus")
+    j.check(not any(delivered(phone, m.item, text) for m, text in
+                    ((ma, "early a"), (mb, "early b"), (ma, "live a"), (mb, "live b"))),
+            "no Chat is marked delivered while only the focus follower and an observer read")
+
+    # A reads its own work; B's stays pending.
+    rows = agent.lines("read", "--all-sessions", "--ack2", *owners(a))
+    mine = {r["data"].get("text") for r in rows if r.get("owned") is True and r.get("kind") == "entry"}
+    j.check({"early a", "live a"} <= mine, "A's read delivers both of its Chats")
+    j.check(delivered(phone, ma.item, "early a") and delivered(phone, ma.item, "live a"), "A's Chats are delivered")
+    j.check(not delivered(phone, mb.item, "early b") and not delivered(phone, mb.item, "live b"),
+            "B's Chats stay pending while B is away")
+
+    # B was offline the whole time: its pending read gets all of its work.
+    prepared = agent.ok("read", "--all-sessions", "--pending", "--prepare", "--ack2", *owners(b))
+    rows = agent.lines("read", "--all-sessions", "--pending", "--resume", prepared["token"], "--ack2", *owners(b))
+    mine = [r for r in rows if r.get("owned") is True]
+    for text in ("early b", "live b"):
+        j.check(any(chat(mb.item, text)(r) for r in mine), f"B's pending read delivers {text!r}")
+    j.check(any(answer(mb.item)(r) for r in mine), "B's pending read delivers its answer")
+    j.check(delivered(phone, mb.item, "early b") and delivered(phone, mb.item, "live b"),
+            "B's read marks its Chats delivered")
+    j.check(focused.process.poll() is None, "the focus follower is still running")
 
 
 JOURNEYS = [
@@ -370,4 +471,6 @@ JOURNEYS = [
     Journey("AG-12h listening follows the owner", ["feed"], listening),
     Journey("AG-12i Server rollback and re-upgrade", ["upgrade"], rollback),
     Journey("AG-12j shared conversations on the owner feed", ["feed", "shared-groups"], shared),
+    Journey("AG-12k a connection removed during a declared baseline", ["feed"], revoked),
+    Journey("AG-12l a focus follower acknowledges nothing", ["feed", "focus-priority"], focus_follower),
 ]

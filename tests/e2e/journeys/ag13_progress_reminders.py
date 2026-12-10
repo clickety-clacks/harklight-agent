@@ -8,7 +8,7 @@ import time
 
 from harness import Failed
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 from .ag10_mcp import Session
 
 HOUR_MS = 3_600_000
@@ -30,7 +30,7 @@ def start(j, label):
     agent = j.agent(server=name)
     features = agent.ok("capabilities").get("features") or {}
     if features.get("progress_reminders") is not True:
-        raise NotRun(f"Server {j.server(name)['version']} does not advertise progress_reminders")
+        raise DoesNotApply(f"Server {j.server(name)['version']} does not advertise progress_reminders")
     return name, agent
 
 

@@ -275,6 +275,11 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "next_update_due": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
           }
         },
         "required": [
@@ -312,6 +317,11 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "next_update_due": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
           }
         },
         "required": [

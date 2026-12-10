@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.49"
+version: "0.2.50"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -164,6 +164,18 @@ Use optional `--note` on the progress update for accompanying text. The current
 `send --progress` creation syntax is retained for compatibility; the CLI handles
 the legacy transport representation. Describe the activity as Progress, and
 revise it in place rather than sending a new message for every update.
+
+Say when you expect to send the next update with `--next-update-due` on the
+send or on any `progress` update: an RFC 3339 time or a duration from now such
+as `45m`, `6h` or `2d`. Without it, Harklight expects the next update one day
+later; each update sets the due time afresh. If the due time passes with no
+update while the bar is below 100%, Harklight reminds you with a
+`progress_update_due` advisory on the feed (`reminder` 1 or 2, `due_at_ms`,
+`percent`, `text`): at most two, 24 hours apart, never sooner than 30 minutes
+after an update. Answer it with a progress update, or finish or retract the
+message, and acknowledge it with `advisory-ack`. Progress is never bounced.
+The option needs a Server that advertises `progress_reminders`; on an older
+Server the CLI refuses it and sends nothing.
 
 Harklight adds Other automatically on Servers that support it. On an older
 Server, add `--reply` if a free-text answer is useful. The CLI keeps sending

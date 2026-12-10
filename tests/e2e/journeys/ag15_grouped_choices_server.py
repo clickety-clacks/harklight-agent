@@ -2,7 +2,7 @@
 import time
 import uuid
 
-from . import Journey, NotRun
+from . import Journey, NotRun, DoesNotApply
 
 SCHEMA = "attention-client.choice-groups/1"
 OTHER = {"id": "harklight:other", "label": "Other", "kind": "text"}
@@ -54,7 +54,7 @@ def run(j):
     agent, phone = j.agent(server=name), j.device(server=name)
     status, me = req(j, phone, "GET", "/v2/me", server=name)
     if not me["features"].get("choice_groups"):
-        raise NotRun("this Server does not offer grouped choices")
+        raise DoesNotApply("this Server does not offer grouped choices")
 
     def ans(item, body):
         return answer(j, phone, item, body, server=name)
@@ -65,7 +65,7 @@ def run(j):
     j.equal(status, 200, "a grouped request is accepted")
     groups = sent["message"]["message"]["answer_ui"]["groups"]
     if groups[0]["actions"][-1] != OTHER:
-        raise NotRun("this Server does not offer grouped choices")
+        raise DoesNotApply("this Server does not offer grouped choices")
     j.equal([a["id"] for a in groups[0]["actions"]], ["tue", "thu", "harklight:other"],
             "a group with only choices gets Harklight's Other last")
     j.equal(groups[1]["actions"][-1], {"id": "elsewhere", "label": "Other", "kind": "text"},
@@ -187,7 +187,7 @@ def run_shared(j):
     status, sent = req(j, agent, "POST", "/v2/agent/messages", body, GROUPS, server=name)
     j.equal(status, 200, "a grouped request goes to several people")
     if sent["message"]["message"]["answer_ui"]["groups"][0]["actions"][-1] != OTHER:
-        raise NotRun("this Server does not offer grouped choices")
+        raise DoesNotApply("this Server does not offer grouped choices")
     item = sent["message"]["item_id"]
     answers = {
         "alice": [{"id": "day", "choice": "tue", "comment": "Early"}, {"id": "place", "choice": "office"}],
@@ -219,7 +219,7 @@ def run_versions(j):
                           "--env", "ATTENTION_SERVER_GROUPS=1", people="owner,alice")
     status, me = req(j, j.device("probe", server=name), "GET", "/v2/me", server=name)
     if not me["features"].get("choice_groups"):
-        raise NotRun("this Server does not offer grouped choices")
+        raise DoesNotApply("this Server does not offer grouped choices")
     people = {p: j.server(name)["people"][p]["person_id"] for p in ("owner", "alice")}
     to_owner = j.agent("owner-agent", server=name)
     to_alice = j.agent("alice-agent", server=name, person="alice")

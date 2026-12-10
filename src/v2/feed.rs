@@ -542,9 +542,12 @@ pub fn run(
         cursor = None;
     }
     if focus_only {
+        // Focus discards every change it is served, so it reads as a
+        // hear-only reader: it declares no owners and acknowledges nothing.
+        client.owners = Some(Owners::new(&[], &[]));
         let focus = client.read(&["agent", "focus"], &[])?;
         output(&json!({"kind":"focus","data":{"focus":focus}})).map_err(FeedError::Output)?;
-        cursor = Some(0);
+        cursor = Some(focus_position(&mut client, session)?);
     }
 
     let mut output_changes = false;
@@ -652,7 +655,7 @@ pub fn run(
                     cursor = None;
                     baseline_reason = "cursor_expired";
                     if focus_only {
-                        cursor = Some(first_snapshot_position(&client, session)?);
+                        cursor = Some(focus_position(&mut client, session)?);
                     }
                     continue 'resume;
                 }
@@ -721,7 +724,7 @@ pub fn run(
                         });
                     }
                     cursor = if focus_only {
-                        Some(first_snapshot_position(&client, session)?)
+                        Some(focus_position(&mut client, session)?)
                     } else {
                         None
                     };
@@ -790,7 +793,7 @@ pub fn run(
                             });
                         }
                         cursor = if focus_only {
-                            Some(first_snapshot_position(&client, session)?)
+                            Some(focus_position(&mut client, session)?)
                         } else {
                             None
                         };
@@ -992,6 +995,20 @@ fn retry_diagnostic(error: Option<&FeedError>) -> (String, String) {
 
 fn cursor_expired(error: &FeedError) -> bool {
     matches!(error, FeedError::Api(V2Error::Http { status: 410, token: Some(token), .. }) if token == "cursor_expired")
+}
+
+/// Where a focus follower starts reading: the hear-only reader's account
+/// head. A Server without owner declarations keeps the earlier
+/// connection-scoped read from its snapshot position.
+fn focus_position(client: &mut AgentClient, session: Option<Uuid>) -> Result<u64, FeedError> {
+    if client.owners.is_some() {
+        match client.delivery_page(session, None, false) {
+            Ok(start) => return start["rev"].as_u64().ok_or(FeedError::InvalidSnapshot),
+            Err(FeedError::OwnersUnsupported) => client.owners = None,
+            Err(error) => return Err(error),
+        }
+    }
+    first_snapshot_position(client, session)
 }
 
 fn first_snapshot_position(client: &AgentClient, session: Option<Uuid>) -> Result<u64, FeedError> {
