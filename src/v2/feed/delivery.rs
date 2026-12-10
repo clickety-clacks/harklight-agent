@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::journal::{DeliveryAttempt, DeliveryPages, JournalStore};
 use crate::v2::{AgentClient, V2Error};
 
-use super::{Change, FeedError, emit_change, emit_value};
+use super::{Change, FeedError, change_value, emit_change, emit_value};
 
 pub(super) struct DeliveredBaseline {
     pub rev: u64,
@@ -109,13 +109,8 @@ pub(super) fn delivery_baseline(
                 }) {
                     continue;
                 }
-                if previous.is_some() || settled_turn(change) {
-                    emit_value(
-                        output,
-                        json!({
-                            "kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone()),"pending":false,
-                        }),
-                    )?;
+                if previous.is_some() || not_pending(change) {
+                    emit_value(output, settled_value(change))?;
                 } else {
                     emit_change(output, change)?;
                 }
@@ -175,7 +170,19 @@ pub(super) fn valid_pending_change(change: &Change, session: Option<Uuid>) -> bo
     }
 }
 
-pub(super) fn settled_turn(change: &Change) -> bool {
+/// A settled turn, or one this owner-declared reader only observes: its
+/// owner still has it pending.
+pub(super) fn not_pending(change: &Change) -> bool {
+    change.owned == Some(false) || settled_turn(change)
+}
+
+pub(super) fn settled_value(change: &Change) -> Value {
+    let mut value = change_value(change);
+    value["pending"] = false.into();
+    value
+}
+
+fn settled_turn(change: &Change) -> bool {
     let delivery = if matches!(change.kind.as_str(), "message" | "answer") {
         &change.data["terminal"]["delivery"]
     } else {

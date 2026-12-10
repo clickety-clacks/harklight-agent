@@ -1,0 +1,248 @@
+"""AG-01 Set up and enrol: setup, enrol, owner approval, named accounts, capabilities."""
+import os
+import re
+
+from harness import wait_until
+
+from . import Journey, NotRun
+
+
+def invitation(j, label):
+    path = j.path(f"invite-{label}.json")
+    j.fixture("owner", "invite", "--output", path)
+    return path
+
+
+def approve(j, code, sender_grant="app:e2e/"):
+    j.fixture("owner", "approve", "--code", code, "--senders", sender_grant)
+
+
+def setup_and_answer(j, computer, phone, args, answer="Ready"):
+    """Run `setup`, approve the code it prints and answer its test question as the person."""
+    running = computer.stream(*args)
+    code = running.line(lambda t: "Code on device:" in t, "the approval code").split()[-1]
+    approve(j, code)
+    running.line(lambda t: "Sent a test question" in t, "the test question")
+
+    def question():
+        for item in phone.ok("inbox", "--limit", "50")["items"]:
+            if item["terminal"] is None and item["message"]["title"] == "Harklight is connected":
+                return item
+        return None
+
+    item = wait_until(question, "the test question in the person's inbox")
+    phone.ok("answer", "--item-id", item["item_id"], "--request-revision", item["request_revision"],
+             "--comment", answer)
+    done = running.wait()
+    j.equal(done.code, 0, "setup finishes after the person answers")
+    j.check(f"Answer: {answer}" in done.out and "Connected." in done.out, "setup reports the answer and Connected")
+    return done
+
+
+def run(j):
+    server = j.server()
+    phone = j.device()
+    computer = j.client(name="computer")
+    os.makedirs(f"{j.home}/.claude")
+    os.makedirs(f"{j.home}/.codex")
+    claude_skill = f"{j.home}/.claude/skills/harklight/SKILL.md"
+    codex_skill = f"{j.home}/.agents/skills/harklight/SKILL.md"
+
+    # Local capabilities need no identity, no Server and no journal.
+    local = computer.ok("capabilities", "--local")
+    j.equal((local["cli_features"]["progress_kind"], local["progress_wire"]), (True, "legacy"),
+            "capabilities --local reports CLI features without a Server")
+    j.equal(local["api_version"], "2026-12-12", "and the Harklight API version it speaks")
+    unused = j.path("no-identity")
+    computer.ok("--identity-dir", unused, "capabilities", "--local")
+    j.check(not os.path.exists(unused), "and creates no identity")
+
+    # An invalid invitation is refused before anything is created.
+    short = computer.run("setup", "https://example.test/join#short")
+    j.check(short.code != 0 and "short invitation link" in short.text, "setup refuses a short link")
+
+    first = invitation(j, "first")
+    done = setup_and_answer(j, computer, phone, ["setup", first, "--label", j.unique("Computer")])
+    for skill in (claude_skill, codex_skill):
+        j.check(os.path.exists(skill) and skill in done.out, "setup installs the skill for each agent tool and says where")
+    data = f"{j.home}/.local/share/harklight-agent"
+    j.check(os.path.isdir(data), "setup saves the identity under the user's data directory")
+
+    # Run again: shows the connection, refreshes the skill, asks nothing.
+    with open(claude_skill) as f:
+        installed = f.read()
+    with open(claude_skill, "w") as f:
+        f.write(installed.replace("\n# Harklight\n", "\n# Earlier\n"))
+    again = computer.run("setup")
+    j.equal(again.code, 0, "setup with an existing connection succeeds")
+    j.check("Account name: default" in again.out and "Sent a test question" not in again.out,
+            "a second setup shows the connection without asking again")
+    with open(claude_skill) as f:
+        j.equal(f.read(), installed, "a second setup refreshes the skill it installed")
+
+    who = computer.ok("capabilities")
+    j.check(who.get("server_id") and who["features"]["choice_notes"], "capabilities reports the Server it is enrolled on")
+
+    sent = j.send(computer, "--choice", "Yes", kind="request", sender=j.sender("setup"))
+    j.check(sent.item, "the new connection sends under any sender name")
+
+    # A second account sits beside the first and is chosen by name.
+    second = invitation(j, "second")
+    setup_and_answer(j, computer, phone, ["setup", "--account", "work", second, "--label", j.unique("Computer")])
+    purpose = j.unique("Questions about the team")
+    computer.run("setup", "--account", "work", "--purpose", purpose)
+    accounts = computer.ok("accounts")
+    listed = {a["account"]: a for a in accounts["accounts"]}
+    j.equal(sorted(listed), ["default", "work"], "accounts lists the first connection and the named one")
+    j.equal(listed["work"]["purpose"], purpose, "accounts shows what the named account is for")
+    j.equal([n for n, a in listed.items() if a["default"]], ["default"], "the first connection is the default")
+    by_name = computer.ok("--account", "work", "journal-id")["journal_id"]
+    default = computer.ok("journal-id")["journal_id"]
+    j.check(by_name != default, "each account keeps its own journal")
+    j.equal(computer.with_env(HARKLIGHT_ACCOUNT="work").ok("journal-id")["journal_id"], by_name,
+            "HARKLIGHT_ACCOUNT selects the account")
+    j.equal(computer.with_env(HARKLIGHT_ACCOUNT="work").ok("--account", "default", "journal-id")["journal_id"],
+            default, "--account on the command line wins over HARKLIGHT_ACCOUNT")
+    unknown = computer.refused("--account", "nowhere", "journal-id")
+    j.check("nowhere" in unknown.text, "an unknown account name is refused")
+
+    # Manual enrolment: start, approval by the owner, status.
+    directory = j.path("manual-identity")
+    manual = j.client({"HARKLIGHT_IDENTITY_DIR": directory,
+                       "HARKLIGHT_CA_FILE": server["ca_file"],
+                       "HARKLIGHT_AGENT_STATE_DIR": j.path("manual-state")}, name="manual")
+    endpoint = ["--connect", server["connect"], "--name", server["name"], "--port", server["ports"]["enroll"]]
+    started = manual.run("--device-port", server["ports"]["device"], "enroll", "start", *endpoint,
+                         "--label", j.unique("Manual"))
+    j.equal(started.code, 0, "enroll start succeeds")
+    code = re.search(r"\b[A-Z2-7]{10}\b", started.text)
+    j.check(code, "enroll start prints the code the owner matches")
+    waiting = manual.run("enroll", "status", *endpoint)
+    j.check("pending" in waiting.text, "enroll status says pending before approval")
+    approve(j, code.group(0))
+    approved = manual.run("enroll", "status", *endpoint)
+    j.check(approved.code == 0 and "approved" in approved.text, "enroll status says approved after approval")
+    manual.ok("--device-port", server["ports"]["device"], "capabilities")
+    for name in os.listdir(directory):
+        mode = os.stat(f"{directory}/{name}").st_mode & 0o077
+        j.equal(mode, 0, f"identity file {name} is private")
+
+    # A missing device port is found before anything is created.
+    portless_dir = j.path("portless-identity")
+    portless = manual.with_env(HARKLIGHT_IDENTITY_DIR=portless_dir).run(
+        "enroll", "start", *endpoint, "--label", j.unique("Portless"))
+    j.check(portless.code != 0 and "--device-port" in portless.text and not os.path.exists(portless_dir),
+            "enroll start without a device port stops before creating the identity directory")
+
+    # Enrolment from an invitation, which the owner declines.
+    declined = j.client({"HARKLIGHT_IDENTITY_DIR": j.path("declined-identity")}, name="declined")
+    started = declined.run("enroll", "start", "--invitation", invitation(j, "declined"),
+                           "--label", j.unique("Declined"))
+    j.equal(started.code, 0, "enroll start --invitation succeeds with only the invitation")
+    code = re.search(r"\b[A-Z2-7]{10}\b", started.text)
+    j.check(code, "enroll start --invitation prints the code")
+    j.fixture("owner", "decline", "--code", code.group(0))
+    status = declined.run("enroll", "status")
+    j.equal(status.json["state"], "declined", "enroll status says declined after the owner declines")
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def refresh_after_upgrade(j):
+    """An upgraded Agent refreshes the skills setup installed the first time it runs."""
+    old_agent = os.environ.get("HARKLIGHT_E2E_PREVIOUS_AGENT")
+    if not old_agent:
+        raise NotRun("needs HARKLIGHT_E2E_PREVIOUS_AGENT")
+    j.server()
+    # The person's phone is another computer, so its Agent never sees this one's skills.
+    elsewhere = j.path("phone-home")
+    os.makedirs(elsewhere)
+    phone = j.device().with_env(HOME=elsewhere, XDG_DATA_HOME=f"{elsewhere}/.local/share",
+                                XDG_STATE_HOME=f"{elsewhere}/.local/state", CODEX_HOME=f"{elsewhere}/.codex")
+    old = j.client(name="old computer", binary=old_agent)
+    os.makedirs(f"{j.home}/.claude")
+    os.makedirs(f"{j.home}/.codex")
+    claude_skill = f"{j.home}/.claude/skills/harklight/SKILL.md"
+    codex_skill = f"{j.home}/.agents/skills/harklight/SKILL.md"
+    other_skill = f"{j.home}/.claude/skills/mine/SKILL.md"
+    os.makedirs(os.path.dirname(other_skill))
+    with open(other_skill, "w") as f:
+        f.write("---\nname: mine\n---\nMy own skill.\n")
+
+    setup_and_answer(j, old, phone, ["setup", invitation(j, "older"), "--label", j.unique("Computer")])
+    before = read_bytes(claude_skill)
+    # The person replaces the Codex Harklight skill with their own.
+    with open(codex_skill, "w") as f:
+        f.write("---\nname: harklight\n---\nMy own Harklight notes.\n")
+    custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
+
+    # Upgrade: the same computer now runs the new Agent. Any command refreshes the skill.
+    new = j.client(name="new computer")
+    ran = new.run("journal-id")
+    j.equal(ran.code, 0, "the first command after the upgrade succeeds")
+    j.check(ran.json.get("journal_id"), "and prints its own result")
+    j.equal(ran.err, "", "a refresh that succeeds prints nothing")
+    after = read_bytes(claude_skill)
+    j.check(after != before and b"installed-by: harklight-agent setup" in after,
+            "the skill the older setup installed now has the new version's text")
+    for path, text in custom.items():
+        j.equal(read_bytes(path), text, f"a skill setup did not install is unchanged: {path}")
+    new.ok("journal-id")
+    again = new.run("setup")
+    j.equal(again.code, 0, "setup after the upgrade succeeds")
+    j.equal(read_bytes(claude_skill), after, "the refreshed skill is the one setup installs")
+    for path, text in custom.items():
+        j.equal(read_bytes(path), text, f"and setup leaves the person's skill unchanged: {path}")
+
+    # A refresh that fails reports it and the command still runs; the next run tries again.
+    version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
+    j.check(os.path.exists(version_file), "the Agent records the version whose skills it installed")
+    os.remove(version_file)
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    directory = os.path.dirname(claude_skill)
+    os.chmod(directory, 0o555)
+    try:
+        failed = new.run("journal-id")
+    finally:
+        os.chmod(directory, 0o755)
+    j.equal(failed.code, 0, "a failed refresh does not stop the command")
+    j.check(failed.json.get("journal_id"), "the command prints its own result")
+    j.check("Could not refresh the Harklight skill" in failed.err and claude_skill in failed.err,
+            "and says which skill it could not refresh")
+    j.equal(read_bytes(claude_skill), before, "the skill is left as it was")
+    retried = new.run("journal-id")
+    j.equal((retried.code, retried.err), (0, ""), "the next command refreshes it quietly")
+    j.equal(read_bytes(claude_skill), after, "with the new version's text")
+
+    # An older copy on the same computer runs after a newer one: it leaves the newer
+    # copy's skill and record alone, until setup is run by hand.
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    with open(version_file, "w") as f:
+        f.write("999.0.0")
+    older = new.run("journal-id")
+    j.equal((older.code, older.err), (0, ""), "an older copy's command runs quietly")
+    j.equal(read_bytes(claude_skill), before, "an older copy leaves a newer copy's skill alone")
+    j.equal(read_bytes(version_file), b"999.0.0", "and the newer copy's record")
+    j.equal(new.run("setup").code, 0, "setup by hand succeeds")
+    j.equal(read_bytes(claude_skill), after, "and installs this copy's skill")
+
+    # A program that bundles its own copy (Tightbeam does) runs it with its own
+    # identity and state directories. That copy leaves the person's skills and
+    # skill-version record alone.
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    with open(version_file, "w") as f:
+        f.write("0.0.1")
+    bundled = j.agent("bundled").with_env(HARKLIGHT_AGENT_STATE_DIR=j.path("bundled-state"))
+    ran = bundled.run("journal-id")
+    j.equal((ran.code, ran.err), (0, ""), "a bundled copy's command runs quietly")
+    j.equal(read_bytes(claude_skill), before, "a bundled copy leaves the person's skill alone")
+    j.equal(read_bytes(version_file), b"0.0.1", "and the person's skill-version record")
+
+
+JOURNEYS = [Journey("AG-01 set up and enrol", ["enroll"], run),
+            Journey("AG-01b skill refresh after an upgrade", ["enroll"], refresh_after_upgrade)]

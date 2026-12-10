@@ -7,17 +7,19 @@ use std::{
 };
 
 use reqwest::{
-    blocking::Response,
+    Url,
+    blocking::{Client, RequestBuilder, Response},
     header::{ACCEPT, CONTENT_TYPE},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::journal::{JournalError, JournalStore};
 
-use super::{AgentClient, V2Error, header};
+use super::{API_VERSION_HEADER, AgentClient, V2Error, header, versions};
 
 mod delivery;
 pub mod pending;
@@ -28,6 +30,82 @@ pub struct Change {
     pub rev: u64,
     pub kind: String,
     pub data: Value,
+    /// The sender ID that started the conversation (owner-declared reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Whether this reader owns the conversation (owner-declared reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned: Option<bool>,
+}
+
+/// An owner declaration: the sender IDs (or `prefix*`) whose conversations
+/// this reader owns and acknowledges, and the ones it hears. Each list is
+/// deduplicated and sorted, so the same declaration is one journal scope.
+#[derive(Debug, Clone, Serialize)]
+pub struct Owners {
+    owner: Vec<String>,
+    filter_owner: Vec<String>,
+}
+
+impl Owners {
+    pub fn new(owner: &[String], filter_owner: &[String]) -> Self {
+        let canonical = |list: &[String]| {
+            let set: BTreeSet<_> = list.iter().cloned().collect();
+            set.into_iter().collect()
+        };
+        Self {
+            owner: canonical(owner),
+            filter_owner: canonical(filter_owner),
+        }
+    }
+}
+
+/// The journal scope of a reader: its session filter (empty for all
+/// sessions), and for an owner-declared reader a digest of its declaration,
+/// whose account-wide cursor must not mix with another declaration's.
+#[cfg(test)]
+pub(crate) fn journal_scope(session: Option<Uuid>, owners: Option<&Owners>) -> String {
+    journal_scope_in(session, owners, "")
+}
+
+/// As `journal_scope`, with the shared mode (`""`, `shared` or `groups`) of
+/// an owner-declared reader, whose account feed differs by mode.
+pub(crate) fn journal_scope_in(
+    session: Option<Uuid>,
+    owners: Option<&Owners>,
+    mode: &str,
+) -> String {
+    let scope = session.map(|id| id.to_string()).unwrap_or_default();
+    match owners {
+        None => scope,
+        Some(owners) => {
+            let declaration = serde_json::to_vec(owners).expect("owner lists serialize");
+            let digest = hex::encode(Sha256::digest(declaration));
+            match mode {
+                "" => format!("{scope}:owners:{digest}"),
+                mode => format!("{scope}:owners:{mode}:{digest}"),
+            }
+        }
+    }
+}
+
+/// Change kinds this build understands. Anything else is a live-update kind
+/// from a newer Server: it is skipped with a note on stderr, never fatal.
+/// `acknowledged` was `seen` before the pin; `seen` still arrives when
+/// `HARKLIGHT_API_VERSION` asks for an earlier version.
+fn known_change_kind(kind: &str) -> bool {
+    matches!(kind, "message" | "entry" | "advisory" | "answer") || shared_change_kind(kind)
+}
+
+/// Change kinds a feed carries only for shared items.
+fn shared_change_kind(kind: &str) -> bool {
+    matches!(kind, "acknowledged" | "seen" | "answer")
+}
+
+fn skipped_kind_notice(kind: &str) {
+    eprintln!(
+        "harklight-agent: skipped unknown live-update kind \"{kind}\"; upgrade harklight-agent to receive it"
+    );
 }
 
 impl Change {
@@ -36,7 +114,7 @@ impl Change {
             "message" => self.data["item_id"].as_str(),
             "entry" => self.data["entry_id"].as_str(),
             "advisory" => self.data["advisory"]["advisory_id"].as_str(),
-            "seen" => self.data["event_id"].as_str(),
+            "acknowledged" | "seen" => self.data["event_id"].as_str(),
             "answer" => self.data["answer_id"].as_str(),
             _ => None,
         };
@@ -96,6 +174,8 @@ pub enum FeedError {
     InternalClosing { request_id: Option<String> },
     #[error("could not emit agent feed output: {0}")]
     Output(io::Error),
+    #[error("the Server does not support owner declarations")]
+    OwnersUnsupported,
 }
 
 impl FeedError {
@@ -109,6 +189,7 @@ impl FeedError {
 
     pub fn exit_code(&self) -> i32 {
         match self {
+            Self::OwnersUnsupported => 5,
             Self::Api(V2Error::Http {
                 token: Some(token), ..
             }) if token == "unsupported" => 5,
@@ -120,9 +201,45 @@ impl FeedError {
             _ => 1,
         }
     }
+
+    pub fn machine_result(&self) -> Option<Value> {
+        match self {
+            Self::OwnersUnsupported => {
+                Some(json!({"kind":"unsupported","operation":"owner_declaration"}))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl AgentClient {
+    /// Read the account-wide feed, owning and hearing the declared senders.
+    pub fn with_owners(mut self, owners: Owners) -> Self {
+        self.owners = Some(owners);
+        self
+    }
+
+    /// An owner-declared reader POSTs its declaration to the feed routes.
+    fn feed_request(&self, client: &Client, url: Url) -> RequestBuilder {
+        match &self.owners {
+            Some(owners) => client.post(url).json(owners),
+            None => client.get(url),
+        }
+    }
+
+    fn declared<T>(&self, result: Result<T, V2Error>) -> Result<T, FeedError> {
+        match result {
+            Err(V2Error::Http {
+                status: 404,
+                token: Some(token),
+                ..
+            }) if self.owners.is_some() && token == "not_found" => {
+                Err(FeedError::OwnersUnsupported)
+            }
+            result => Ok(result?),
+        }
+    }
+
     pub fn with_ack2(mut self, ack2: bool) -> Self {
         self.ack2 = ack2;
         self
@@ -168,14 +285,25 @@ impl AgentClient {
             url.query_pairs_mut()
                 .append_pair("session", &session.to_string());
         }
-        let request = self.client.get(url).header(ACCEPT, "application/json");
-        let value =
-            self.read_json(self.continuation_request(Self::delivery_request(request, ack2)))?;
+        let request = self
+            .feed_request(&self.client, url)
+            .header(ACCEPT, "application/json");
+        let value = self.declared(
+            self.read_json(self.continuation_request(Self::delivery_request(request, ack2))),
+        )?;
         let batch: Batch = serde_json::from_value(value).map_err(|_| FeedError::InvalidChange)?;
+        let mut batch = batch;
         let mut previous = after;
         for change in &batch.changes {
+            if !known_change_kind(&change.kind) {
+                if change.rev <= previous || change.rev > batch.rev {
+                    return Err(FeedError::InvalidChange);
+                }
+                previous = change.rev;
+                continue;
+            }
             change.resource_key()?;
-            if !self.shared && matches!(change.kind.as_str(), "seen" | "answer") {
+            if !self.shared && shared_change_kind(&change.kind) {
                 return Err(FeedError::InvalidChange);
             }
             if change.rev <= previous || change.rev > batch.rev {
@@ -186,6 +314,13 @@ impl AgentClient {
         if batch.rev < after || (batch.more && batch.rev == after) {
             return Err(FeedError::InvalidChange);
         }
+        batch.changes.retain(|change| {
+            let known = known_change_kind(&change.kind);
+            if !known {
+                skipped_kind_notice(&change.kind);
+            }
+            known
+        });
         Ok(batch)
     }
 
@@ -204,12 +339,13 @@ impl AgentClient {
         if self.focus {
             url.query_pairs_mut().append_pair("focus", "1");
         }
-        let request = stream_client
-            .get(url)
+        let request = self
+            .feed_request(stream_client, url)
             .header(ACCEPT, "text/event-stream")
             .header("Last-Event-ID", after.to_string());
-        let response =
-            self.send_checked(self.continuation_request(Self::delivery_request(request, ack2)))?;
+        let response = self.declared(
+            self.send_checked(self.continuation_request(Self::delivery_request(request, ack2))),
+        )?;
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -223,7 +359,9 @@ impl AgentClient {
         }
         Ok(EventStream {
             request_id: header(&response, "Request-Id").map(str::to_owned),
+            maps: versions::maps_reply(header(&response, API_VERSION_HEADER)),
             shared: self.shared,
+            declared: self.owners.is_some(),
             reader: BufReader::new(response),
         })
     }
@@ -239,16 +377,29 @@ impl AgentClient {
             url.query_pairs_mut()
                 .append_pair("session", &session.to_string());
         }
-        if let Some(page) = page {
-            url.query_pairs_mut().append_pair("page", page);
+        // An owner-declared reader carries the page token in its body.
+        let request = match (&self.owners, page) {
+            (Some(owners), Some(page)) => {
+                let mut body = serde_json::to_value(owners).expect("owner lists serialize");
+                body["page"] = page.into();
+                self.client.post(url).json(&body)
+            }
+            (None, Some(page)) => {
+                url.query_pairs_mut().append_pair("page", page);
+                self.feed_request(&self.client, url)
+            }
+            (_, None) => self.feed_request(&self.client, url),
         }
-        let request = self.client.get(url).header(ACCEPT, "application/json");
-        Ok(self.read_json(Self::delivery_request(request, ack2))?)
+        .header(ACCEPT, "application/json");
+        self.declared(self.read_json(Self::delivery_request(request, ack2)))
     }
 }
 
 struct EventStream {
     shared: bool,
+    /// The stream is in a version before the pin and is mapped to it.
+    maps: bool,
+    declared: bool,
     reader: BufReader<Response>,
     request_id: Option<String>,
 }
@@ -258,6 +409,9 @@ enum Event {
     Focus(Value),
     Heartbeat,
     Closing(String),
+    /// An event kind this build does not know; carries its revision when it
+    /// had one so the cursor can move past it.
+    Skipped(Option<u64>),
 }
 
 impl EventStream {
@@ -279,7 +433,7 @@ impl EventStream {
                     id = None;
                     continue;
                 }
-                let data: Value =
+                let mut data: Value =
                     serde_json::from_str(&data.join("\n")).map_err(|_| FeedError::InvalidChange)?;
                 let parsed = match (event.as_str(), id) {
                     ("focus", None) if data["focus"].is_object() => Event::Focus(data),
@@ -292,15 +446,42 @@ impl EventStream {
                     ),
                     (kind, Some(rev))
                         if matches!(kind, "message" | "entry" | "advisory")
-                            || (self.shared && matches!(kind, "seen" | "answer")) =>
+                            || (self.shared && shared_change_kind(kind)) =>
                     {
+                        // An owner-declared feed carries the change's owner
+                        // and owned members beside its data.
+                        let (owner, owned) = match data.as_object_mut() {
+                            Some(object) if self.declared => (
+                                object
+                                    .remove("owner")
+                                    .and_then(|owner| owner.as_str().map(str::to_owned)),
+                                object.remove("owned").and_then(|owned| owned.as_bool()),
+                            ),
+                            _ => (None, None),
+                        };
+                        let (kind, data) = if self.maps {
+                            versions::event(event, rev, data)
+                        } else {
+                            (event, data)
+                        };
                         let change = Change {
                             rev,
-                            kind: event,
+                            kind,
                             data,
+                            owner,
+                            owned,
                         };
                         change.resource_key()?;
                         Event::Change(change)
+                    }
+                    (kind, id)
+                        if !matches!(
+                            kind,
+                            "focus" | "heartbeat" | "closing" | "message" | "entry" | "advisory"
+                        ) && !shared_change_kind(kind) =>
+                    {
+                        skipped_kind_notice(kind);
+                        Event::Skipped(id)
                     }
                     _ => return Err(FeedError::InvalidChange),
                 };
@@ -336,7 +517,14 @@ pub fn run(
     } else {
         Some(client.identity.device_client_with_timeout(stream_timeout)?)
     };
-    let scope = session.map(|id| id.to_string()).unwrap_or_default();
+    let shared_mode = if client.groups {
+        "groups"
+    } else if client.shared {
+        "shared"
+    } else {
+        ""
+    };
+    let scope = journal_scope_in(session, client.owners.as_ref(), shared_mode);
     let uses_journal = matches!(start, Start::Journal) && !matches!(mode, Mode::Focus);
     let saved = if uses_journal {
         journal.v2_feed_cursor(&scope)?
@@ -362,9 +550,12 @@ pub fn run(
         cursor = None;
     }
     if focus_only {
+        // Focus discards every change it is served, so it reads as a
+        // hear-only reader: it declares no owners and acknowledges nothing.
+        client.owners = Some(Owners::new(&[], &[]));
         let focus = client.read(&["agent", "focus"], &[])?;
         output(&json!({"kind":"focus","data":{"focus":focus}})).map_err(FeedError::Output)?;
-        cursor = Some(0);
+        cursor = Some(focus_position(&mut client, session)?);
     }
 
     let mut output_changes = false;
@@ -472,7 +663,7 @@ pub fn run(
                     cursor = None;
                     baseline_reason = "cursor_expired";
                     if focus_only {
-                        cursor = Some(first_snapshot_position(&client, session)?);
+                        cursor = Some(focus_position(&mut client, session)?);
                     }
                     continue 'resume;
                 }
@@ -541,7 +732,7 @@ pub fn run(
                         });
                     }
                     cursor = if focus_only {
-                        Some(first_snapshot_position(&client, session)?)
+                        Some(focus_position(&mut client, session)?)
                     } else {
                         None
                     };
@@ -587,6 +778,21 @@ pub fn run(
                 }
                 Event::Focus(data) => emit_value(&mut output, json!({"kind":"focus","data":data}))?,
                 Event::Heartbeat => {}
+                Event::Skipped(rev) => {
+                    if let Some(rev) = rev.filter(|rev| *rev > start_position) {
+                        if uses_journal {
+                            journal.record_feed_after_delivery(
+                                &scope,
+                                checkpoint,
+                                rev,
+                                &[],
+                                &baseline_key,
+                            )?;
+                            checkpoint = Some(rev);
+                        }
+                        start_position = rev;
+                    }
+                }
                 Event::Closing(reason) => match reason.as_str() {
                     "cursor_expired" => {
                         if stop_on_expired {
@@ -595,7 +801,7 @@ pub fn run(
                             });
                         }
                         cursor = if focus_only {
-                            Some(first_snapshot_position(&client, session)?)
+                            Some(focus_position(&mut client, session)?)
                         } else {
                             None
                         };
@@ -631,10 +837,18 @@ fn emit_change(
     output: &mut impl FnMut(&Value) -> io::Result<()>,
     change: &Change,
 ) -> Result<(), FeedError> {
-    emit_value(
-        output,
-        json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())}),
-    )
+    emit_value(output, change_value(change))
+}
+
+fn change_value(change: &Change) -> Value {
+    let mut value = json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())});
+    if let Some(owner) = &change.owner {
+        value["owner"] = owner.as_str().into();
+    }
+    if let Some(owned) = change.owned {
+        value["owned"] = owned.into();
+    }
+    value
 }
 
 const MAX_BACKOFF_SECS: u64 = 25;
@@ -791,6 +1005,20 @@ fn cursor_expired(error: &FeedError) -> bool {
     matches!(error, FeedError::Api(V2Error::Http { status: 410, token: Some(token), .. }) if token == "cursor_expired")
 }
 
+/// Where a focus follower starts reading: the hear-only reader's account
+/// head. A Server without owner declarations keeps the earlier
+/// connection-scoped read from its snapshot position.
+fn focus_position(client: &mut AgentClient, session: Option<Uuid>) -> Result<u64, FeedError> {
+    if client.owners.is_some() {
+        match client.delivery_page(session, None, false) {
+            Ok(start) => return start["rev"].as_u64().ok_or(FeedError::InvalidSnapshot),
+            Err(FeedError::OwnersUnsupported) => client.owners = None,
+            Err(error) => return Err(error),
+        }
+    }
+    first_snapshot_position(client, session)
+}
+
 fn first_snapshot_position(client: &AgentClient, session: Option<Uuid>) -> Result<u64, FeedError> {
     client.messages(session, None)?["rev"]
         .as_u64()
@@ -892,6 +1120,8 @@ fn add_snapshot(
         kind: kind.to_owned(),
         rev,
         data,
+        owner: None,
+        owned: None,
     };
     change.resource_key()?;
     records.push(change);
@@ -999,7 +1229,10 @@ mod tests {
                 },
             )
             .unwrap();
-            let entry = output.iter().find(|value| value["kind"] == "entry").unwrap();
+            let entry = output
+                .iter()
+                .find(|value| value["kind"] == "entry")
+                .unwrap();
             assert_eq!(entry["data"]["chat_window"], window);
             assert_eq!(
                 entry["data"]["notice"],
@@ -1083,6 +1316,47 @@ mod tests {
     }
 
     #[test]
+    fn unknown_live_update_kinds_are_skipped_and_carry_the_api_version() {
+        let (_root, journal) = open();
+        let session = Uuid::new_v4();
+        let server = SlowServer::sequence(vec![
+            FixtureResponse::json(json!({"rev":14,"more":false,"changes":[
+                {"kind":"future_thing","rev":13,"data":{}},
+            ]})),
+            FixtureResponse {
+                status: "200 OK", headers: &[("Content-Type","text/event-stream")],
+                body: concat!(
+                    "id: 15\nevent: future_event\ndata: {\"x\":1}\n\n",
+                    "id: 17\nevent: entry\ndata: {\"entry_id\":\"opaque\",\"item_id\":\"item\",\"rev\":17}\n\n",
+                ).into(),
+                truncate: false,
+            },
+        ]);
+        let mut output = Vec::new();
+        run(
+            &client(&server),
+            &journal,
+            Some(session),
+            Start::After(7),
+            Mode::Next,
+            |value| {
+                output.push(value.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(output[0], json!({"kind":"caught_up","rev":14}));
+        assert_eq!(output[1]["rev"], 17);
+        assert_eq!(output.len(), 2);
+        for request in server.requests() {
+            assert!(request.headers.contains(&(
+                "harklight-api-version".into(),
+                crate::v2::API_VERSION_PIN.into()
+            )));
+        }
+    }
+
+    #[test]
     fn session_feed_resumes_from_last_event_id_and_keeps_sparse_revs() {
         let (_root, journal) = open();
         let session = Uuid::new_v4();
@@ -1153,7 +1427,7 @@ mod tests {
                 status: "200 OK",
                 headers: &[("Content-Type", "text/event-stream")],
                 body: format!(
-                    "id: 17\nevent: seen\ndata: {seen}\n\nevent: closing\ndata: {{\"reason\":\"cursor_expired\"}}\n\n"
+                    "id: 17\nevent: acknowledged\ndata: {seen}\n\nevent: closing\ndata: {{\"reason\":\"cursor_expired\"}}\n\n"
                 ),
                 truncate: false,
             },
@@ -1191,7 +1465,10 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, FeedError::CursorExpired { rev: 17 }));
         assert_eq!(output[4], json!({"kind":"caught_up","rev":12}));
-        assert_eq!(output[5], json!({"kind":"seen","rev":17,"data":seen}));
+        assert_eq!(
+            output[5],
+            json!({"kind":"acknowledged","rev":17,"data":seen})
+        );
         let requests = server.requests();
         for request in &requests {
             assert!(
@@ -1244,7 +1521,7 @@ mod tests {
         let answer = json!({
             "rev":38,"kind":"message","data":{
                 "item_id":"answered","session":session,"rev":38,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],
+                "revision":1,"message":{},"acknowledged":false,"files":[],
                 "terminal":{"state":"answered","at_ms":100,"answer":null,
                     "delivery":{"delivered":false}}
             }
@@ -1273,7 +1550,7 @@ mod tests {
         let mut stale_answer = answer.clone();
         stale_answer["rev"] = 42.into();
         stale_answer["data"]["rev"] = 42.into();
-        stale_answer["data"]["seen"] = true.into();
+        stale_answer["data"]["acknowledged"] = true.into();
         answer["rev"] = 45.into();
         answer["data"]["rev"] = 45.into();
         let mut ack1 = chat.clone();
@@ -1466,7 +1743,7 @@ mod tests {
             expired(),
             FixtureResponse::json(json!({"rev":40,"messages":[{
                 "item_id":"item","session":session,"rev":39,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],
+                "revision":1,"message":{},"acknowledged":false,"files":[],
                 "advisories":[{"advisory_id":"notice","advisory_type":"possible_contradictions"}]
             }], "next_page":"later"})),
             FixtureResponse::json(json!({"rev":41,"entries":[{
@@ -1477,7 +1754,7 @@ mod tests {
             }],"older":false})),
             FixtureResponse::json(json!({"rev":47,"messages":[{
                 "item_id":"answered","session":session,"rev":42,"sender":"app:fixture",
-                "revision":1,"message":{},"seen":false,"files":[],"terminal":{
+                "revision":1,"message":{},"acknowledged":false,"files":[],"terminal":{
                     "state":"answered","at_ms":100,"answer":null
                 }
             }]})),
@@ -1662,5 +1939,97 @@ mod tests {
         assert!(matches!(error, FeedError::Output(_)));
         assert_eq!(journal.v2_feed_cursor("").unwrap(), Some(40));
         live.requests();
+    }
+
+    #[test]
+    fn owner_declared_read_posts_its_declaration_and_keeps_its_own_checkpoint() {
+        let (_root, journal) = open();
+        let session = Uuid::new_v4();
+        let (mut chat, mut answer) = retained_turns(session);
+        chat["owner"] = "app:a,b".into();
+        chat["owned"] = true.into();
+        answer["owner"] = "app:other".into();
+        answer["owned"] = false.into();
+        let server = SlowServer::sequence(vec![
+            delivery_start(40, "first"),
+            delivery_page(40, vec![chat.clone(), answer.clone()], None),
+            FixtureResponse::json(json!({"rev":40,"changes":[],"more":false})),
+        ]);
+        let owners = Owners::new(&["app:a,b".into(), "tool:*".into(), "app:a,b".into()], &[]);
+        let declared = client(&server).with_owners(owners.clone());
+        let mut output = Vec::new();
+        run(
+            &declared,
+            &journal,
+            Some(session),
+            Start::Journal,
+            Mode::Read,
+            |value| {
+                output.push(value.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut settled = answer.clone();
+        settled["pending"] = false.into();
+        assert_eq!(output[1], chat);
+        assert_eq!(output[2], settled);
+        let body = json!({"owner":["app:a,b","tool:*"],"filter_owner":[]});
+        let mut paged = body.clone();
+        paged["page"] = "first".into();
+        for (index, request) in server.requests().into_iter().enumerate() {
+            assert!(
+                request.line.starts_with("POST /v2/agent/") && !request.line.contains("page="),
+                "{}",
+                request.line
+            );
+            // The page token travels in the body, not the URL.
+            assert_eq!(
+                serde_json::from_slice::<Value>(&request.body).unwrap(),
+                if index == 1 {
+                    paged.clone()
+                } else {
+                    body.clone()
+                }
+            );
+        }
+        let scope = journal_scope(Some(session), Some(&owners));
+        let other = Owners::new(&["app:a,b".into()], &[]);
+        assert_eq!(journal.v2_feed_cursor(&scope).unwrap(), Some(40));
+        assert_eq!(journal.v2_feed_cursor(&session.to_string()).unwrap(), None);
+        assert_eq!(
+            journal
+                .v2_feed_cursor(&journal_scope(Some(session), Some(&other)))
+                .unwrap(),
+            None
+        );
+        assert_eq!(journal_scope(Some(session), None), session.to_string());
+    }
+
+    #[test]
+    fn owner_declaration_without_server_support_is_unsupported() {
+        let (_root, journal) = open();
+        let server = SlowServer::sequence(vec![FixtureResponse {
+            status: "404 Not Found",
+            headers: &[("Content-Type", "application/json")],
+            body: r#"{"error":"not_found","retryable":false,"request_id":"unsupported"}"#.into(),
+            truncate: false,
+        }]);
+        let declared = client(&server).with_owners(Owners::new(&[], &["app:a".into()]));
+        let error = run(
+            &declared,
+            &journal,
+            None,
+            Start::After(3),
+            Mode::Read,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(error.exit_code(), 5);
+        assert_eq!(
+            error.machine_result(),
+            Some(json!({"kind":"unsupported","operation":"owner_declaration"}))
+        );
+        server.requests();
     }
 }

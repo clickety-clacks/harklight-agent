@@ -11,7 +11,7 @@
   "tools": [
     {
       "name": "send",
-      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply), an FYI (the person marks it Seen) or Progress. Get the answer with listen or read.",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. Get the answer with listen or read.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -39,6 +39,58 @@
           "reply": {
             "type": "boolean",
             "description": "Offer a written answer (Reply)."
+          },
+          "choice_groups": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Several related questions in one request (--choice-groups-json), type request; use instead of choices. Each group has an id, a question and its choices (labels or {id, label}); Harklight adds Other to every group. The person answers every group before submitting; the answer is terminal.outcome kind groups with one entry per group. If refused with reason grouped_choices_unsupported, send each question as its own request.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "choices"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "choices": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
           },
           "choices": {
             "type": "array",
@@ -223,6 +275,11 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "next_update_due": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
           }
         },
         "required": [
@@ -260,6 +317,11 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "next_update_due": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
           }
         },
         "required": [
@@ -302,6 +364,22 @@
             "minimum": 0,
             "maximum": 3600,
             "description": "How long to wait (default 60)."
+          },
+          "owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Sender ids you answer for (--owner). An entry ending in * is a prefix. Only your own conversations are marked Delivered; you hear every connection of the account."
+          },
+          "filter_owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
           }
         },
         "required": []
@@ -341,6 +419,22 @@
           "continuation": {
             "type": "string",
             "minLength": 1
+          },
+          "owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Sender ids you answer for (--owner). An entry ending in * is a prefix. Only your own conversations are marked Delivered; you hear every connection of the account."
+          },
+          "filter_owner": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
           }
         },
         "required": []
@@ -456,6 +550,58 @@
           "reply": {
             "type": "boolean",
             "description": "Offer a written answer (Reply)."
+          },
+          "choice_groups": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Replace the answer controls with grouped questions (--choice-groups-json): each group an id, a question and its choices; Harklight adds Other to every group. Leave it out to keep a grouped request's groups. If refused with reason grouped_choices_unsupported, send each question as its own request.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "choices"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "choices": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
           },
           "choices": {
             "type": "array",
@@ -1230,7 +1376,7 @@
     },
     {
       "name": "seen",
-      "description": "Mark an item Seen as the person, like `harklight-agent seen`.",
+      "description": "Acknowledge an item as the person, like `harklight-agent acknowledge`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1264,7 +1410,7 @@
     },
     {
       "name": "bulk_seen",
-      "description": "Mark an exact snapshot of FYIs Seen in one request, like `harklight-agent bulk-seen` (features.bulk_seen).",
+      "description": "Acknowledge an exact snapshot of FYIs in one request, like `harklight-agent bulk-acknowledge` (features.bulk_acknowledge).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1307,7 +1453,7 @@
           "items"
         ]
       },
-      "result": "The Server's response unchanged, {results: [{item_id, request_revision, outcome}]} with outcome marked, already_seen, stale, ineligible or retryable, plus op_id."
+      "result": "The Server's response unchanged, {results: [{item_id, request_revision, outcome}]} with outcome marked, already_acknowledged, stale, ineligible or retryable, plus op_id."
     },
     {
       "name": "dismiss",

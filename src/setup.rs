@@ -12,7 +12,7 @@ use std::{
 use harklight_agent::{
     account,
     commands::MessageFieldOptions,
-    config::default_identity_dir,
+    config::{default_identity_dir, default_state_root},
     enrollment::{self, EnrollmentError},
     journal::JournalStore,
     v2::{
@@ -77,7 +77,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "This computer is not connected. Create an invitation in Connections and run `harklight-agent setup <invitation>`."
+                "To connect an agent app, create a new invitation in Connections and run `harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'`. Use the name and label for your app."
             );
             list_accounts(cli);
             return;
@@ -128,12 +128,18 @@ pub(super) fn run(
             )
         });
     }
-    install_skill();
+    install_skill(false);
+    if let Err(error) = record_skill_version() {
+        eprintln!("Could not record the installed Harklight skill version: {error}");
+    }
     print_usage(cli, &directory);
     list_accounts(cli);
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
         test_connection(&client.with_ack2(true), &mut journal);
+        println!(
+            "In the app you just connected, ask your agent:\nLast, use the Harklight skill to send me one plain FYI titled \"Harklight is connected: <App> on <computer>\", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked."
+        );
     }
 }
 
@@ -369,16 +375,31 @@ fn owns_skill(path: &std::path::Path) -> bool {
             .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == SKILL_MARKER))
 }
 
-fn install_skill() {
-    let home = env::var_os("HOME")
+/// Install the skill where it is missing or setup installed it (`setup`), or
+/// only refresh the skills setup installed (`refresh`). Setup stops on a
+/// failure. A refresh is silent unless it fails: it says what failed on stderr
+/// and returns `false`.
+fn install_skill(refresh: bool) -> bool {
+    let say = |line: String| {
+        if refresh {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+    let Some(home) = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            fail(
-                "HOME is not set. Set it and run setup again to install the skill.".into(),
-                1,
-            )
-        });
+    else {
+        if refresh {
+            say("Could not refresh the Harklight skill: HOME is not set.".into());
+            return false;
+        }
+        fail(
+            "HOME is not set. Set it and run setup again to install the skill.".into(),
+            1,
+        );
+    };
     let claude_home = home.join(".claude");
     let has_codex = home.join(".codex").is_dir()
         || env::var_os("CODEX_HOME").is_some_and(|path| PathBuf::from(path).is_dir());
@@ -389,23 +410,34 @@ fn install_skill() {
         (has_antigravity, home.join(".gemini/config/skills/harklight")),
     ];
     if !destinations.iter().any(|(present, _)| *present) {
-        println!(
-            "Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:"
-        );
-        for (_, directory) in destinations {
-            println!("  {}", directory.join("SKILL.md").display());
+        if !refresh {
+            println!(
+                "Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:"
+            );
+            for (_, directory) in destinations {
+                println!("  {}", directory.join("SKILL.md").display());
+            }
         }
-        return;
+        return true;
     }
     let text = skill_text();
+    let mut refreshed = true;
     for (present, directory) in destinations {
         if present {
             let path = directory.join("SKILL.md");
+            if refresh && !path.exists() {
+                continue;
+            }
             if !owns_skill(&path) {
-                println!(
-                    "Left the Harklight skill at {} unchanged: setup did not install it.",
-                    path.display()
-                );
+                if !refresh {
+                    println!(
+                        "Left the Harklight skill at {} unchanged: setup did not install it.",
+                        path.display()
+                    );
+                }
+                continue;
+            }
+            if refresh && fs::read_to_string(&path).is_ok_and(|existing| existing == text) {
                 continue;
             }
             let temporary = directory.join(format!(".SKILL-{}.tmp", Uuid::new_v4()));
@@ -414,16 +446,70 @@ fn install_skill() {
                 .and_then(|()| fs::rename(&temporary, &path))
             {
                 let _ = fs::remove_file(&temporary);
-                fail(
-                    format!(
-                        "Could not install Harklight skill at {}: {error}",
-                        path.display()
-                    ),
-                    1,
-                );
+                if !refresh {
+                    fail(
+                        format!(
+                            "Could not install Harklight skill at {}: {error}",
+                            path.display()
+                        ),
+                        1,
+                    );
+                }
+                say(format!(
+                    "Could not refresh the Harklight skill at {} after upgrading to harklight-agent {VERSION}: {error}. Run `harklight-agent setup` to try again.",
+                    path.display()
+                ));
+                refreshed = false;
+                continue;
             }
-            println!("Installed Harklight skill at {}", path.display());
+            if !refresh {
+                println!("Installed Harklight skill at {}", path.display());
+            }
         }
+    }
+    refreshed
+}
+
+/// This build's version, recorded once its skills are refreshed.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Where this computer's user records the version whose skills are installed.
+fn skill_version_file() -> Result<PathBuf, String> {
+    default_state_root()
+        .map(|root| root.join("skill-version"))
+        .map_err(|error| error.to_string())
+}
+
+fn record_skill_version() -> Result<(), String> {
+    let path = skill_version_file()?;
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&path, VERSION))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The release numbers of a version such as `0.2.19`; `None` when it is not one.
+fn release(version: &str) -> Option<Vec<u64>> {
+    let core = version.trim().split(['-', '+']).next()?;
+    core.split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// The first time a newer version runs, refresh the skills setup installed, as
+/// `harklight-agent setup` does, and record that version. An older copy on the
+/// same computer leaves the skill and the record alone. A failure is reported
+/// on stderr and the command continues; the next run tries again.
+pub(super) fn refresh_after_upgrade() {
+    let recorded = skill_version_file()
+        .ok()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|version| release(&version));
+    if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
+        return;
+    }
+    if install_skill(true)
+        && let Err(error) = record_skill_version()
+    {
+        eprintln!("Could not record the refreshed Harklight skill version: {error}");
     }
 }
 
@@ -529,6 +615,8 @@ fn send_test_question(
             },
             answer_ui: None,
             choices_json: None,
+            next_update_due: None,
+            choice_groups_json: None,
             shared: None,
         },
         None,

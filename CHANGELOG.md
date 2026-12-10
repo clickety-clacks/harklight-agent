@@ -15,8 +15,114 @@
 - With only named accounts and none chosen, commands now say to pass
   `--account`, and list the accounts, instead of
   asking for a CA file.
+- The CLI speaks Harklight API version `2026-12-12` (it was `2026-12-11`), where
+  the person's Seen checkmark is named Acknowledged. Output now carries
+  `acknowledged` on sent messages, answer outcome kind `acknowledged`, shared
+  feed change kind `acknowledged`, bulk outcome `already_acknowledged` and the
+  feature `bulk_acknowledge`. Against a Server older than that version the
+  CLI maps its replies to the same shape, so output does not depend on the
+  Server. Set `HARKLIGHT_API_VERSION=2026-12-09` to keep the earlier shape. The
+  Seen action inside an FYI, the answer `choice` `seen`,
+  `unseen_interval_elapsed` and `agent_seen` keep their names.
+- The person-side `seen` and `bulk-seen` commands are now `acknowledge` and
+  `bulk-acknowledge` (`POST /v2/items/{id}/acknowledge` and
+  `POST /v2/items/acknowledge`, or the `/seen` routes on an older Server).
+  `seen` and `bulk-seen` still work as before. The MCP tools keep their names.
+
+## 0.2.24
+
+- The skill installed by `harklight-agent setup` now teaches agents to read
+  and follow focus and to open a message or its Chat with `show`.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.23
+
+- The Agent now speaks Harklight API version `2026-12-11` (grouped questions;
+  it also covers `2026-12-10`, which changes nothing for the Agent). Reads,
+  `listen` and MCP results include the per-group answer (`terminal.outcome`
+  kind `groups`); a Server that applies an older version to a client leaves it
+  out. `HARKLIGHT_API_VERSION` still overrides the pin.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.22
+
+- `focus --follow` no longer acknowledges anything. It read the change feed as
+  an undeclared reader and printed only focus, so the Server marked every Chat
+  and answer it was served Delivered, including work waiting when it started,
+  and that work went missing from its owner's later pending read. It now reads
+  as a hear-only reader (an owner declaration that owns nothing) and starts at
+  the account's current position. On a Server without owner declarations it
+  keeps the earlier read.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.21
+
+- A copy of `harklight-agent` run with its own identity or state directory
+  (`HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_AGENT_STATE_DIR` or the matching
+  options), as a program that bundles the Agent does, no longer refreshes the
+  person's Harklight skills after an upgrade or writes their `skill-version`
+  record in the default state directory. 0.2.19 and 0.2.20 did.
+- Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
+  `choice_groups` argument ask several questions in one request, each with its
+  own question, choices and Other. The answer has one entry per group
+  (`terminal.outcome` kind `groups`). `revise` keeps a grouped request's groups
+  or replaces them with `--choice-groups-json`. On a Server without
+  `features.choice_groups` the send is refused with `unsupported` (exit 5), field `answer_ui`,
+  reason `grouped_choices_unsupported`, the same refusal the Server gives when a
+  device the person uses cannot show groups: send each question as its own
+  request. A Server refusal's `message` is now also the command's error text.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.20
+
+- `listen` and `read` skip a live-update kind this version does not know,
+  instead of treating it as an invalid change and reconnecting forever. The
+  position moves past it, the listener keeps going, and one line on stderr
+  names the skipped kind and advises upgrading `harklight-agent`. Nothing new is
+  printed on stdout. Malformed changes of known kinds are still refused.
+- Every request, including the `listen` stream, now carries `Harklight-Api-Version`,
+  the dated version of the Harklight API this build speaks (`2026-12-09`, the
+  API as it is today). Set `HARKLIGHT_API_VERSION` to send a different one.
+  `capabilities --local` reports it as `api_version`, and `capabilities`
+  reports the Server's `api` block from `/v2/me` when the Server sends one.
+  Output is otherwise unchanged.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.19
+
+- `send` (Progress) and `progress` take `--next-update-due WHEN`, an RFC 3339
+  time or a duration from now such as `45m`, `6h` or `2d`: when you expect to
+  send the next update. It is sent as `next_update_due_at_ms`, and
+  `retry --op-id` repeats it unchanged. If omitted, Harklight assumes one day.
+  When it passes with no update and the bar is below 100%, Harklight reminds
+  you with a `progress_update_due` advisory on the change feed and in the sent
+  message's `advisories` (at most two reminders 24 hours apart, never sooner
+  than 30 minutes after an update); acknowledge it with `advisory-ack`. The
+  MCP `send` and `progress` tools pass a `next_update_due` argument through
+  as the option.
+  Requires a Server that advertises `features.progress_reminders`; on other
+  Servers the option results in `unsupported` (exit 5) before anything is sent.
+
+- After an upgrade, the first command a newer `harklight-agent` runs refreshes the Harklight
+  skill that setup installed, as `harklight-agent setup` with no arguments does,
+  for every install route. Skills that setup did not install are left exactly as
+  they are. An older copy on the same computer leaves the newer skill alone. A
+  refresh that fails says why on stderr and the command still runs.
 - Setup, enrollment messages, command help and the README now send you to
   **Connections**, the new name of Harklight's Devices page.
+- `revise` and `progress` work on a message that was sent with `--supersedes`
+  or `--supersedes-local`. They were refused with `invalid_field`
+  `supersedes`.
 - Caller-owned pending recovery works across every session of an identity.
   `read --all-sessions --pending --prepare` and `--resume TOKEN` serve one
   pending baseline for all sessions, including person Chat on closed items,
@@ -26,6 +132,27 @@
 - `listen --follow --all-sessions --after REV --on-expired exit` prints
   `cursor_expired` and exits 2 when its position expires, as the session form
   does, instead of falling back to a snapshot.
+- `read` and `listen` take `--owner ID` and `--filter-owner ID` (repeatable,
+  `ID*` for a prefix) to declare which conversations they own. A declared
+  reader hears every connection of the account, the Server acknowledges only
+  the conversations started by its owner IDs, and each row carries `owner` and
+  `owned`; an observed (`owned: false`) baseline row carries `pending: false`.
+  Each declaration keeps its own checkpoint. The MCP `read` and `listen` tools
+  take `owner` and `filter_owner` arrays. Requires a Server with owner
+  declarations; an older Server results in `unsupported` (exit 5).
+  `--owner` is optional, and most people don't need it: it matters only when
+  several systems share one Harklight connection. Readers without `--owner`,
+  and older Agents, behave exactly as before.
+- Releases are now checked against current Tightbeam and Harklight Server
+  before publication, and the release notes list the versions that passed.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+Compatibility: protocol 0.2, Harklight API version 2026-12-09 (the baseline,
+today's API). Works with every supported Server; a Server that
+predates API versions ignores the version header. A newer Server keeps this
+listener working when it adds live-update kinds this version does not know.
 
 ## 0.2.18
 

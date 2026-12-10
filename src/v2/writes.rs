@@ -50,8 +50,10 @@ impl WriteFailure {
             } else {
                 2
             },
+            detail: output["message"]
+                .as_str()
+                .map_or_else(|| "the server refused this operation".into(), str::to_owned),
             output: Some(output),
-            detail: "the server refused this operation".into(),
         }
     }
 }
@@ -319,12 +321,37 @@ fn write(
     deliver(client, journal, &lock, operation)
 }
 
-pub(super) fn unsupported_alarm(operation: &str, key: Uuid, detail: &str) -> WriteFailure {
+pub(super) fn unsupported(operation: &str, key: Uuid, detail: &str) -> WriteFailure {
     let mut failure = WriteFailure::from_saved_refusal(json!({
         "kind":"refused","operation":operation,"op_id":key,"status":400,"error":"unsupported",
     }));
     failure.detail = detail.into();
     failure
+}
+
+/// Grouped questions go only to a Server that advertises `features.choice_groups`:
+/// an older Server would store them without checking the person's devices. The
+/// refusal matches the Server's own, so an agent handles one form.
+pub(super) fn check_choice_groups(
+    client: &AgentClient,
+    operation: &str,
+    key: Uuid,
+    message: &Value,
+) -> Result<(), WriteFailure> {
+    if !crate::commands::is_choice_groups(&message["answer_ui"]) {
+        return Ok(());
+    }
+    let features = client
+        .capabilities()
+        .map_err(|error| WriteFailure::local(error.to_string()))?;
+    if features["features"]["choice_groups"] == true {
+        return Ok(());
+    }
+    Err(WriteFailure::from_saved_refusal(json!({
+        "kind":"refused","operation":operation,"op_id":key,"status":400,
+        "error":"unsupported","field":"answer_ui","reason":"grouped_choices_unsupported",
+        "message":crate::commands::CHOICE_GROUPS_SPLIT_MESSAGE,
+    })))
 }
 
 pub(super) fn check_new_alarm(
@@ -343,7 +370,7 @@ pub(super) fn check_new_alarm(
         ));
     }
     if shared {
-        return Err(unsupported_alarm(
+        return Err(unsupported(
             operation,
             key,
             "Alarm is available only on individual messages.",
@@ -353,10 +380,34 @@ pub(super) fn check_new_alarm(
         .capabilities()
         .map_err(|error| WriteFailure::local(error.to_string()))?;
     if features["alarm"] != true {
-        return Err(unsupported_alarm(
+        return Err(unsupported(
             operation,
             key,
             "The Server does not advertise Alarm.",
+        ));
+    }
+    Ok(())
+}
+
+/// `next_update_due_at_ms` is sent only to a Server that advertises
+/// `progress_reminders`; an older Server refuses unknown body members.
+pub(super) fn check_next_update_due(
+    client: &AgentClient,
+    operation: &str,
+    key: Uuid,
+    body: &Value,
+) -> Result<(), WriteFailure> {
+    if body.get("next_update_due_at_ms").is_none() {
+        return Ok(());
+    }
+    let capabilities = client
+        .capabilities()
+        .map_err(|error| WriteFailure::local(error.to_string()))?;
+    if capabilities["features"]["progress_reminders"] != true {
+        return Err(unsupported(
+            operation,
+            key,
+            "The Server does not advertise Progress reminders (--next-update-due).",
         ));
     }
     Ok(())
@@ -566,20 +617,31 @@ fn deliver_operation(
         return Err(if was_unknown {
             unknown(&operation, detail, None)
         } else {
-            unsupported_alarm(&operation.kind, key, detail)
+            unsupported(&operation.kind, key, detail)
         });
     }
+    let next_update_due = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| send.request.get("next_update_due_at_ms").is_some());
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm {
+    if group_scope || shared_send || alarm || next_update_due {
         let supported = |features: &Value| {
             (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
+                && (!next_update_due || features["features"]["progress_reminders"] == true)
         };
         match client.capabilities() {
             Ok(features) if supported(&features) => {}
             result if was_unknown => {
                 let detail = match result {
+                    Ok(features)
+                        if next_update_due
+                            && features["features"]["progress_reminders"] != true =>
+                    {
+                        "The Server no longer advertises Progress reminders.".to_owned()
+                    }
                     Ok(_) if alarm => {
                         "The Server no longer advertises the requested capabilities for this Alarm."
                             .to_owned()
@@ -1265,7 +1327,7 @@ mod tests {
         let mut journal = TestJournal::new();
         let server = SlowServer::answer_after(
             Duration::ZERO,
-            r#"{"rev":2,"message":{"item_id":"item/a","rev":2,"sender":"app:fixture","revision":1,"message":{},"files":[],"seen":false},"entry":{"item_id":"item/a","entry_id":"entry/one","rev":2,"position":1,"request_revision":1,"author":"person","kind":"reply"}}"#,
+            r#"{"rev":2,"message":{"item_id":"item/a","rev":2,"sender":"app:fixture","revision":1,"message":{},"files":[],"acknowledged":false},"entry":{"item_id":"item/a","entry_id":"entry/one","rev":2,"position":1,"request_revision":1,"author":"person","kind":"reply"}}"#,
         );
         let key = Uuid::new_v4();
         let output = control(
@@ -1395,7 +1457,7 @@ mod tests {
             ),
         ] {
             let projection = entry_id.map_or_else(
-                || json!({"message":{"item_id":"item","rev":3,"sender":"app:fixture","revision":1,"message":{},"files":[],"seen":false}}),
+                || json!({"message":{"item_id":"item","rev":3,"sender":"app:fixture","revision":1,"message":{},"files":[],"acknowledged":false}}),
                 |id| json!({"entry":{"item_id":"item","entry_id":id,"rev":3,"position":1,"request_revision":1,"author":"person","kind":"reply"}}),
             );
             let mut body = json!({"rev":3,"status":"recorded","stage_outcome":"handed"});
@@ -1541,7 +1603,7 @@ mod tests {
         let mut journal = TestJournal::new();
         let server = SlowServer::answer_after(
             Duration::from_millis(120),
-            r#"{"rev":3,"message":{"item_id":"item","sender":"app:fixture","rev":3,"revision":1,"message":{},"files":[],"seen":false}}"#,
+            r#"{"rev":3,"message":{"item_id":"item","sender":"app:fixture","rev":3,"revision":1,"message":{},"files":[],"acknowledged":false}}"#,
         );
         let client = client_for(&server);
         let second_client = client.clone();

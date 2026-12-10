@@ -1,0 +1,82 @@
+# Agent end-to-end suite
+
+The real `harklight-agent` (CLI and MCP) against a real Harklight Server. Python
+3.12 or later, standard library only.
+
+```sh
+e2e/run --stack <stack.json> --select <areas|all> --out <dir>
+```
+
+This is contract C2 of `clickety-clacks/harklight-e2e`. The stack comes from the
+fixture in harklight-server (`scripts/e2e-stack/`). Set:
+
+| Variable | Meaning |
+|---|---|
+| `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
+| `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
+| `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01, UP-01) |
+| `HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE` | the release before it (IN-01b, IN-01c, UP-01) |
+| `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
+| `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` | set by the release run's upgrade leg: UP-01 upgrades the stack's Server package to this one |
+| `HARKLIGHT_E2E_PREVIOUS_AGENT` | an older `harklight-agent` binary for the upgrade journey (AG-12g) |
+
+Without an archive the install journeys report `not_run`.
+
+A journey for a feature the Server under test predates (owner declarations, shared messages, Progress reminders, grouped choices, the Chat window setting) is left out of `result.json`, and its `note` names it and says why.
+
+`--only AG-03,AG-06b` runs single journeys by hand.
+
+By hand:
+
+```sh
+stack up --root /tmp/hl --server-package harklight-server-<version>-linux-x86_64.tar.gz
+HARKLIGHT_E2E_STACK_TOOL=$(which stack) HARKLIGHT_E2E_AGENT=$PWD/target/debug/harklight-agent \
+  e2e/run --stack /tmp/hl/stack.json --select all --out /tmp/hl-out
+stack down --root /tmp/hl
+```
+
+`<dir>/result.json` has one row per journey. `<dir>/evidence/<journey>/commands.log`
+has every command the journey ran and what it printed.
+
+## Journeys
+
+| Journey | Covers |
+|---|---|
+| AG-01 | setup, enrolment, owner approval and decline, named accounts, capabilities |
+| AG-01b | after an upgrade from an older Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT`), the first command refreshes the skill setup installed and leaves the person's own skills unchanged; a failed refresh does not stop the command; an older copy leaves a newer copy's skill alone |
+| AG-02 | every kind of message and option; get, list, entries, search, paging |
+| AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
+| AG-04 | the person's inbox and answers, Acknowledge (and its earlier name `seen`), dismiss; the agent's wake, result and receipt |
+| AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
+| AG-06, AG-06b | the change feed across restarts; lost answers and broken connections |
+| AG-07 | files |
+| AG-08 | focus, Show, priority, and the advisory for a message left unopened |
+| AG-09 | shared messages and groups |
+| AG-10 | one MCP session that calls every tool |
+| AG-13, AG-13b | Progress due time (`--next-update-due`) on send and update, CLI and MCP, and its one-day default; a `progress_update_due` reminder on the feed, in the sent message's advisories and acknowledged. Not run on a Server that does not advertise `progress_reminders`; AG-13b waits up to 40 minutes for the first reminder |
+| AG-15, AG-15b, AG-15c | grouped choices, as the Server serves them, on their own Servers: one request with several questions, each with its own choices and Other; refusals; one answer per group read by the person and the sending agent; a shared request answered per person; an old and a new phone on one account (the grouped send refused with the split message) and a person with only new devices (accepted, answered per group; an older client sees it answered without the groups outcome). Made with direct requests that declare API version 2026-12-11 |
+| AG-12 to AG-12l | owner-declared delivery: systems sharing a connection hear everything and acknowledge only their own conversations; filters, long declarations, late declaration, one identity dir across a restart, upgrade from an older Server and Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT` to an older `harklight-agent`), listening that follows the owner, a Server rollback and re-upgrade, shared conversations and their receipts from another connection, a connection removed during a baseline, a `focus --follow` follower that acknowledges nothing |
+| AG-14 | grouped questions through the CLI and MCP, on its own Server: refused while the person's app declares an older API version, then send, the per-group answer, message-get, revise; on a Server without them, the split-your-questions refusal |
+| N-01 | push registration; the alerts and count updates sent to the registered address |
+| IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
+| UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
+
+AG-11 is this same suite run against the previous Server release; the runner
+chooses the stack.
+
+## How journeys are written
+
+- Everything about a Server comes from `stack.json`; the stack changes only
+  through the fixture's verbs. A journey that needs a start-up setting (shared
+  messages, a short Chat window) starts another Server in the same stack root.
+- Assert what a person or an agent sees.
+- Wait for a condition with a deadline; never sleep for a fixed time.
+- Titles and sender names are unique per run.
+- `proxy.py` sits between the Agent and the Server to lose or cut connections.
+- `push_sink.py` stands in for the push relay and Apple. N-01 starts its own
+  Server pointed at it.
+- The install journeys start from release archives in their own scratch folder.
+  The installer drives `systemctl --user`; `service_manager.py` stands in for it,
+  so no real service on the host is touched.
+- Where the app does something the Agent has no command for (focus, groups), the
+  journey makes that request with the person's enrolled device identity.
