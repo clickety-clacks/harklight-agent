@@ -58,7 +58,7 @@ impl AgentClient {
             }
             Err(error) => return Err(error),
         };
-        let (response, request_id) = Self::decode_json(response)?;
+        let (response, request_id) = self.decode_json(response)?;
         let revision = response["rev"]
             .as_u64()
             .ok_or_else(|| invalid_response(&request_id))?;
@@ -294,7 +294,7 @@ pub(super) fn valid_sent_message(message: &Value, position: u64) -> bool {
         && positive_at_most(&message["rev"], position)
         && positive_at_most(&message["revision"], u64::MAX)
         && message["message"].is_object()
-        && message["seen"].is_boolean()
+        && (message["acknowledged"].is_boolean() || message["seen"].is_boolean())
         && valid_files(&message["files"])
 }
 
@@ -367,7 +367,7 @@ mod tests {
         let server = SlowServer::answer_after(
             Duration::ZERO,
             r#"{"rev":4,"message":{"item_id":"other","sender":"app:example",
-            "rev":4,"revision":1,"message":{},"seen":false,"files":[]}}"#,
+            "rev":4,"revision":1,"message":{},"acknowledged":false,"files":[]}}"#,
         );
         assert!(matches!(
             client_for(&server).message("wanted"),

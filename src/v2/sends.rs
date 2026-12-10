@@ -572,7 +572,7 @@ mod tests {
         let sent = |content: Value| {
             json!({"rev":1,"message":{
                 "item_id":"opaque/id","sender":"app:sample","session":session,
-                "revision":1,"rev":1,"message":content,"seen":false,"files":[],
+                "revision":1,"rev":1,"message":content,"acknowledged":false,"files":[],
             }})
         };
         let mut wrong_title = content.clone();

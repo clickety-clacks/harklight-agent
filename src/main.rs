@@ -447,12 +447,13 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
-    /// Mark an item Seen as the person.
-    Seen {
-        /// Mark a shared item.
+    /// Acknowledge an item as the person.
+    #[command(alias = "seen")]
+    Acknowledge {
+        /// Acknowledge a shared item.
         #[arg(long)]
         shared: bool,
-        /// Mark a group item.
+        /// Acknowledge a group item.
         #[arg(long)]
         groups: bool,
         #[arg(long)]
@@ -463,8 +464,10 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
-    /// Mark an exact snapshot of FYIs Seen in one request (features.bulk_seen).
-    BulkSeen {
+    /// Acknowledge an exact snapshot of FYIs in one request
+    /// (features.bulk_acknowledge).
+    #[command(alias = "bulk-seen")]
+    BulkAcknowledge {
         /// The snapshot includes shared items.
         #[arg(long)]
         shared: bool,
@@ -1667,13 +1670,13 @@ fn run_device_write(cli: &Cli) {
         | Command::Revise { groups: true, .. }
         | Command::Receipt { groups: true, .. }
         | Command::Answer { groups: true, .. }
-        | Command::Seen { groups: true, .. }
-        | Command::BulkSeen { groups: true, .. }
+        | Command::Acknowledge { groups: true, .. }
+        | Command::BulkAcknowledge { groups: true, .. }
         | Command::Dismiss { groups: true, .. }
         | Command::PersonReply { groups: true, .. } => client.with_groups(),
         Command::Answer { shared: true, .. }
-        | Command::Seen { shared: true, .. }
-        | Command::BulkSeen { shared: true, .. }
+        | Command::Acknowledge { shared: true, .. }
+        | Command::BulkAcknowledge { shared: true, .. }
         | Command::Dismiss { shared: true, .. }
         | Command::PersonReply { shared: true, .. } => client.with_shared(),
         Command::Retract { shared: true, .. } | Command::ChatClose { .. } => client.with_shared(),
@@ -2017,14 +2020,14 @@ fn run_device_write(cli: &Cli) {
             },
             *op_id,
         ),
-        Command::Seen {
+        Command::Acknowledge {
             item_id,
             request_revision,
             op_id,
             ..
-        } => person::seen(&client, &mut journal, item_id, *request_revision, *op_id),
-        Command::BulkSeen { items, op_id, .. } => {
-            person::bulk_seen(&client, &mut journal, items, *op_id)
+        } => person::acknowledge(&client, &mut journal, item_id, *request_revision, *op_id),
+        Command::BulkAcknowledge { items, op_id, .. } => {
+            person::bulk_acknowledge(&client, &mut journal, items, *op_id)
         }
         Command::Dismiss {
             item_id,

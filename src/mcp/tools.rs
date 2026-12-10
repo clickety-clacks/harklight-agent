@@ -793,7 +793,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         }
         "seen" => {
             let a = &call.args;
-            let mut argv = Argv::new(&["seen"]);
+            let mut argv = Argv::new(&["acknowledge"]);
             argv.field(a, "item_id", "--item-id")
                 .field(a, "request_revision", "--request-revision")
                 .scope(a)
@@ -805,7 +805,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
             let Some(items) = a.get("items").and_then(Value::as_array) else {
                 return Err(refuse("items must be an array", "items"));
             };
-            let mut argv = Argv::new(&["bulk-seen"]);
+            let mut argv = Argv::new(&["bulk-acknowledge"]);
             for (index, item) in items.iter().enumerate() {
                 let (Some(item_id), Some(revision)) =
                     (item["item_id"].as_str(), item["request_revision"].as_u64())
