@@ -137,6 +137,9 @@ pub(super) fn run(
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
         test_connection(&client.with_ack2(true), &mut journal);
+        println!(
+            "In the app you just connected, ask your agent:\nLast, use the Harklight skill to send me one plain FYI titled \"Harklight is connected: <App> on <computer>\", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked."
+        );
     }
 }
 
@@ -400,14 +403,16 @@ fn install_skill(refresh: bool) -> bool {
     let claude_home = home.join(".claude");
     let has_codex = home.join(".codex").is_dir()
         || env::var_os("CODEX_HOME").is_some_and(|path| PathBuf::from(path).is_dir());
+    let has_antigravity = home.join(".gemini/antigravity-cli").is_dir();
     let destinations = [
         (claude_home.is_dir(), claude_home.join("skills/harklight")),
         (has_codex, home.join(".agents/skills/harklight")),
+        (has_antigravity, home.join(".gemini/config/skills/harklight")),
     ];
     if !destinations.iter().any(|(present, _)| *present) {
         if !refresh {
             println!(
-                "Claude Code and Codex directories were not found. Run setup again after installing either tool. Skill paths:"
+                "Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:"
             );
             for (_, directory) in destinations {
                 println!("  {}", directory.join("SKILL.md").display());
