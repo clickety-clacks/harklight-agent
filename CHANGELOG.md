@@ -1,12 +1,7 @@
 # Release notes
 
-## 0.2.21
+## 0.2.22
 
-- A copy of `harklight-agent` run with its own identity or state directory
-  (`HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_AGENT_STATE_DIR` or the matching
-  options), as a program that bundles the Agent does, no longer refreshes the
-  person's Harklight skills after an upgrade or writes their `skill-version`
-  record in the default state directory. 0.2.19 and 0.2.20 did.
 - `focus --follow` no longer acknowledges anything. It read the change feed as
   an undeclared reader and printed only focus, so the Server marked every Chat
   and answer it was served Delivered, including work waiting when it started,
@@ -14,6 +9,17 @@
   as a hear-only reader (an owner declaration that owns nothing) and starts at
   the account's current position. On a Server without owner declarations it
   keeps the earlier read.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
+## 0.2.21
+
+- A copy of `harklight-agent` run with its own identity or state directory
+  (`HARKLIGHT_IDENTITY_DIR`, `HARKLIGHT_AGENT_STATE_DIR` or the matching
+  options), as a program that bundles the Agent does, no longer refreshes the
+  person's Harklight skills after an upgrade or writes their `skill-version`
+  record in the default state directory. 0.2.19 and 0.2.20 did.
 - Grouped questions: `send --choice-groups-json PATH` and the MCP `send`
   `choice_groups` argument ask several questions in one request, each with its
   own question, choices and Other. The answer has one entry per group
