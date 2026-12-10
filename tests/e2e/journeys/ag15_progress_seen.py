@@ -7,7 +7,7 @@ person's priority levels or needs the feature flag.
 from . import Journey, NotRun
 
 FLAG = ("--env", "ATTENTION_SERVER_PROGRESS_SEEN=1")
-SPLIT = "2026-12-16"  # the API version that splits Seen from Acknowledged
+SPLIT = "2026-12-12"  # the API version that splits Seen from Acknowledged
 
 
 def features(j, phone, server):
