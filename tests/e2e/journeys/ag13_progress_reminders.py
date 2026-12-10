@@ -13,8 +13,10 @@ from .ag10_mcp import Session
 
 HOUR_MS = 3_600_000
 DAY_MS = 24 * HOUR_MS
-# The first reminder comes no sooner than 30 minutes after an update.
-REMINDER_DEADLINE = 40 * 60
+# The reminder journey shortens the Server's reminder timings (normally 30 minutes
+# after an update at the earliest, then 24 hours apart) with a test-only setting.
+FLOOR_MS, SPACING_MS = 2_000, 4_000
+REMINDER_DEADLINE = 60
 
 
 def now_ms():
@@ -25,8 +27,8 @@ def rfc3339(ms):
     return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def start(j, label):
-    name = j.extra_server(label, "--env", "ATTENTION_SERVER_PROGRESS_SEEN=1")
+def start(j, label, *env):
+    name = j.extra_server(label, "--env", "ATTENTION_SERVER_PROGRESS_SEEN=1", *env)
     agent = j.agent(server=name)
     features = agent.ok("capabilities").get("features") or {}
     if features.get("progress_reminders") is not True:
@@ -105,25 +107,15 @@ def due_time(j):
 def reminder(j):
     """An overdue bar below 100% comes back to the agent as a progress_update_due advisory.
 
-    The first reminder comes no sooner than 30 minutes after the update, so this
-    journey waits up to 40 minutes.
+    Its Server runs with ATTENTION_SERVER_TEST_PROGRESS_REMINDER_MS, so the
+    floor and spacing are seconds instead of 30 minutes and 24 hours.
     """
-    name, agent = start(j, "remind")
+    name, agent = start(j, "remind",
+                        "--env", f"ATTENTION_SERVER_TEST_PROGRESS_REMINDER_MS={FLOOR_MS},{SPACING_MS}")
     sent = send_progress(j, agent, "--next-update-due", rfc3339(now_ms() - HOUR_MS))
     item, session = sent["item_id"], sent["session_handle"]
 
-    end = time.monotonic() + REMINDER_DEADLINE
-    advisory, seen = None, []
-    while advisory is None:
-        left = end - time.monotonic()
-        if left <= 0:
-            raise Failed(f"no progress_update_due advisory within {REMINDER_DEADLINE}s; saw {seen[-5:]}")
-        for line in j.next_changes(agent, "--session", session, deadline=max(1, left)):
-            seen.append(line)
-            data = line.get("data") or {}
-            if (line.get("kind") == "advisory" and data.get("item_id") == item
-                    and (data.get("advisory") or {}).get("advisory_type") == "progress_update_due"):
-                advisory = data["advisory"]
+    advisory = next_reminder(j, agent, item, session, 1)
     j.equal((advisory["reminder"], advisory["percent"], advisory["request_revision"]), (1, 40, 1),
             "the agent hears the first reminder for its 40% bar on the feed")
     j.check(advisory.get("text"), "the reminder carries its text")
@@ -135,6 +127,31 @@ def reminder(j):
     acked = agent.ok("advisory-ack", "--item-id", item, "--advisory-id", advisory["advisory_id"])
     j.equal((acked["kind"], acked["response"]["delivered"]), ("committed", True), "the agent acknowledges it")
 
+    second = next_reminder(j, agent, item, session, 2)
+    j.check(second["evaluated_at_ms"] - advisory["evaluated_at_ms"] >= SPACING_MS,
+            "the second reminder comes one spacing after the first")
+    time.sleep(2 * SPACING_MS / 1000)
+    reminders = [a for a in sent_message(agent, item).get("advisories") or []
+                 if a.get("advisory_type") == "progress_update_due"]
+    j.equal(len(reminders), 2, "there is no third reminder")
+
+
+def next_reminder(j, agent, item, session, number):
+    end = time.monotonic() + REMINDER_DEADLINE
+    seen = []
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise Failed(f"no progress_update_due reminder {number} within {REMINDER_DEADLINE}s; saw {seen[-5:]}")
+        for line in j.next_changes(agent, "--session", session, deadline=max(1, left)):
+            seen.append(line)
+            data = line.get("data") or {}
+            advisory = data.get("advisory") or {}
+            if (line.get("kind") == "advisory" and data.get("item_id") == item
+                    and advisory.get("advisory_type") == "progress_update_due"
+                    and advisory.get("reminder") == number):
+                return advisory
+
 
 JOURNEYS = [Journey("AG-13 Progress due time on send and update", ["send", "mcp"], due_time),
-            Journey("AG-13b a Progress reminder reaches the agent", ["progress-reminders"], reminder)]
+            Journey("AG-13b a Progress reminder reaches the agent", ["fyi-progress"], reminder)]
