@@ -1,12 +1,15 @@
 # Release notes
 
-## Unreleased
+## 0.2.23
 
 - The Agent now speaks Harklight API version `2026-12-11` (grouped questions;
   it also covers `2026-12-10`, which changes nothing for the Agent). Reads,
   `listen` and MCP results include the per-group answer (`terminal.outcome`
   kind `groups`); a Server that applies an older version to a client leaves it
   out. `HARKLIGHT_API_VERSION` still overrides the pin.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
 
 ## 0.2.22
 
