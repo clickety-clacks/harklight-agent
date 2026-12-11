@@ -137,7 +137,10 @@ pub(crate) fn run(
                 attempt
                     .activate(&body)
                     .unwrap_or_else(|error| fail(error.message, error.exit_code));
-                // Load the same normal identity that subsequent Agent commands use.
+                // The HTTPS start override belongs to the Hosted origin, not
+                // the approved native listener. Use its configured TLS material.
+                cli.ca_file = None;
+                cli.device_port = None;
                 let _ = device_identity(cli);
                 setup::finish_hosted(cli, purpose, json_output);
                 outcome(state, cli.account.as_deref(), &body, json_output);

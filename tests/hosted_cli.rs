@@ -31,6 +31,7 @@ struct State {
     statuses: usize,
     wrong_key: bool,
     first_pending: bool,
+    native_material: Option<(String, String)>,
 }
 
 impl Fixture {
@@ -47,6 +48,7 @@ impl Fixture {
             statuses: 0,
             wrong_key: false,
             first_pending: false,
+            native_material: None,
         }));
         let shared = state.clone();
         let server = SlowServer::respond_to(move |request| {
@@ -104,14 +106,18 @@ impl Fixture {
             } else {
                 hex::encode(Sha256::digest(key.subject_public_key_info()))
             };
-            let der: String =
-                s.ca.lines()
-                    .filter(|line| !line.starts_with("-----"))
-                    .collect();
+            let (device_url, ca) = s
+                .native_material
+                .clone()
+                .unwrap_or_else(|| (s.origin.clone(), s.ca.clone()));
+            let der: String = ca
+                .lines()
+                .filter(|line| !line.starts_with("-----"))
+                .collect();
             Some(FixtureResponse::json(json!({
                 "state":"approved", "person_id":"fixture-person", "device_id":device,
                 "request_generation":1, "account_name":"Fixture account",
-                "device_url":s.origin, "server_name":"localhost", "ca_pem":s.ca,
+                "device_url":device_url, "server_name":"localhost", "ca_pem":ca,
                 "ca_sha256":hex::encode(Sha256::digest(STANDARD.decode(der).unwrap()))
             })))
         });
@@ -550,4 +556,34 @@ fn hosted_cli_human_link_finishes_at_connect_without_an_invitation_or_second_que
     assert!(!text.contains("test question"));
     println!("Human remote link stdout sample: {text}");
     f.finish();
+}
+
+#[test]
+fn hosted_cli_uses_approved_native_tls_material_instead_of_start_overrides() {
+    let f = Fixture::new("approved");
+    let native = Fixture::new("approved");
+    f.state.lock().unwrap().native_material = Some((
+        native.origin(),
+        native.server.as_ref().unwrap().ca_pem.clone(),
+    ));
+    let output = f
+        .command("link")
+        .args(["--device-port", "1"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let server: Value =
+        serde_json::from_slice(&fs::read(f.root.join("identity/server.json")).unwrap()).unwrap();
+    assert_eq!(server["device_url"], native.origin());
+    assert_eq!(server["device_port"], native.server.as_ref().unwrap().port);
+    assert!(
+        fs::read(f.root.join("identity/invitation-ca.pem")).unwrap()
+            == native.server.as_ref().unwrap().ca_pem.as_bytes()
+    );
+    f.finish();
+    native.finish();
 }
