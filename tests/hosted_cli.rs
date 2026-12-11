@@ -613,3 +613,63 @@ fn hosted_cli_revoked_status_never_replays_a_cached_approved_event() {
     );
     f.finish();
 }
+
+#[test]
+fn hosted_cli_saved_approval_status_errors_never_report_success_in_human_or_json() {
+    for activated in [false, true] {
+        for json_output in [false, true] {
+            for failure in ["not_found", "unavailable"] {
+                let f = Fixture::new("approved");
+                f.state.lock().unwrap().wrong_key = !activated;
+                let initial = f.command("link").output().unwrap();
+                assert_eq!(initial.status.success(), activated);
+                let marker = f.root.join("identity/enrollment.json");
+                assert_eq!(marker.exists(), activated);
+                let saved = f.root.join("identity/hosted-connect.json");
+                let before = fs::read(&saved).unwrap();
+                f.state.lock().unwrap().outcome = failure.into();
+                let template = f.command("link");
+                let args: Vec<_> = template
+                    .get_args()
+                    .filter(|arg| json_output || *arg != std::ffi::OsStr::new("--json"))
+                    .map(std::ffi::OsStr::to_os_string)
+                    .collect();
+                let failed = f.base_command().args(args).output().unwrap();
+                assert_eq!(
+                    failed.status.code(),
+                    Some(if failure == "not_found" { 2 } else { 7 })
+                );
+                assert!(!String::from_utf8_lossy(&failed.stdout).contains("Connected."));
+                if json_output {
+                    assert!(
+                        !events(&failed.stdout)
+                            .iter()
+                            .any(|e| e["event"] == "enrollment" && e["state"] == "approved")
+                    );
+                }
+                assert!(
+                    before == fs::read(&saved).unwrap(),
+                    "failed status preserves exact private resume intent"
+                );
+                assert_eq!(marker.exists(), activated);
+                assert_eq!(f.state.lock().unwrap().starts, 1);
+                if failure == "unavailable" {
+                    {
+                        let mut state = f.state.lock().unwrap();
+                        state.outcome = "approved".into();
+                        state.wrong_key = false;
+                    }
+                    let retry = f.command("link").output().unwrap();
+                    assert!(
+                        retry.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&retry.stderr)
+                    );
+                    assert!(marker.is_file());
+                    assert_eq!(f.state.lock().unwrap().starts, 1);
+                }
+                f.finish();
+            }
+        }
+    }
+}
