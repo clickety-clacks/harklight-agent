@@ -232,8 +232,10 @@ as it is, or set it to `null` to clear it. The Server advertises support as
 Say when you expect to send the next update with `--next-update-due` on the
 send or on any `progress` update: an RFC 3339 time or a duration from now such
 as `45m`, `6h` or `2d`. Without it, Harklight expects the next update one day
-later; each update sets the due time afresh. If the due time passes with no
-update while the bar is below 100%, Harklight reminds you with a
+later. Each ordinary Progress update sets the due time afresh. A plan-only
+update without a new deadline keeps the current due time and reminder cycle.
+If the due time passes with no update while the bar is below 100%, Harklight
+reminds you with a
 `progress_update_due` advisory on the feed (`reminder` 1 or 2, `due_at_ms`,
 `percent`, `text`): at most two, 24 hours apart, never sooner than 30 minutes
 after an update. Answer it with a progress update, or finish or retract the
