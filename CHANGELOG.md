@@ -1,5 +1,25 @@
 # Release notes
 
+## 0.2.26
+
+- Add explicit browser Connect setup with `setup --hosted HTTPS_ORIGIN` on a
+  compatible Hosted service. Each standalone agent uses its own named
+  `--account` and exact `--label`; embedded callers can use separate explicit
+  identity and state directories instead.
+- `--browser auto` opens the approval link locally, with a printed-link fallback
+  if opening fails. `--browser link` supports opening it from another device;
+  `--json` provides Agent setup events. The pending identity survives retries,
+  and setup completes only after the person approves the matching connection.
+- Setup does not report cached approval as success after a connection is
+  revoked or a temporary status error occurs. Existing invitation-based setup remains
+  supported, and the Harklight API pin stays at `2026-12-12`.
+
+Hosted browser Connect requires compatible service support; this Agent release
+alone does not make that endpoint available.
+
+Upgrading: switch a link to the new version in one step, or use Homebrew;
+running processes keep their version. Don't copy over the installed binary.
+
 ## 0.2.25
 
 - Setup also installs the `harklight` skill for Antigravity, at
