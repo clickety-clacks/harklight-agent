@@ -132,22 +132,30 @@ def previous_agent(j):
     if (me.get("api") or {}).get("newest", "") < SPLIT:
         raise NotRun(f"the Server under test has no API version {SPLIT}")
 
-    fyi = j.send(agent, kind="fyi")
-    status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/seen",
-                                 {"request_revision": 1}, headers=headers, server=name)
-    j.equal(status, 200, "the person views the FYI")
-    message = agent.ok("message-get", "--item-id", fyi.item)["message"]
-    j.equal((message["seen"], message.get("terminal")), (False, None),
-            "viewing the FYI does not notify the previous Agent")
-    j.check("acknowledged" not in message, "the older wire shape is preserved")
-
-    agent.lines("read", "--session", fyi.session)
-    status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/acknowledge", {},
-                                 headers=headers, server=name)
-    j.equal(status, 200, "the person acknowledges the FYI")
-    j.listen_until(agent, lambda line: line["data"]["item_id"] == fyi.item
-                   and line["data"].get("seen"),
-                   "the previous Agent receives the checkmark", "--session", fyi.session)
+    # The moving previous release may already speak Acknowledged. Keep its
+    # native compatibility check, then explicitly exercise the supported old
+    # API vocabulary through the existing per-client environment override.
+    native_version = agent.ok("capabilities", "--local")["api_version"]
+    for client, checkmark, label in (
+        (agent, "acknowledged" if native_version >= SPLIT else "seen", "previous Agent native API"),
+        (agent.with_env(HARKLIGHT_API_VERSION="2026-12-11"), "seen", "previous Agent explicit legacy API"),
+    ):
+        fyi = j.send(client, kind="fyi")
+        status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/seen",
+                                     {"request_revision": 1}, headers=headers, server=name)
+        j.equal(status, 200, f"{label}: the person views the FYI")
+        message = client.ok("message-get", "--item-id", fyi.item)["message"]
+        j.equal((message[checkmark], message.get("terminal")), (False, None),
+                f"{label}: viewing does not notify the Agent")
+        other = "seen" if checkmark == "acknowledged" else "acknowledged"
+        j.check(other not in message, f"{label}: only the declared checkmark vocabulary is present")
+        client.lines("read", "--session", fyi.session)
+        status, _ = j.device_request(phone, "POST", f"/v2/items/{fyi.item}/acknowledge", {},
+                                     headers=headers, server=name)
+        j.equal(status, 200, f"{label}: the person acknowledges the FYI")
+        j.listen_until(client, lambda line: line["data"]["item_id"] == fyi.item
+                       and line["data"].get(checkmark),
+                       f"{label}: the Agent receives the checkmark", "--session", fyi.session)
 
 
 JOURNEYS = [

@@ -178,15 +178,35 @@ def refresh_after_upgrade(j):
         f.write("---\nname: harklight\n---\nMy own Harklight notes.\n")
     custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
 
-    # Upgrade: the same computer now runs the new Agent. Any command refreshes the skill.
+    version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
+    previous_version = read_bytes(version_file)
+    # Obtain the exact candidate text through its ordinary setup path, then
+    # restore the prior installation before exercising automatic refresh.
     new = j.client(name="new computer")
+    j.equal(new.run("setup").code, 0, "candidate setup supplies the expected owned skill")
+    expected = read_bytes(claude_skill)
+    candidate_version = read_bytes(version_file)
+    with open(claude_skill, "wb") as f:
+        f.write(before)
+    with open(version_file, "wb") as f:
+        f.write(previous_version)
+
+    # Upgrade may legitimately retain identical skill bytes.
     ran = new.run("journal-id")
     j.equal(ran.code, 0, "the first command after the upgrade succeeds")
     j.check(ran.json.get("journal_id"), "and prints its own result")
     j.equal(ran.err, "", "a refresh that succeeds prints nothing")
     after = read_bytes(claude_skill)
-    j.check(after != before and b"installed-by: harklight-agent setup" in after,
-            "the skill the older setup installed now has the new version's text")
+    j.equal(after, expected, "the upgraded skill exactly matches candidate setup, even when unchanged")
+    j.check(b"installed-by: harklight-agent setup" in after, "the skill remains Agent-owned")
+    j.equal(read_bytes(version_file), candidate_version, "automatic refresh records the candidate version")
+    j.check(candidate_version != previous_version, "the fixture upgrades distinct Agent versions")
+    stale = before + b"\nAgent-owned stale fixture text.\n"
+    with open(claude_skill, "wb") as f:
+        f.write(stale)
+    os.remove(version_file)
+    j.equal(new.run("journal-id").code, 0, "a command refreshes stale Agent-owned bytes")
+    j.equal(read_bytes(claude_skill), expected, "stale owned bytes are replaced with exact candidate text")
     for path, text in custom.items():
         j.equal(read_bytes(path), text, f"a skill setup did not install is unchanged: {path}")
     new.ok("journal-id")
@@ -197,11 +217,10 @@ def refresh_after_upgrade(j):
         j.equal(read_bytes(path), text, f"and setup leaves the person's skill unchanged: {path}")
 
     # A refresh that fails reports it and the command still runs; the next run tries again.
-    version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
     j.check(os.path.exists(version_file), "the Agent records the version whose skills it installed")
     os.remove(version_file)
     with open(claude_skill, "wb") as f:
-        f.write(before)
+        f.write(stale)
     directory = os.path.dirname(claude_skill)
     os.chmod(directory, 0o555)
     try:
@@ -212,7 +231,7 @@ def refresh_after_upgrade(j):
     j.check(failed.json.get("journal_id"), "the command prints its own result")
     j.check("Could not refresh the Harklight skill" in failed.err and claude_skill in failed.err,
             "and says which skill it could not refresh")
-    j.equal(read_bytes(claude_skill), before, "the skill is left as it was")
+    j.equal(read_bytes(claude_skill), stale, "the skill is left as it was")
     retried = new.run("journal-id")
     j.equal((retried.code, retried.err), (0, ""), "the next command refreshes it quietly")
     j.equal(read_bytes(claude_skill), after, "with the new version's text")
@@ -220,12 +239,12 @@ def refresh_after_upgrade(j):
     # An older copy on the same computer runs after a newer one: it leaves the newer
     # copy's skill and record alone, until setup is run by hand.
     with open(claude_skill, "wb") as f:
-        f.write(before)
+        f.write(stale)
     with open(version_file, "w") as f:
         f.write("999.0.0")
     older = new.run("journal-id")
     j.equal((older.code, older.err), (0, ""), "an older copy's command runs quietly")
-    j.equal(read_bytes(claude_skill), before, "an older copy leaves a newer copy's skill alone")
+    j.equal(read_bytes(claude_skill), stale, "an older copy leaves a newer copy's skill alone")
     j.equal(read_bytes(version_file), b"999.0.0", "and the newer copy's record")
     j.equal(new.run("setup").code, 0, "setup by hand succeeds")
     j.equal(read_bytes(claude_skill), after, "and installs this copy's skill")
@@ -234,13 +253,13 @@ def refresh_after_upgrade(j):
     # identity and state directories. That copy leaves the person's skills and
     # skill-version record alone.
     with open(claude_skill, "wb") as f:
-        f.write(before)
+        f.write(stale)
     with open(version_file, "w") as f:
         f.write("0.0.1")
     bundled = j.agent("bundled").with_env(HARKLIGHT_AGENT_STATE_DIR=j.path("bundled-state"))
     ran = bundled.run("journal-id")
     j.equal((ran.code, ran.err), (0, ""), "a bundled copy's command runs quietly")
-    j.equal(read_bytes(claude_skill), before, "a bundled copy leaves the person's skill alone")
+    j.equal(read_bytes(claude_skill), stale, "a bundled copy leaves the person's skill alone")
     j.equal(read_bytes(version_file), b"0.0.1", "and the person's skill-version record")
 
 
