@@ -504,6 +504,7 @@ mod tests {
             percent: 30,
             stage: "Verify".into(),
             note: None,
+            blocked: None,
         };
         let server = SlowServer::sequence(vec![
             FixtureResponse::json(snapshot(
@@ -579,6 +580,7 @@ mod tests {
             percent: 30,
             stage: "Verify".into(),
             note: None,
+            blocked: None,
         };
         let failure = progress(
             &client(&server),
