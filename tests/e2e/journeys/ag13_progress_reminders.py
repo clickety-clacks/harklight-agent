@@ -198,6 +198,12 @@ def blocked_progress(j):
     mcp.ok("progress", session=made["session"], request=item, percent=20, stage="prepare",
            blocked="Waiting for staging", next_update_due=rfc3339(later))
     check("Waiting for staging", later)
+    for invalid in (None, 123, {"why": "Waiting"}):
+        mcp.error("progress", session=made["session"], request=item, percent=30, stage="prepare",
+                  blocked=invalid, next_update_due=rfc3339(later))
+        check("Waiting for staging", later)
+        mcp.error("send", title=j.unique("Invalid blocked reason"), type="progress", session="new",
+                  progress={"percent": 10, "stage": "prepare", "blocked": invalid})
 
 
 JOURNEYS = [Journey("AG-13 Progress due time on send and update", ["send", "mcp"], due_time),
