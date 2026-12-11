@@ -1655,6 +1655,7 @@ mod tests {
             percent: 10,
             stage: "Build".into(),
             note: None,
+            blocked: None,
         });
         fields.message_type = Some("request".into());
         assert!(

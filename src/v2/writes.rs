@@ -397,8 +397,9 @@ pub(super) fn check_progress_capabilities(
     body: &Value,
 ) -> Result<(), WriteFailure> {
     let due = body.get("next_update_due_at_ms").is_some();
+    let blocked = has_blocked_progress(&body["message"]);
     let plan = body.get("progress_plan").is_some();
-    if !due && !plan {
+    if !due && !plan && !blocked {
         return Ok(());
     }
     let capabilities = client
@@ -418,7 +419,18 @@ pub(super) fn check_progress_capabilities(
             "The Server does not advertise planned Progress (--progress-plan-json).",
         ));
     }
+    if blocked && capabilities["features"]["progress_blocked"] != true {
+        return Err(unsupported(
+            operation,
+            key,
+            "The Server does not advertise blocked Progress (--blocked).",
+        ));
+    }
     Ok(())
+}
+
+fn has_blocked_progress(message: &Value) -> bool {
+    message["progress"].get("blocked").is_some()
 }
 
 pub(super) fn operation_key(op_id: Option<Uuid>) -> Result<Uuid, WriteFailure> {
@@ -637,14 +649,20 @@ fn deliver_operation(
         .as_ref()
         .is_some_and(|send| send.request.get("progress_plan").is_some())
         || operation.request.get("progress_plan").is_some();
+    let blocked = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| has_blocked_progress(&send.request["message"]))
+        || has_blocked_progress(&operation.request["message"]);
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm || next_update_due || progress_plan {
+    if group_scope || shared_send || alarm || next_update_due || blocked || progress_plan {
         let supported = |features: &Value| {
             (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
                 && (!next_update_due || features["features"]["progress_reminders"] == true)
                 && (!progress_plan || features["features"]["progress_plan"] == true)
+                && (!blocked || features["features"]["progress_blocked"] == true)
         };
         match client.capabilities() {
             Ok(features) if supported(&features) => {}
@@ -660,6 +678,9 @@ fn deliver_operation(
                         if progress_plan && features["features"]["progress_plan"] != true =>
                     {
                         "The Server no longer advertises planned Progress.".to_owned()
+                    }
+                    Ok(features) if blocked && features["features"]["progress_blocked"] != true => {
+                        "The Server no longer advertises blocked Progress.".to_owned()
                     }
                     Ok(_) if alarm => {
                         "The Server no longer advertises the requested capabilities for this Alarm."
