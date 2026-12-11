@@ -949,9 +949,9 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
     if let Some(progress) = a.get("progress") {
         argv.opt("--progress", progress.get("percent").and_then(scalar))
             .opt("--progress-stage", progress.get("stage").and_then(scalar))
-            .opt("--progress-note", progress.get("note").and_then(scalar));
+            .opt("--progress-note", progress.get("note").and_then(scalar))
+            .opt("--blocked", progress.get("blocked").and_then(scalar));
     }
-    argv.field(a, "blocked", "--blocked");
     argv.field(a, "next_update_due", "--next-update-due");
     call.write(&argv)
 }

@@ -153,5 +153,53 @@ def next_reminder(j, agent, item, session, number):
                 return advisory
 
 
+def blocked_progress(j):
+    """Blocked Progress carries a reason without changing due times or reminders."""
+    name, agent = start(j, "blocked",
+                        "--env", f"ATTENTION_SERVER_TEST_PROGRESS_REMINDER_MS={FLOOR_MS},{SPACING_MS}")
+    if agent.ok("capabilities").get("features", {}).get("progress_blocked") is not True:
+        raise DoesNotApply(f"Server {j.server(name)['version']} does not advertise progress_blocked")
+    phone = j.device(server=name)
+    at = (now_ms() - HOUR_MS) // 1000 * 1000
+    sent = send_progress(j, agent, "--blocked", "Waiting for the export",
+                         "--next-update-due", rfc3339(at))
+    item, session = sent["item_id"], sent["session_handle"]
+
+    def check(reason, due):
+        for message in (sent_message(agent, item), j.item(phone, item)):
+            progress = message["message"]["progress"]
+            if reason is None:
+                j.check("blocked" not in progress, "ordinary Progress omits the reason")
+            else:
+                j.equal(progress.get("blocked"), reason, "the read carries the current reason")
+            j.equal(message.get("next_update_due_at_ms"), due, "the due time is independent")
+
+    check("Waiting for the export", at)
+    advisory = next_reminder(j, agent, item, session, 1)
+    j.equal(advisory["request_revision"], 1, "the overdue blocked revision still sends a reminder")
+
+    later = at + 3 * HOUR_MS
+    agent.ok("progress", "--session", session, "--request", item, "--percent", "60", "--stage", "verify",
+             "--blocked", "Waiting for verification", "--next-update-due", rfc3339(later))
+    check("Waiting for verification", later)
+    agent.ok("progress", "--session", session, "--request", item, "--percent", "70", "--stage", "verify",
+             "--next-update-due", rfc3339(later))
+    check(None, later)
+
+    mcp = Session(j, agent, "agent")
+    mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                               "clientInfo": {"name": "e2e", "version": "1"}})
+    mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    made = mcp.ok("send", title=j.unique("MCP blocked Progress"), type="progress", session="new",
+                  progress={"percent": 10, "stage": "prepare", "blocked": "Waiting for input"},
+                  next_update_due=rfc3339(later))["message"]
+    item = made["item_id"]
+    check("Waiting for input", later)
+    mcp.ok("progress", session=made["session"], request=item, percent=20, stage="prepare",
+           blocked="Waiting for staging", next_update_due=rfc3339(later))
+    check("Waiting for staging", later)
+
+
 JOURNEYS = [Journey("AG-13 Progress due time on send and update", ["send", "mcp"], due_time),
-            Journey("AG-13b a Progress reminder reaches the agent", ["fyi-progress"], reminder)]
+            Journey("AG-13b a Progress reminder reaches the agent", ["fyi-progress"], reminder),
+            Journey("AG-13c Blocked Progress and its timeout", ["fyi-progress", "mcp"], blocked_progress)]

@@ -200,7 +200,7 @@ pub fn send(
         &body["message"],
         body.get("recipients").is_some(),
     )?;
-    writes::check_next_update_due(client, "send", key, &body)?;
+    writes::check_progress_capabilities(client, "send", key, &body)?;
     if body["recipients"]["kind"] == "group" {
         let capabilities = client
             .capabilities()

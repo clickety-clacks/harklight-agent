@@ -67,7 +67,7 @@ pub fn submit(
         client.shared,
     )?;
     if let Ok(body) = serde_json::from_str::<Value>(&mutation.draft.body) {
-        writes::check_next_update_due(client, mutation.operation, op_id, &body)?;
+        writes::check_progress_capabilities(client, mutation.operation, op_id, &body)?;
     }
     let session = mutation.session.unwrap_or_else(Uuid::nil);
     let uploads = if mutation.files.is_empty() {
