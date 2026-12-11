@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.53"
+version: "0.2.55"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -30,6 +30,10 @@ connection.
 If you need to check which Server and account a connection uses, ask the person
 to run `harklight-agent --account <name> setup` and share the status it prints.
 
+After completing setup, follow this instruction from the person:
+
+> Last, use the Harklight skill to send me one plain FYI titled "Harklight is connected: <App> on <computer>", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked.
+
 `--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
 or `Codex`. All of one app's agents share its connection; each picks
 its own name. The person sees it next to the connection's name, for example
@@ -52,8 +56,10 @@ to see the current focus and get one JSON line each time it changes.
 
 When the person asks to see a message, run
 `harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
-Use `--device <name>` or `--device-id <id>` to choose a device. The Harklight
-app opens the requested view when it receives the request.
+To Show in a signed-in browser session, pass its exact `device_id` from
+`harklight-agent focus` as `--device-id <id>`. For native devices, use
+`--device-id <id>` or `--device <name>`, or omit the selector to use the most
+recently active native device.
 
 The MCP tools are `focus` and `show`.
 
@@ -226,6 +232,13 @@ after an update. Answer it with a progress update, or finish or retract the
 message, and acknowledge it with `advisory-ack`. Progress is never bounced.
 The option needs a Server that advertises `progress_reminders`; on an older
 Server the CLI refuses it and sends nothing.
+
+Use `--blocked "waiting for the export"` when sending or updating Progress to
+show why work is blocked. Omit `--blocked` from the next Progress update to
+resume ordinary Progress. You can set `--next-update-due` on the same update.
+Harklight calculates the due time and sends overdue reminders the same way
+for blocked and ordinary revisions. The blocked option needs a Server that
+advertises `progress_blocked`.
 
 Harklight adds Other automatically on Servers that support it. On an older
 Server, add `--reply` if a free-text answer is useful. The CLI keeps sending

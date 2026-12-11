@@ -192,6 +192,10 @@
               },
               "note": {
                 "type": "string"
+              },
+              "blocked": {
+                "type": "string",
+                "description": "Why work is blocked. You can also set next_update_due."
               }
             }
           },
@@ -313,6 +317,10 @@
           },
           "note": {
             "type": "string"
+          },
+          "blocked": {
+            "type": "string",
+            "description": "Why this update is blocked. Omit it to resume ordinary Progress. You can also set next_update_due."
           },
           "op_id": {
             "type": "string",
