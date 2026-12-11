@@ -251,11 +251,30 @@ impl SlowServer {
         let handle = thread::spawn(move || {
             let mut recorded = Vec::new();
             for respond in handlers {
-                let (tcp, _) = listener.accept().unwrap();
-                let connection = ServerConnection::new(Arc::clone(&config)).unwrap();
-                let mut reader = BufReader::new(StreamOwned::new(connection, tcp));
-                let mut request_line = String::new();
-                reader.read_line(&mut request_line).unwrap();
+                let (mut reader, request_line) = loop {
+                    let (tcp, _) = listener.accept().unwrap();
+                    let connection = ServerConnection::new(Arc::clone(&config)).unwrap();
+                    let mut reader = BufReader::new(StreamOwned::new(connection, tcp));
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(_) => break (reader, line),
+                        // A caller rejecting this fixture CA has not sent an
+                        // HTTP request. Keep the handler for its trusted retry.
+                        Err(error)
+                            if matches!(
+                                error
+                                    .get_ref()
+                                    .and_then(|cause| cause.downcast_ref::<rustls::Error>()),
+                                Some(rustls::Error::AlertReceived(
+                                    rustls::AlertDescription::UnknownCA
+                                ))
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(error) => panic!("fixture request read failed: {error}"),
+                    }
+                };
                 let mut request_content_length = 0usize;
                 let mut headers = Vec::new();
                 loop {

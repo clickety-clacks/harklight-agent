@@ -60,12 +60,15 @@ enum Command {
     /// and refreshes the Harklight skill it installed. After an upgrade, the
     /// first harklight-agent command refreshes that skill the same way.
     Setup {
+        /// A Server web address, or a join link or invitation file for older Servers.
+        #[arg(value_name = "SERVER", hide = true)]
+        target: Option<std::ffi::OsString>,
         /// The Server's web address, such as https://harklight.example or
         /// https://192.168.1.20:8443. Without it, setup connects to Harklight
         /// Hosted. Add --ca-file when the Server uses its own certificate authority.
-        #[arg(value_name = "SERVER")]
-        target: Option<std::ffi::OsString>,
-        /// The earlier way to give the Server's web address.
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with_all = ["target", "hosted"])]
+        server: Option<String>,
+        /// The earlier name for --server.
         #[arg(
             long,
             value_name = "HTTPS_ORIGIN",
@@ -1003,6 +1006,7 @@ fn main() {
     }
     if let Command::Setup {
         target,
+        server,
         label,
         purpose,
         hosted,
@@ -1014,7 +1018,7 @@ fn main() {
             target.clone(),
             label.clone(),
             purpose.clone(),
-            hosted.clone(),
+            hosted.clone().or_else(|| server.clone()),
             browser.unwrap_or(hosted_setup::Browser::Auto),
             *json,
         );

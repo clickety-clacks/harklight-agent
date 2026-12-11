@@ -75,7 +75,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "To connect an agent app, run `harklight-agent setup --account {EXAMPLE_ACCOUNT}`. Setup opens a link: sign in, check the connection name and choose Connect. For a self-hosted Server, add its web address, such as `harklight-agent setup --account {EXAMPLE_ACCOUNT} https://harklight.example`. Setup names the connection for your app and this computer; add `--label` to choose the name yourself."
+                "To connect an agent app, run `harklight-agent setup --account {EXAMPLE_ACCOUNT}`. Setup opens a link: sign in, check the connection name and choose Connect. For a self-hosted Server, add its web address, such as `harklight-agent setup --account {EXAMPLE_ACCOUNT} --server https://harklight.example`. Setup names the connection for your app and this computer; add `--label` to choose the name yourself."
             );
             list_accounts(cli);
             return;

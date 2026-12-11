@@ -26,10 +26,11 @@ Setup opens a link in your browser and prints it, so you can also open it on ano
 device. Sign in to Harklight, check the connection name and choose **Connect**. Setup
 waits until you do, then finishes. Add `--browser link` to only print the link.
 
-That connects to Harklight Hosted. For a self-hosted Server, add its web address:
+That connects to Harklight Hosted. For a self-hosted Server, add its web address with
+`--server`:
 
 ```sh
-harklight-agent setup --account claude-code https://harklight.example
+harklight-agent setup --account claude-code --server https://harklight.example
 ```
 
 When the Server uses its own certificate authority, for example at
@@ -64,8 +65,8 @@ connection, such as `Claude Code`. Any non-blank text works.
 One computer can connect to any number of Harklight accounts, on self-hosted Servers
 or Hosted, side by side. Each account has its own identity and its own journal.
 
-Run `harklight-agent setup --account <name>` for each account, adding the Server's web
-address for a self-hosted Server. Any name that works as a single directory name will
+Run `harklight-agent setup --account <name>` for each account, adding
+`--server <web address>` for a self-hosted Server. Any name that works as a single directory name will
 do. Setup never takes over an account that is already set up. The computer's first
 connection is the account named `default`.
 
