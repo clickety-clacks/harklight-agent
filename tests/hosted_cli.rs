@@ -513,3 +513,41 @@ fn hosted_cli_drops_inherited_ca_before_the_first_network_request() {
     assert!(!root.join("identity/enrollment.json").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn hosted_cli_human_link_finishes_at_connect_without_an_invitation_or_second_question() {
+    let f = Fixture::new("approved");
+    let mut command = f.base_command();
+    command
+        .arg("--identity-dir")
+        .arg(f.root.join("identity"))
+        .arg("--state-dir")
+        .arg(f.root.join("state"))
+        .arg("--ca-file")
+        .arg(f.root.join("ca.pem"))
+        .args([
+            "setup",
+            "--hosted",
+            &f.origin(),
+            "--label",
+            "Codex on MacBook",
+            "--browser",
+            "link",
+        ]);
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(&format!(
+        "{}/account/agents/connect/browser-ref",
+        f.origin()
+    )));
+    assert!(text.ends_with("Connected.\n"));
+    assert!(!text.contains("invitation"));
+    assert!(!text.contains("test question"));
+    println!("Human remote link stdout sample: {text}");
+    f.finish();
+}
