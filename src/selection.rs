@@ -126,3 +126,28 @@ pub(crate) fn use_account(cli: &mut Cli, name: &str) {
         cli.state_dir = None;
     }
 }
+
+// Hosted setup always selects a named standalone account or the wrapper's
+// explicitly selected fresh identity/state pair. Inherited self-hosted transport
+// settings must not take over either the browser attempt or its new connection.
+pub(crate) fn select_hosted(cli: &mut Cli, matches: &ArgMatches) {
+    if !matches!(
+        &cli.command,
+        Command::Setup {
+            hosted: Some(_),
+            ..
+        }
+    ) {
+        return;
+    }
+    let on_line = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
+    if !on_line("account") && !(on_line("identity_dir") && on_line("state_dir")) {
+        fail("Hosted setup needs --account NAME, or explicit --identity-dir and --state-dir without --account.".into(), 2);
+    }
+    if !cli.explicit.ca_file {
+        cli.ca_file = None;
+    }
+    if !cli.explicit.device_port {
+        cli.device_port = None;
+    }
+}

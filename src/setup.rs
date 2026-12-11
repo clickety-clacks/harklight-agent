@@ -128,7 +128,7 @@ pub(super) fn run(
             )
         });
     }
-    install_skill(false);
+    install_skill(false, false);
     if let Err(error) = record_skill_version() {
         eprintln!("Could not record the installed Harklight skill version: {error}");
     }
@@ -379,9 +379,9 @@ fn owns_skill(path: &std::path::Path) -> bool {
 /// only refresh the skills setup installed (`refresh`). Setup stops on a
 /// failure. A refresh is silent unless it fails: it says what failed on stderr
 /// and returns `false`.
-fn install_skill(refresh: bool) -> bool {
+fn install_skill(refresh: bool, quiet: bool) -> bool {
     let say = |line: String| {
-        if refresh {
+        if refresh || quiet {
             eprintln!("{line}");
         } else {
             println!("{line}");
@@ -407,15 +407,16 @@ fn install_skill(refresh: bool) -> bool {
     let destinations = [
         (claude_home.is_dir(), claude_home.join("skills/harklight")),
         (has_codex, home.join(".agents/skills/harklight")),
-        (has_antigravity, home.join(".gemini/config/skills/harklight")),
+        (
+            has_antigravity,
+            home.join(".gemini/config/skills/harklight"),
+        ),
     ];
     if !destinations.iter().any(|(present, _)| *present) {
         if !refresh {
-            println!(
-                "Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:"
-            );
+            say("Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:".into());
             for (_, directory) in destinations {
-                println!("  {}", directory.join("SKILL.md").display());
+                say(format!("  {}", directory.join("SKILL.md").display()));
             }
         }
         return true;
@@ -430,10 +431,10 @@ fn install_skill(refresh: bool) -> bool {
             }
             if !owns_skill(&path) {
                 if !refresh {
-                    println!(
+                    say(format!(
                         "Left the Harklight skill at {} unchanged: setup did not install it.",
                         path.display()
-                    );
+                    ));
                 }
                 continue;
             }
@@ -463,7 +464,7 @@ fn install_skill(refresh: bool) -> bool {
                 continue;
             }
             if !refresh {
-                println!("Installed Harklight skill at {}", path.display());
+                say(format!("Installed Harklight skill at {}", path.display()));
             }
         }
     }
@@ -506,7 +507,7 @@ pub(super) fn refresh_after_upgrade() {
     if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
         return;
     }
-    if install_skill(true)
+    if install_skill(true, true)
         && let Err(error) = record_skill_version()
     {
         eprintln!("Could not record the refreshed Harklight skill version: {error}");
@@ -650,4 +651,31 @@ fn format_test_answer(terminal: &Value) -> String {
         }
     }
     output
+}
+
+/// Finish the Hosted Connect path after the approved identity is durable.
+/// Browser consent is the completion action; don't add setup's invitation-era
+/// test question as another required person action.
+pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
+    let directory = identity_dir(cli);
+    if let Some(purpose) = purpose {
+        account::set_purpose(&directory, purpose)
+            .unwrap_or_else(|error| fail(error.to_string(), 1));
+    }
+    if cli.account.is_some() {
+        install_skill(false, json);
+        if let Err(error) = record_skill_version() {
+            eprintln!("Could not record the installed Harklight skill version: {error}");
+        }
+    }
+    if !json {
+        if let Some(name) = &cli.account {
+            println!("Account name: {name}");
+            println!(
+                "Use --account {} on Agent commands for this connection.",
+                account::shell_word(name)
+            );
+            list_accounts(cli);
+        }
+    }
 }

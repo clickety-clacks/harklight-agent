@@ -168,7 +168,7 @@ fn decode_invitation(input: &str) -> Result<Value, EnrollmentError> {
     Ok(document)
 }
 
-fn invitation_endpoint(
+pub(super) fn invitation_endpoint(
     value: Option<&str>,
     field: &str,
     path: &str,
@@ -217,7 +217,7 @@ fn invitation_endpoint(
     })
 }
 
-fn verify_ca_pin(pem: &[u8], pin: &str) -> Result<(), EnrollmentError> {
+pub(super) fn verify_ca_pin(pem: &[u8], pin: &str) -> Result<(), EnrollmentError> {
     let invalid = || EnrollmentError::local("invalid invitation CA certificate or SHA-256 pin");
     let pem_text = std::str::from_utf8(pem).map_err(|_| invalid())?.trim();
     let body = pem_text

@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::connect::{ConnectAddressResolver, resolve_configured_address};
 
+pub mod hosted;
 mod invitation;
 pub use invitation::start_invitation;
 pub use invitation::{is_saved_setup, resume_setup, setup_host, start_setup};

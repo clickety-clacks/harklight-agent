@@ -12,6 +12,7 @@ use harklight_agent::{
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
 };
 
+mod hosted_setup;
 mod selection;
 mod setup;
 
@@ -57,6 +58,20 @@ enum Command {
     Setup {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
+        /// Connect through Hosted browser sign-in instead of an invitation.
+        #[arg(
+            long,
+            value_name = "HTTPS_ORIGIN",
+            conflicts_with = "invitation",
+            requires = "label"
+        )]
+        hosted: Option<String>,
+        /// Open a local browser or only print the approval link.
+        #[arg(long, value_enum, requires = "hosted")]
+        browser: Option<hosted_setup::Browser>,
+        /// Emit flushed Agent JSON events for Hosted setup.
+        #[arg(long, requires = "hosted")]
+        json: bool,
         /// Name shown for this computer in Connections (defaults to its host name).
         /// Recommended: choose a name you will recognise there.
         #[arg(long)]
@@ -954,6 +969,7 @@ fn main() {
         .iter()
         .any(|id| matches.value_source(id).is_some());
     selection::select(&mut cli, &matches);
+    selection::select_hosted(&mut cli, &matches);
     if !embedded && !matches!(cli.command, Command::Setup { .. }) {
         setup::refresh_after_upgrade();
     }
@@ -961,15 +977,36 @@ fn main() {
         invitation,
         label,
         purpose,
+        hosted,
+        browser,
+        json,
     } = &cli.command
     {
-        let (invitation, label, purpose) = (invitation.clone(), label.clone(), purpose.clone());
-        setup::run(
-            &mut cli,
-            invitation.as_deref(),
-            label.as_deref(),
-            purpose.as_deref(),
+        let (invitation, label, purpose, hosted, browser, json) = (
+            invitation.clone(),
+            label.clone(),
+            purpose.clone(),
+            hosted.clone(),
+            *browser,
+            *json,
         );
+        if let Some(origin) = hosted {
+            hosted_setup::run(
+                &mut cli,
+                &origin,
+                label.as_deref().expect("required Hosted label"),
+                purpose.as_deref(),
+                browser.unwrap_or(hosted_setup::Browser::Auto),
+                json,
+            );
+        } else {
+            setup::run(
+                &mut cli,
+                invitation.as_deref(),
+                label.as_deref(),
+                purpose.as_deref(),
+            );
+        }
         return;
     }
     if let Command::Enroll { action } = &cli.command {
