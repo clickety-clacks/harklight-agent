@@ -36,6 +36,7 @@ pub struct SendInput<'a> {
     pub choices_json: Option<&'a Path>,
     /// `--next-update-due WHEN`, as given; sent as `next_update_due_at_ms`.
     pub next_update_due: Option<&'a str>,
+    pub progress_plan: Option<&'a Value>,
     /// Grouped questions from `--choice-groups-json`.
     pub choice_groups_json: Option<&'a Path>,
     pub shared: Option<SharedSend<'a>>,
@@ -121,6 +122,9 @@ pub fn send(
     if !input.file_ids.is_empty() {
         inputs["file_ids"] = json!(input.file_ids);
     }
+    if let Some(plan) = input.progress_plan {
+        inputs["progress_plan"] = plan.clone();
+    }
     if let Some(when) = input.next_update_due {
         inputs["next_update_due"] = when.into();
     }
@@ -182,7 +186,7 @@ pub fn send(
     if !input.file_ids.is_empty() {
         body["file_ids"] = json!(input.file_ids);
     }
-    for field in ["recipients", "answer_policy"] {
+    for field in ["recipients", "answer_policy", "progress_plan"] {
         if let Some(value) = inputs.get(field) {
             body[field] = value.clone();
         }
@@ -200,7 +204,7 @@ pub fn send(
         &body["message"],
         body.get("recipients").is_some(),
     )?;
-    writes::check_next_update_due(client, "send", key, &body)?;
+    writes::check_progress_capabilities(client, "send", key, &body)?;
     if body["recipients"]["kind"] == "group" {
         let capabilities = client
             .capabilities()
@@ -289,7 +293,12 @@ pub(super) fn prepared_metadata(prepared: &PreparedSend) -> Value {
         "supersedes_local":prepared.inputs["supersedes_local"],
         "files":prepared.files,
     });
-    for field in ["recipients", "answer_policy", "next_update_due_at_ms"] {
+    for field in [
+        "recipients",
+        "answer_policy",
+        "next_update_due_at_ms",
+        "progress_plan",
+    ] {
         if let Some(value) = prepared.request.get(field) {
             metadata[field] = value.clone();
         }
@@ -463,6 +472,7 @@ mod tests {
                 answer_ui: None,
                 choices_json: Some(&choices_json),
                 next_update_due: None,
+                progress_plan: None,
                 choice_groups_json: None,
                 shared: Some(SharedSend {
                     recipients: Recipients::People {
@@ -555,6 +565,7 @@ mod tests {
             answer_ui: None,
             choices_json: None,
             next_update_due: None,
+            progress_plan: None,
             choice_groups_json: None,
             shared: None,
         };
@@ -684,6 +695,7 @@ mod tests {
             answer_ui: None,
             choices_json: None,
             next_update_due: None,
+            progress_plan: None,
             choice_groups_json: None,
             shared: None,
         };

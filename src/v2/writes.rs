@@ -389,25 +389,33 @@ pub(super) fn check_new_alarm(
     Ok(())
 }
 
-/// `next_update_due_at_ms` is sent only to a Server that advertises
-/// `progress_reminders`; an older Server refuses unknown body members.
-pub(super) fn check_next_update_due(
+/// Check capabilities only when the caller uses optional Progress write members.
+pub(super) fn check_progress_capabilities(
     client: &AgentClient,
     operation: &str,
     key: Uuid,
     body: &Value,
 ) -> Result<(), WriteFailure> {
-    if body.get("next_update_due_at_ms").is_none() {
+    let due = body.get("next_update_due_at_ms").is_some();
+    let plan = body.get("progress_plan").is_some();
+    if !due && !plan {
         return Ok(());
     }
     let capabilities = client
         .capabilities()
         .map_err(|error| WriteFailure::local(error.to_string()))?;
-    if capabilities["features"]["progress_reminders"] != true {
+    if due && capabilities["features"]["progress_reminders"] != true {
         return Err(unsupported(
             operation,
             key,
             "The Server does not advertise Progress reminders (--next-update-due).",
+        ));
+    }
+    if plan && capabilities["features"]["progress_plan"] != true {
+        return Err(unsupported(
+            operation,
+            key,
+            "The Server does not advertise planned Progress (--progress-plan-json).",
         ));
     }
     Ok(())
@@ -624,13 +632,19 @@ fn deliver_operation(
         .prepared_send
         .as_ref()
         .is_some_and(|send| send.request.get("next_update_due_at_ms").is_some());
+    let progress_plan = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| send.request.get("progress_plan").is_some())
+        || operation.request.get("progress_plan").is_some();
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm || next_update_due {
+    if group_scope || shared_send || alarm || next_update_due || progress_plan {
         let supported = |features: &Value| {
             (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
                 && (!next_update_due || features["features"]["progress_reminders"] == true)
+                && (!progress_plan || features["features"]["progress_plan"] == true)
         };
         match client.capabilities() {
             Ok(features) if supported(&features) => {}
@@ -641,6 +655,11 @@ fn deliver_operation(
                             && features["features"]["progress_reminders"] != true =>
                     {
                         "The Server no longer advertises Progress reminders.".to_owned()
+                    }
+                    Ok(features)
+                        if progress_plan && features["features"]["progress_plan"] != true =>
+                    {
+                        "The Server no longer advertises planned Progress.".to_owned()
                     }
                     Ok(_) if alarm => {
                         "The Server no longer advertises the requested capabilities for this Alarm."

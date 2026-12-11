@@ -481,6 +481,11 @@ operation journal.
   invocations remain accepted. For compatibility with older Servers, this
   version still sends the legacy wire encoding; it does not rely on a
   `/v2/me` feature advertisement or send an unadvertised new wire kind.
+- Add `--progress-plan-json '{"steps":["Collect","Verify"],"current_step":"Collect"}'`
+  to a Progress send or update. Use the same `progress_plan` object in MCP.
+  On an update, omit percent and stage to edit only the plan while keeping the
+  current report. Omit a plan member to retain it or use `null` to clear it.
+  The existing next-update deadline rules apply.
 - Add `--next-update-due WHEN` to a Progress `send` or to `progress` to say
   when you expect to send the next update. WHEN is an RFC 3339 time or a
   duration from now such as `45m`, `6h` or `2d`. If you omit it, Harklight

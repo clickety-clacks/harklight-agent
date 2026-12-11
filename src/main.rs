@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -201,6 +202,9 @@ enum Command {
             help = "Note for this Progress report"
         )]
         progress_note: Option<String>,
+        #[arg(long, value_name = "JSON", value_parser = progress_plan, requires = "progress",
+              help = "Progress plan object with optional steps (string array) and current_step (text)")]
+        progress_plan_json: Option<Value>,
         #[arg(
             long,
             value_name = "WHEN",
@@ -230,7 +234,7 @@ enum Command {
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
             "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
-            "answer_ui_file", "progress", "progress_stage", "progress_note", "next_update_due",
+            "answer_ui_file", "progress", "progress_stage", "progress_note", "next_update_due", "progress_plan_json",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
             "choice_groups_json"
         ])]
@@ -251,12 +255,16 @@ enum Command {
             help = "The Progress message to update"
         )]
         request: String,
-        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
-        percent: u8,
-        #[arg(long, value_name = "LABEL")]
-        stage: String,
-        #[arg(long, value_name = "TEXT")]
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100),
+              required_unless_present = "progress_plan_json", requires = "stage")]
+        percent: Option<u8>,
+        #[arg(long, value_name = "LABEL", requires = "percent")]
+        stage: Option<String>,
+        #[arg(long, value_name = "TEXT", requires = "percent")]
         note: Option<String>,
+        #[arg(long, value_name = "JSON", value_parser = progress_plan,
+              help = "Edit steps or current_step. Omit a member to keep it or use null to clear it. Omit percent and stage for a plan-only edit")]
+        progress_plan_json: Option<Value>,
         #[arg(
             long,
             value_name = "WHEN",
@@ -1776,6 +1784,7 @@ fn run_device_write(cli: &Cli) {
             progress,
             progress_stage,
             progress_note,
+            progress_plan_json,
             next_update_due,
             prepare,
             op_id,
@@ -1825,6 +1834,7 @@ fn run_device_write(cli: &Cli) {
                     fields: &fields,
                     answer_ui: answer_ui_file.as_deref(),
                     choices_json: choices_json.as_deref(),
+                    progress_plan: progress_plan_json.as_ref(),
                     next_update_due: next_update_due.as_deref(),
                     choice_groups_json: choice_groups_json.as_deref(),
                     shared: if let Some(id) = group_id {
@@ -1899,7 +1909,8 @@ fn run_device_write(cli: &Cli) {
                 mutations::Revision {
                     item_id,
                     revision: *base_revision,
-                    message,
+                    message: Some(message),
+                    progress_plan: None,
                     file_ids: (*clear_files || !file_ids.is_empty()).then_some(file_ids.as_slice()),
                     files,
                     in_reply_to: in_reply_to.as_deref(),
@@ -1977,21 +1988,28 @@ fn run_device_write(cli: &Cli) {
             percent,
             stage,
             note,
+            progress_plan_json,
             next_update_due,
             op_id,
-        } => mutations::progress(
-            &client,
-            &mut journal,
-            *session,
-            request,
-            &ProgressReport {
-                percent: *percent,
-                stage: stage.clone(),
-                note: note.clone(),
-            },
-            next_update_due.as_deref(),
-            *op_id,
-        ),
+        } => {
+            let report = percent
+                .zip(stage.as_ref())
+                .map(|(percent, stage)| ProgressReport {
+                    percent,
+                    stage: stage.clone(),
+                    note: note.clone(),
+                });
+            mutations::progress(
+                &client,
+                &mut journal,
+                *session,
+                request,
+                report.as_ref(),
+                progress_plan_json.as_ref(),
+                next_update_due.as_deref(),
+                *op_id,
+            )
+        }
         Command::Retract {
             item_id,
             message_id,
@@ -2279,6 +2297,14 @@ fn fail(message: String, exit_code: i32) -> ! {
 }
 
 /// Checks `--next-update-due WHEN`; the time is computed when the request is built.
+fn progress_plan(value: &str) -> Result<Value, String> {
+    let plan: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
+    if !plan.is_object() {
+        return Err("expected a JSON object with steps or current_step".into());
+    }
+    Ok(plan)
+}
+
 fn next_update_due(value: &str) -> Result<String, String> {
     commands::parse_next_update_due(value, 0).map(|_| value.to_owned())
 }
