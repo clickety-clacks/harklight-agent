@@ -86,6 +86,11 @@ impl Fixture {
             assert!(body["status_secret"] == saved["status_secret"]);
             assert!(body.as_object().unwrap().len() == 2);
             s.statuses += 1;
+            if s.outcome == "not_found" {
+                return Some(FixtureResponse {status:"404 Not Found",headers:&[],
+                    body:json!({"error":"not_found","retryable":false,"request_id":"fixture-request"}).to_string(),
+                    truncate:false});
+            }
             if s.outcome == "unavailable" {
                 return Some(FixtureResponse {status:"503 Service Unavailable",headers:&[],
                     body:json!({"error":"retry_later","retryable":true,"request_id":"fixture-request"}).to_string(),
@@ -586,4 +591,25 @@ fn hosted_cli_uses_approved_native_tls_material_instead_of_start_overrides() {
     );
     f.finish();
     native.finish();
+}
+
+#[test]
+fn hosted_cli_revoked_status_never_replays_a_cached_approved_event() {
+    let f = Fixture::new("approved");
+    let approved = f.command("link").output().unwrap();
+    assert!(approved.status.success());
+    f.state.lock().unwrap().outcome = "not_found".into();
+    let revoked = f.command("link").output().unwrap();
+    assert_eq!(revoked.status.code(), Some(2));
+    assert!(
+        revoked.stdout.is_empty(),
+        "status errors must not claim the cached approval"
+    );
+    assert!(String::from_utf8_lossy(&revoked.stderr).contains("HTTP 404: not_found"));
+    assert_eq!(f.state.lock().unwrap().starts, 1);
+    println!(
+        "Revoked retry stderr sample: {}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
+    f.finish();
 }

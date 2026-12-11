@@ -122,12 +122,12 @@ pub(crate) fn run(
     }
     loop {
         let body = attempt.status().unwrap_or_else(|error| {
-            outcome(
-                attempt.state(),
-                cli.account.as_deref(),
-                &Value::Null,
-                json_output,
-            );
+            // A cached approval is not a successful current status read.
+            // Report pending only while the saved attempt is actually pending;
+            // errors otherwise use the normal stderr/exit convention.
+            if attempt.state() == "pending" {
+                outcome("pending", cli.account.as_deref(), &Value::Null, json_output);
+            }
             fail(error.message, error.exit_code);
         });
         let state = body["state"].as_str().expect("validated Hosted state");
