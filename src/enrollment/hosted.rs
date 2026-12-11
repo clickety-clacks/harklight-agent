@@ -37,7 +37,7 @@ impl HostedAttempt {
         ca_file: Option<&Path>,
     ) -> Result<Self, EnrollmentError> {
         let url = Url::parse(origin)
-            .map_err(|_| EnrollmentError::local("--hosted requires an HTTPS origin"))?;
+            .map_err(|_| EnrollmentError::local("Browser setup requires an HTTPS origin"))?;
         if url.scheme() != "https"
             || url.host_str().is_none()
             || url.path() != "/"
@@ -46,7 +46,7 @@ impl HostedAttempt {
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            return Err(EnrollmentError::local("--hosted requires an HTTPS origin"));
+            return Err(EnrollmentError::local("Browser setup requires an HTTPS origin"));
         }
         let origin = url.origin().ascii_serialization();
         let path = directory.join(ATTEMPT_FILE);
@@ -54,12 +54,12 @@ impl HostedAttempt {
             ensure_private_directory(directory)?;
             ensure_private_file(&path)?;
             let bytes = fs::read(&path)
-                .map_err(|e| EnrollmentError::local(format!("cannot read Hosted attempt: {e}")))?;
+                .map_err(|e| EnrollmentError::local(format!("cannot read browser attempt: {e}")))?;
             let saved: Saved = serde_json::from_slice(&bytes)
-                .map_err(|_| EnrollmentError::local("invalid saved Hosted attempt"))?;
+                .map_err(|_| EnrollmentError::local("invalid saved browser attempt"))?;
             if saved.origin != origin || saved.label != label {
                 return Err(EnrollmentError::refused(
-                    "This directory holds a different Hosted setup intent. Resume its original origin and label, or select a fresh account or identity directory.",
+                    "This directory holds a different browser setup intent. Resume its original origin and label, or select a fresh account or identity directory.",
                 ));
             }
             saved
@@ -67,7 +67,7 @@ impl HostedAttempt {
             let (public_certificate, private_key) = generate_identity()?;
             let mut secret = [0; 32];
             getrandom::fill(&mut secret)
-                .map_err(|_| EnrollmentError::local("could not generate Hosted status proof"))?;
+                .map_err(|_| EnrollmentError::local("could not generate browser status proof"))?;
             let saved = Saved {
                 origin,
                 label: label.to_owned(),
@@ -93,13 +93,13 @@ impl HostedAttempt {
         // The CLI must never pass an inherited self-hosted CA here.
         if let Some(path) = ca_file {
             let bytes = fs::read(path)
-                .map_err(|e| EnrollmentError::local(format!("cannot read Hosted CA: {e}")))?;
+                .map_err(|e| EnrollmentError::local(format!("cannot read browser CA: {e}")))?;
             let certificate = Certificate::from_pem(&bytes)
-                .map_err(|e| EnrollmentError::local(format!("invalid Hosted CA: {e}")))?;
+                .map_err(|e| EnrollmentError::local(format!("invalid browser CA: {e}")))?;
             builder = builder.add_root_certificate(certificate);
         }
         let client = builder.build().map_err(|e| {
-            EnrollmentError::local(format!("could not configure Hosted transport: {e}"))
+            EnrollmentError::local(format!("could not configure browser transport: {e}"))
         })?;
         Ok(Self {
             directory: directory.to_owned(),
@@ -125,7 +125,7 @@ impl HostedAttempt {
             "request_id": self.saved.request_id,
             "public_certificate": self.saved.public_certificate,
             "label": self.saved.label,
-            "status_secret_hash": hex::encode(Sha256::digest(hex::decode(&self.saved.status_secret).map_err(|_| EnrollmentError::local("invalid saved Hosted status proof"))?))
+            "status_secret_hash": hex::encode(Sha256::digest(hex::decode(&self.saved.status_secret).map_err(|_| EnrollmentError::local("invalid saved browser status proof"))?))
         });
         let response = self.post("start", &body)?;
         let attempt = nonempty_string(&response, "attempt_id")?;
@@ -147,15 +147,15 @@ impl HostedAttempt {
     /// an approval without them is not a usable Agent identity.
     pub fn activate(&self, body: &Value) -> Result<(), EnrollmentError> {
         if body["state"] != "approved" || self.saved.state != "approved" {
-            return Err(EnrollmentError::refused("Hosted approval is not complete"));
+            return Err(EnrollmentError::refused("browser approval is not complete"));
         }
         let person = nonempty_string(body, "person_id")?;
         let device_id = nonempty_string(body, "device_id")?;
         let key = KeyPair::from_pem(&self.saved.private_key)
-            .map_err(|_| EnrollmentError::local("invalid saved Hosted identity key"))?;
+            .map_err(|_| EnrollmentError::local("invalid saved browser identity key"))?;
         if hex::encode(Sha256::digest(key.subject_public_key_info())) != device_id {
             return Err(EnrollmentError::refused(
-                "Hosted approval does not match this pending key",
+                "browser approval does not match this pending key",
             ));
         }
         let ca = nonempty_string(body, "ca_pem")?;
@@ -201,7 +201,7 @@ impl HostedAttempt {
 
     fn proof(&self) -> Result<Value, EnrollmentError> {
         let attempt = self.saved.attempt_id.as_deref().ok_or_else(|| {
-            EnrollmentError::local("resume Hosted start before reading its status")
+            EnrollmentError::local("resume browser start before reading its status")
         })?;
         Ok(json!({"attempt_id": attempt, "status_secret": self.saved.status_secret}))
     }
@@ -213,7 +213,7 @@ impl HostedAttempt {
             "pending" | "approved" | "declined" | "cancelled" | "expired"
         ) {
             return Err(EnrollmentError::unsupported(
-                "unsupported Hosted attempt state",
+                "unsupported browser attempt state",
             ));
         }
         self.saved.state = state.to_owned();
@@ -231,13 +231,13 @@ impl HostedAttempt {
             .send()
             .map_err(|_| {
                 EnrollmentError::unknown(
-                    "Hosted setup transport failed; resume the same command and saved intent.",
+                    "browser setup transport failed; resume the same command and saved intent.",
                 )
             })?;
         let status = response.status().as_u16();
         let body: Value = response.json().map_err(|_| {
             EnrollmentError::unknown(
-                "Hosted setup response was unreadable; resume the same saved intent.",
+                "browser setup response was unreadable; resume the same saved intent.",
             )
         })?;
         if status == 200 {
@@ -251,7 +251,7 @@ impl HostedAttempt {
         };
         Err(EnrollmentError {
             message: format!(
-                "Hosted setup returned HTTP {status}: {error}. The saved intent is retained."
+                "browser setup returned HTTP {status}: {error}. The saved intent is retained."
             ),
             exit_code,
         })

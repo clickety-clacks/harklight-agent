@@ -46,6 +46,39 @@ setup installed (see [Upgrading](#upgrading-while-agents-are-running)). Setup al
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
 
+## Browser Connect on a compatible standalone Server
+
+With Agent and Server builds that support direct browser Connect, use the exact
+HTTPS dashboard origin supplied by the Server operator, including its port:
+
+```sh
+harklight-agent setup --server 'https://harklight.example:9443' --account claude-code --label 'Claude Code on laptop'
+harklight-agent setup --server 'https://harklight.example:9443' --account codex --label 'Codex on laptop' --browser link
+```
+
+The default `--browser auto` opens the approval link locally; `--browser link`
+prints it for a browser on another device that can reach and trust that origin.
+If local opening fails, use the printed link. Sign in as the Server's owner,
+check the exact connection name and Server/account, then choose **Connect**.
+Opening the link or signing in alone does not approve the Agent. Setup completes
+only after private status confirms approval for its saved key and the normal
+connection has been activated. Interrupted setup resumes with the same complete
+command, origin, account and label; it retains the pending key and request.
+
+Use existing platform HTTPS trust or explicitly pass `--ca-file /path/to/ca.pem`
+for a private CA. The browser must also already trust that Server. Setup does
+not discover or guess ports or CAs. The configured native device endpoint and
+its TLS material come from the approved Server response. Inherited CA/device
+port settings for another connection do not take over this setup.
+
+Each app gets a separate named `--account`. An embedded caller such as Tightbeam
+instead supplies independent explicit `--identity-dir` and `--state-dir`, without
+`--account`; this does not change or activate its gateway configuration.
+`--json` emits flushed Agent setup events. `--server`, `--hosted` and invitations
+are mutually exclusive; `--hosted HTTPS_ORIGIN` retains Hosted browser setup.
+Older or unsupported Servers return `not_found`; use their existing invitation
+setup explicitly. This section does not claim a deployed Server has this feature.
+
 ## More than one Harklight account
 
 One computer can connect to any number of Harklight accounts, on self-hosted Servers

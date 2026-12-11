@@ -71,7 +71,7 @@ fn outcome(state: &str, account: Option<&str>, body: &Value, json_output: bool) 
     } else if state == "approved" {
         println!("Connected.");
     } else {
-        println!("Hosted connection state: {state}");
+        println!("browser connection state: {state}");
     }
 }
 
@@ -88,12 +88,12 @@ pub(crate) fn run(
         let state = cli
             .state_dir
             .as_ref()
-            .expect("explicit Hosted state directory");
+            .expect("explicit browser state directory");
         if state.exists()
             && std::fs::read_dir(state).map_or(true, |mut entries| entries.next().is_some())
         {
             fail(
-                "Hosted setup needs a fresh --state-dir alongside its fresh --identity-dir.".into(),
+                "browser setup needs a fresh --state-dir alongside its fresh --identity-dir.".into(),
                 2,
             );
         }
@@ -107,7 +107,7 @@ pub(crate) fn run(
             &Value::Null,
             json_output,
         );
-        fail("This Hosted attempt has ended. Use a fresh account or identity directory for a new attempt.".into(), 2);
+        fail("This browser attempt has ended. Use a fresh account or identity directory for a new attempt.".into(), 2);
     }
     if attempt.approval_url().is_none() {
         if let Err(error) = attempt.start() {
@@ -130,7 +130,7 @@ pub(crate) fn run(
             }
             fail(error.message, error.exit_code);
         });
-        let state = body["state"].as_str().expect("validated Hosted state");
+        let state = body["state"].as_str().expect("validated browser state");
         match state {
             "pending" => thread::sleep(Duration::from_secs(2)),
             "approved" => {
@@ -150,7 +150,7 @@ pub(crate) fn run(
                 outcome(state, cli.account.as_deref(), &body, json_output);
                 fail(
                     format!(
-                        "This Hosted attempt ended as {state}. Use a fresh account or identity directory for a new attempt."
+                        "This browser attempt ended as {state}. Use a fresh account or identity directory for a new attempt."
                     ),
                     2,
                 );

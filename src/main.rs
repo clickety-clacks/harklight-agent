@@ -55,6 +55,7 @@ enum Command {
     /// With no arguments on a connected computer, setup shows the connection
     /// and refreshes the Harklight skill it installed. After an upgrade, the
     /// first harklight-agent command refreshes that skill the same way.
+    #[command(group(clap::ArgGroup::new("browser_connect").args(["hosted", "server"])))]
     Setup {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
@@ -62,15 +63,18 @@ enum Command {
         #[arg(
             long,
             value_name = "HTTPS_ORIGIN",
-            conflicts_with = "invitation",
+            conflicts_with_all = ["invitation", "server"],
             requires = "label"
         )]
         hosted: Option<String>,
+        /// Connect through owner approval at an explicitly trusted standalone Server origin.
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with_all = ["invitation", "hosted"], requires = "label")]
+        server: Option<String>,
         /// Open a local browser or only print the approval link.
-        #[arg(long, value_enum, requires = "hosted")]
+        #[arg(long, value_enum, requires = "browser_connect")]
         browser: Option<hosted_setup::Browser>,
-        /// Emit flushed Agent JSON events for Hosted setup.
-        #[arg(long, requires = "hosted")]
+        /// Emit flushed Agent JSON events for browser setup.
+        #[arg(long, requires = "browser_connect")]
         json: bool,
         /// Name shown for this computer in Connections (defaults to its host name).
         /// Recommended: choose a name you will recognise there.
@@ -978,6 +982,7 @@ fn main() {
         label,
         purpose,
         hosted,
+        server,
         browser,
         json,
     } = &cli.command
@@ -986,7 +991,7 @@ fn main() {
             invitation.clone(),
             label.clone(),
             purpose.clone(),
-            hosted.clone(),
+            hosted.clone().or_else(|| server.clone()),
             *browser,
             *json,
         );

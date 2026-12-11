@@ -136,13 +136,13 @@ pub(crate) fn select_hosted(cli: &mut Cli, matches: &ArgMatches) {
         Command::Setup {
             hosted: Some(_),
             ..
-        }
+        } | Command::Setup { server: Some(_), .. }
     ) {
         return;
     }
     let on_line = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
     if !on_line("account") && !(on_line("identity_dir") && on_line("state_dir")) {
-        fail("Hosted setup needs --account NAME, or explicit --identity-dir and --state-dir without --account.".into(), 2);
+        fail("Browser setup needs --account NAME, or explicit --identity-dir and --state-dir without --account.".into(), 2);
     }
     if !cli.explicit.ca_file {
         cli.ca_file = None;
