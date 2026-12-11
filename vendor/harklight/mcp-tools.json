@@ -363,7 +363,7 @@
           "next_update_due": {
             "type": "string",
             "minLength": 1,
-            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
+            "description": "When to send the next Progress update (RFC 3339 or a duration such as 45m, 6h, 2d). A report with no deadline uses the one-day default. A plan-only edit with no deadline keeps the current deadline and reminder cycle."
           }
         },
         "required": [
