@@ -32,21 +32,26 @@ def planned_progress(j):
 
     _, original = check(first_plan)
     update({"steps": ["Build", "Verify", "Publish"]}, "--next-update-due", rfc3339(due))
-    result, after_list = check({"steps": ["Build", "Verify", "Publish"], "current_step": "Build"})
+    list_revision, after_list = check({"steps": ["Build", "Verify", "Publish"], "current_step": "Build"})
     j.equal(after_list, original, "list-only edit keeps the Progress report and segments")
-    j.equal(result["next_update_due_at_ms"], due, "a metadata-only edit accepts the usual deadline")
+    j.equal(list_revision["next_update_due_at_ms"], due, "a metadata-only edit accepts the usual deadline")
 
     update({"current_step": "Verify"})
     result, after_step = check({"steps": ["Build", "Verify", "Publish"], "current_step": "Verify"})
     j.equal(after_step, original, "current-step-only edit keeps the report and segments")
     if features.get("progress_reminders") is True:
-        j.equal(result["next_update_due_at_ms"], result["progress_updated_at_ms"] + DAY_MS,
-                "omitting a deadline uses the existing one-day default")
+        j.equal(result["next_update_due_at_ms"], list_revision["next_update_due_at_ms"],
+                "a plan-only edit without a deadline keeps the existing due time")
+        j.equal(result["progress_updated_at_ms"], list_revision["progress_updated_at_ms"],
+                "a plan-only edit without a deadline keeps the update timestamp")
 
     update({"steps": None})
     check({"current_step": "Verify"})
     agent.ok("progress", "--session", session, "--request", item, "--percent", "60", "--stage", "verify")
-    check({"current_step": "Verify"})
+    normal, _ = check({"current_step": "Verify"})
+    if features.get("progress_reminders") is True:
+        j.equal(normal["next_update_due_at_ms"], normal["progress_updated_at_ms"] + DAY_MS,
+                "ordinary progress still defaults to a new one-day deadline")
     update({"current_step": None})
     check(None)
     mcp = Session(j, agent, "agent")
