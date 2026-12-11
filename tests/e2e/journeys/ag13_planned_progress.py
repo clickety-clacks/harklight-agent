@@ -65,6 +65,14 @@ def planned_progress(j):
                   progress={"percent": 10, "stage": "prepare"}, progress_plan=first_plan)["message"]
     item = made["item_id"]
     check(first_plan)
+    for invalid in (None, ["Build"], "Build"):
+        mcp.error("send", title=j.unique("Malformed plan"), type="progress", session="new",
+                  progress={"percent": 10, "stage": "prepare"}, progress_plan=invalid)
+        mcp.error("progress", session=made["session"], request=item, percent=50, stage="verify",
+                  progress_plan=invalid)
+        result, report = check(first_plan)
+        j.equal((result["revision"], report["percent"]), (made["revision"], 10),
+                "a malformed plan cannot commit a new report")
     mcp.ok("progress", session=made["session"], request=item, progress_plan={"current_step": None})
     check({"steps": ["Build", "Verify"]})
 

@@ -491,14 +491,14 @@ operation journal.
   the reason the bar is blocked. MCP callers pass a string in
   `send.progress.blocked` or the update tool’s `blocked` argument.
   Use it with `--next-update-due WHEN` to keep the normal timeout and
-  reminder behavior. A Progress update without `--blocked` reports ordinary
-  progress. The Server advertises support as `features.progress_blocked`.
+  reminder behavior. An ordinary Progress report without `--blocked` clears
+  the blocked reason; a plan-only edit preserves it. The Server advertises support as `features.progress_blocked`.
   If an MCP update has an uncertain outcome, use the CLI's `retry --op-id UUID`
   with the same account and state directory to resend the saved request.
 - Add `--next-update-due WHEN` to a Progress `send` or to `progress` to say
   when you expect to send the next update. WHEN is an RFC 3339 time or a
-  duration from now such as `45m`, `6h` or `2d`. If you omit it, Harklight
-  assumes one day; each update sets it afresh. When it passes with no update
+  duration from now such as `45m`, `6h` or `2d`. Each ordinary Progress
+  report sets it afresh and defaults to one day when omitted. When it passes with no update
   and the bar is below 100%, Harklight reminds you: at most two reminders, 24
   hours apart, never sooner than 30 minutes after an update. A reminder is an
   advisory with `advisory_type: "progress_update_due"` (with `reminder`,
