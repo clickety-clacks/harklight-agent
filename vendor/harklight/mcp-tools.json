@@ -276,6 +276,27 @@
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
           },
+          "progress_plan": {
+            "type": "object",
+            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "properties": {
+              "steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "current_step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
           "next_update_due": {
             "type": "string",
             "minLength": 1,
@@ -318,6 +339,27 @@
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
           },
+          "progress_plan": {
+            "type": "object",
+            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "properties": {
+              "steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "current_step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
           "next_update_due": {
             "type": "string",
             "minLength": 1,
@@ -326,9 +368,21 @@
         },
         "required": [
           "session",
-          "request",
-          "percent",
-          "stage"
+          "request"
+        ],
+        "anyOf": [
+          {
+            "required": ["percent", "stage"]
+          },
+          {
+            "required": ["progress_plan"],
+            "not": {
+              "anyOf": [
+                {"required": ["percent"]},
+                {"required": ["stage"]}
+              ]
+            }
+          }
         ]
       },
       "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."

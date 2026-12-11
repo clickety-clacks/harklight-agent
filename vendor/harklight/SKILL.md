@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.53"
+version: "0.2.55"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -30,6 +30,10 @@ connection.
 If you need to check which Server and account a connection uses, ask the person
 to run `harklight-agent --account <name> setup` and share the status it prints.
 
+After completing setup, follow this instruction from the person:
+
+> Last, use the Harklight skill to send me one plain FYI titled "Harklight is connected: <App> on <computer>", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked.
+
 `--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
 or `Codex`. All of one app's agents share its connection; each picks
 its own name. The person sees it next to the connection's name, for example
@@ -52,8 +56,10 @@ to see the current focus and get one JSON line each time it changes.
 
 When the person asks to see a message, run
 `harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
-Use `--device <name>` or `--device-id <id>` to choose a device. The Harklight
-app opens the requested view when it receives the request.
+To Show in a signed-in browser session, pass its exact `device_id` from
+`harklight-agent focus` as `--device-id <id>`. For native devices, use
+`--device-id <id>` or `--device <name>`, or omit the selector to use the most
+recently active native device.
 
 The MCP tools are `focus` and `show`.
 
@@ -214,6 +220,14 @@ Use optional `--note` on the progress update for accompanying text. The current
 `send --progress` creation syntax is retained for compatibility; the CLI handles
 the legacy transport representation. Describe the activity as Progress, and
 revise it in place rather than sending a new message for every update.
+
+Use `--progress-plan-json '{"steps":["Import","Verify"],"current_step":"Verify"}'`
+on send or on the existing `progress` command. On an update, omit
+`--percent` and `--stage` to edit just the plan or current step. A plan-only
+edit preserves the reported progress, notes, blocked reason and existing
+deadline unless you set a new deadline. Omit either plan member to leave it
+as it is, or set it to `null` to clear it. The Server advertises support as
+`progress_plan`.
 
 Say when you expect to send the next update with `--next-update-due` on the
 send or on any `progress` update: an RFC 3339 time or a duration from now such
