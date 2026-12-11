@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.2.27
+
+- Add `--blocked REASON` to Progress sends and updates. An update that omits
+  the reason clears the blocked state. Existing update deadlines and overdue
+  reminders continue to work independently.
+- Carry the blocked reason through the MCP interface and document it in the
+  bundled Harklight skill. The Agent checks for the Server's
+  `features.progress_blocked` capability before sending a blocked update.
+
+Compatibility: the Harklight API pin remains `2026-12-12`. Blocked updates
+require a Server that advertises `features.progress_blocked`; ordinary Progress
+remains available on compatible earlier Servers.
+
 ## 0.2.26
 
 - Add explicit browser Connect setup with `setup --hosted HTTPS_ORIGIN` on a
