@@ -243,6 +243,14 @@ message, and acknowledge it with `advisory-ack`. Progress is never bounced.
 The option needs a Server that advertises `progress_reminders`; on an older
 Server the CLI refuses it and sends nothing.
 
+Use `--blocked "waiting for the export"` when sending or updating Progress to
+show why work is blocked. Omit `--blocked` from your next Progress report to
+resume ordinary Progress. A plan-only edit keeps the existing blocked reason.
+You can set `--next-update-due` on the same update.
+Harklight calculates the due time and sends overdue reminders the same way
+for blocked and ordinary revisions. The blocked option needs a Server that
+advertises `progress_blocked`.
+
 Harklight adds Other automatically on Servers that support it. On an older
 Server, add `--reply` if a free-text answer is useful. The CLI keeps sending
 `--reply` and only warns on Servers that add Other.

@@ -487,6 +487,14 @@ operation journal.
   current report. Omit a plan member to retain it or use `null` to clear it.
   A plan-only edit keeps the deadline and reminder cycle unless you supply a
   new deadline. Ordinary Progress reports keep their usual deadline behavior.
+- Add `--blocked REASON` to a Progress `send` or `progress` update to show
+  the reason the bar is blocked. MCP callers pass a string in
+  `send.progress.blocked` or the update tool’s `blocked` argument.
+  Use it with `--next-update-due WHEN` to keep the normal timeout and
+  reminder behavior. A Progress update without `--blocked` reports ordinary
+  progress. The Server advertises support as `features.progress_blocked`.
+  If an MCP update has an uncertain outcome, use the CLI's `retry --op-id UUID`
+  with the same account and state directory to resend the saved request.
 - Add `--next-update-due WHEN` to a Progress `send` or to `progress` to say
   when you expect to send the next update. WHEN is an RFC 3339 time or a
   duration from now such as `45m`, `6h` or `2d`. If you omit it, Harklight

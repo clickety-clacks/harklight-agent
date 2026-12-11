@@ -140,6 +140,17 @@ fn scalar(value: &Value) -> Option<String> {
     }
 }
 
+fn blocked_reason(value: Option<&Value>, field: &str) -> Result<Option<String>> {
+    value
+        .map(|reason| {
+            reason
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| refuse("blocked reason must be a string", field))
+        })
+        .transpose()
+}
+
 impl Args<'_> {
     fn get(&self, key: &str) -> Option<&Value> {
         self.0.get(key).filter(|value| !value.is_null())
@@ -572,6 +583,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                     "--progress-plan-json",
                     a.get("progress_plan").map(Value::to_string),
                 )
+                .opt("--blocked", blocked_reason(a.0.get("blocked"), "blocked")?)
                 .field(a, "next_update_due", "--next-update-due")
                 .op_id(a);
             call.write(&argv)?.into()
@@ -921,6 +933,12 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
 }
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
+    let blocked = blocked_reason(
+        call.args
+            .get("progress")
+            .and_then(|progress| progress.get("blocked")),
+        "progress.blocked",
+    )?;
     let op_id = call_op_id(&call.args)?;
     let mut argv = Argv::new(&["send"]);
     field_options(call, &mut argv)?;
@@ -954,11 +972,12 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
             .opt("--progress-stage", progress.get("stage").and_then(scalar))
             .opt("--progress-note", progress.get("note").and_then(scalar));
     }
-    argv.opt(
-        "--progress-plan-json",
-        a.get("progress_plan").map(Value::to_string),
-    )
-    .field(a, "next_update_due", "--next-update-due");
+    argv.opt("--blocked", blocked)
+        .opt(
+            "--progress-plan-json",
+            a.get("progress_plan").map(Value::to_string),
+        )
+        .field(a, "next_update_due", "--next-update-due");
     call.write(&argv)
 }
 

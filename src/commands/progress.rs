@@ -8,6 +8,7 @@ pub struct ProgressReport {
     pub percent: u8,
     pub stage: String,
     pub note: Option<String>,
+    pub blocked: Option<String>,
 }
 
 impl ProgressReport {
@@ -74,13 +75,17 @@ fn compose(
         "reported_percent":report.percent,
         "delta":delta
     }));
-    json!({
+    let mut progress = json!({
         "updated_at":at,
         "percent":report.percent,
         "stage":report.stage,
         "note":report.note,
         "segments":segments
-    })
+    });
+    if let Some(reason) = &report.blocked {
+        progress["blocked"] = json!(reason);
+    }
+    progress
 }
 
 /// Read the current percent and segments, refusing anything that would make
@@ -161,6 +166,7 @@ mod tests {
             percent: 50,
             stage: "Verify".into(),
             note: None,
+            blocked: None,
         };
         assert!(
             next_progress(&current, &report, 1000)
@@ -176,6 +182,7 @@ mod tests {
             percent,
             stage: stage.into(),
             note: None,
+            blocked: None,
         };
         let first = initial_progress(&report(40, "Build"), 1000);
         let second =
