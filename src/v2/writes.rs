@@ -389,28 +389,40 @@ pub(super) fn check_new_alarm(
     Ok(())
 }
 
-/// `next_update_due_at_ms` is sent only to a Server that advertises
-/// `progress_reminders`; an older Server refuses unknown body members.
-pub(super) fn check_next_update_due(
+/// Explicit Progress options need their corresponding Server capabilities.
+pub(super) fn check_progress_capabilities(
     client: &AgentClient,
     operation: &str,
     key: Uuid,
     body: &Value,
 ) -> Result<(), WriteFailure> {
-    if body.get("next_update_due_at_ms").is_none() {
+    let due = body.get("next_update_due_at_ms").is_some();
+    let blocked = has_blocked_progress(&body["message"]);
+    if !due && !blocked {
         return Ok(());
     }
     let capabilities = client
         .capabilities()
         .map_err(|error| WriteFailure::local(error.to_string()))?;
-    if capabilities["features"]["progress_reminders"] != true {
+    if due && capabilities["features"]["progress_reminders"] != true {
         return Err(unsupported(
             operation,
             key,
             "The Server does not advertise Progress reminders (--next-update-due).",
         ));
     }
+    if blocked && capabilities["features"]["progress_blocked"] != true {
+        return Err(unsupported(
+            operation,
+            key,
+            "The Server does not advertise blocked Progress (--blocked).",
+        ));
+    }
     Ok(())
+}
+
+fn has_blocked_progress(message: &Value) -> bool {
+    message["progress"].get("blocked").is_some()
 }
 
 pub(super) fn operation_key(op_id: Option<Uuid>) -> Result<Uuid, WriteFailure> {
@@ -624,13 +636,19 @@ fn deliver_operation(
         .prepared_send
         .as_ref()
         .is_some_and(|send| send.request.get("next_update_due_at_ms").is_some());
+    let blocked = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| has_blocked_progress(&send.request["message"]))
+        || has_blocked_progress(&operation.request["message"]);
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm || next_update_due {
+    if group_scope || shared_send || alarm || next_update_due || blocked {
         let supported = |features: &Value| {
             (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
                 && (!next_update_due || features["features"]["progress_reminders"] == true)
+                && (!blocked || features["features"]["progress_blocked"] == true)
         };
         match client.capabilities() {
             Ok(features) if supported(&features) => {}
@@ -641,6 +659,9 @@ fn deliver_operation(
                             && features["features"]["progress_reminders"] != true =>
                     {
                         "The Server no longer advertises Progress reminders.".to_owned()
+                    }
+                    Ok(features) if blocked && features["features"]["progress_blocked"] != true => {
+                        "The Server no longer advertises blocked Progress.".to_owned()
                     }
                     Ok(_) if alarm => {
                         "The Server no longer advertises the requested capabilities for this Alarm."

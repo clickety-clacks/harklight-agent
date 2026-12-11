@@ -192,6 +192,10 @@
               },
               "note": {
                 "type": "string"
+              },
+              "blocked": {
+                "type": "string",
+                "description": "Why work is blocked. You can also set next_update_due."
               }
             }
           },
@@ -314,9 +318,13 @@
           "note": {
             "type": "string"
           },
+          "blocked": {
+            "type": "string",
+            "description": "Why this update is blocked. Omit it to resume ordinary Progress. You can also set next_update_due."
+          },
           "op_id": {
             "type": "string",
-            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+            "description": "Operation ID (UUIDv4). Omit it to generate one. If the outcome is uncertain, in Hosted MCP repeat the identical call with the same op_id. When using Harklight Agent, run harklight-agent retry --op-id with this ID using the same Agent account and state."
           },
           "next_update_due": {
             "type": "string",

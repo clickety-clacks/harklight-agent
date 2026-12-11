@@ -203,6 +203,13 @@ enum Command {
         progress_note: Option<String>,
         #[arg(
             long,
+            value_name = "REASON",
+            requires = "progress",
+            help = "Mark this Progress bar blocked and show the reason; can be used with --next-update-due"
+        )]
+        blocked: Option<String>,
+        #[arg(
+            long,
             value_name = "WHEN",
             requires = "progress",
             value_parser = next_update_due,
@@ -230,7 +237,7 @@ enum Command {
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
             "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
-            "answer_ui_file", "progress", "progress_stage", "progress_note", "next_update_due",
+            "answer_ui_file", "progress", "progress_stage", "progress_note", "blocked", "next_update_due",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
             "choice_groups_json"
         ])]
@@ -257,6 +264,12 @@ enum Command {
         stage: String,
         #[arg(long, value_name = "TEXT")]
         note: Option<String>,
+        #[arg(
+            long,
+            value_name = "REASON",
+            help = "Mark this Progress bar blocked and show the reason; can be used with --next-update-due"
+        )]
+        blocked: Option<String>,
         #[arg(
             long,
             value_name = "WHEN",
@@ -1776,6 +1789,7 @@ fn run_device_write(cli: &Cli) {
             progress,
             progress_stage,
             progress_note,
+            blocked,
             next_update_due,
             prepare,
             op_id,
@@ -1792,6 +1806,7 @@ fn run_device_write(cli: &Cli) {
                     percent,
                     stage: stage.clone(),
                     note: progress_note.clone(),
+                    blocked: blocked.clone(),
                 });
             let fields = MessageFieldOptions {
                 message_type: message_type.clone(),
@@ -1977,6 +1992,7 @@ fn run_device_write(cli: &Cli) {
             percent,
             stage,
             note,
+            blocked,
             next_update_due,
             op_id,
         } => mutations::progress(
@@ -1988,6 +2004,7 @@ fn run_device_write(cli: &Cli) {
                 percent: *percent,
                 stage: stage.clone(),
                 note: note.clone(),
+                blocked: blocked.clone(),
             },
             next_update_due.as_deref(),
             *op_id,
