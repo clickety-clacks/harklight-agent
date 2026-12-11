@@ -3,7 +3,10 @@ import json
 
 from . import DoesNotApply, Journey
 from .ag10_mcp import Session
-from .ag13_progress_reminders import DAY_MS, HOUR_MS, now_ms, rfc3339, sent_message, send_progress
+from .ag13_progress_reminders import (
+    DAY_MS, FLOOR_MS, HOUR_MS, SPACING_MS, next_reminder, now_ms, rfc3339,
+    sent_message, send_progress, start,
+)
 
 
 def planned_progress(j):
@@ -70,5 +73,39 @@ def planned_progress(j):
             "ordinary Progress omits the plan")
 
 
+def combined_progress(j):
+    name, agent = start(j, "combined-progress",
+                        "--env", f"ATTENTION_SERVER_TEST_PROGRESS_REMINDER_MS={FLOOR_MS},{SPACING_MS}")
+    features = agent.ok("capabilities").get("features") or {}
+    if not all(features.get(key) is True for key in ("progress_plan", "progress_blocked")):
+        raise DoesNotApply("Server does not advertise both planned and blocked Progress")
+    person = j.device(server=name)
+    due = (now_ms() - HOUR_MS) // 1000 * 1000
+    sent = send_progress(j, agent, "--progress-note", "Index ready", "--blocked", "Waiting for data",
+                         "--progress-plan-json", '{"steps":["Build","Verify"],"current_step":"Build"}',
+                         "--next-update-due", rfc3339(due))
+    item, session = sent["item_id"], sent["session_handle"]
+    original = sent_message(agent, item)
+    advisory = next_reminder(j, agent, item, session, 1)
+
+    agent.ok("progress", "--session", session, "--request", item,
+             "--progress-plan-json", '{"current_step":"Verify"}')
+    updated = sent_message(agent, item)
+    current = updated["message"]["progress"]
+    rendered = j.item(person, item)["message"]["progress"]
+    j.equal(rendered, current, "person and agent see the same planned and blocked Progress")
+    j.equal(current["plan"], {"steps": ["Build", "Verify"], "current_step": "Verify"},
+            "the current step changes independently")
+    for field in ("percent", "stage", "note", "segments", "blocked"):
+        j.equal(current[field], original["message"]["progress"][field], f"the edit preserves {field}")
+    for field in ("next_update_due_at_ms", "progress_updated_at_ms"):
+        j.equal(updated[field], original[field], f"the edit preserves {field}")
+    j.check(any(a["advisory_id"] == advisory["advisory_id"] and not a.get("moot")
+                for a in updated["advisories"]),
+            "the edit keeps the existing overdue reminder active")
+
+
 JOURNEYS = [Journey("AG-13d Independent edits to Progress plan and current step",
-                    ["fyi-progress"], planned_progress)]
+                    ["fyi-progress"], planned_progress),
+            Journey("AG-13e Planned and blocked Progress share the same reminder cycle",
+                    ["fyi-progress"], combined_progress)]
