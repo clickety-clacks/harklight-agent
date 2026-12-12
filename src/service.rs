@@ -1,3 +1,4 @@
+mod claude_channel;
 mod pi;
 
 pub(crate) use pi::available_profile as pi_profile;
@@ -134,6 +135,8 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
             home: None,
             cwd: None,
         }
+    } else if cli.account.as_deref() == Some("claude-code") {
+        claude_channel::send_target()?
     } else if expects_pi(cli) {
         pi::send_target()?
     } else {
@@ -410,6 +413,9 @@ fn deliver_and_confirm(
     delivery: &WakeDelivery,
 ) -> Result<bool> {
     let mut journal = journal(connection)?;
+    if delivery.target.kind == "claude-channel" {
+        return claude_channel::offer(&journal, &connection.device_id, delivery);
+    }
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
