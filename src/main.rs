@@ -20,6 +20,7 @@ mod hosted_setup;
 mod selection;
 mod service;
 mod setup;
+mod skill;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -57,6 +58,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Print the complete Harklight skill for a harness without enrolment or setup.
+    Skill {
+        /// Choose which harness's Markdown skill to print.
+        #[arg(long)]
+        harness: skill::Harness,
+    },
     /// Manage the computer's Harklight reply service.
     Service {
         #[command(subcommand)]
@@ -65,8 +72,9 @@ enum Command {
     /// Connect this computer to Harklight or refresh an existing setup.
     ///
     /// With no arguments on a connected computer, setup shows the connection
-    /// and refreshes the Harklight skill it installed. After an upgrade, the
-    /// first harklight-agent command refreshes that skill the same way.
+    /// and refreshes its installed Harklight skills for Codex, Claude Code, Pi
+    /// and Antigravity. After an upgrade, normal commands refresh them the
+    /// same way. Use `skill --harness` to export a bundled variant.
     Setup {
         /// A Server web address, or a join link or invitation file for older Servers.
         #[arg(value_name = "SERVER", hide = true)]
@@ -1011,6 +1019,10 @@ impl From<ResultStatus> for &'static str {
 fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    if let Command::Skill { harness } = cli.command {
+        print!("{}", skill::text(harness, false));
+        return;
+    }
     // A program that runs this Agent with its own identity or state directory
     // (Tightbeam, for example) brings its own copy; that copy must leave the
     // person's skills and their skill-version record alone.

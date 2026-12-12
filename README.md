@@ -190,6 +190,10 @@ also removes itself when the last connection goes away. Use `codex resume
 
 ## Tightbeam
 
+Export the standard Tightbeam skill with
+`harklight-agent skill --harness tightbeam`. It prints the complete Markdown
+file to stdout without enrolling a connection or starting setup.
+
 When a Tightbeam integration sets `TIGHTBEAM_HARKLIGHT_SESSION` to the
 originating session key, a send with `--session new` or an existing Harklight
 session handle records that route automatically. Use the selected Agent account
@@ -302,6 +306,22 @@ Or download the archive for your platform and
 [latest release](https://github.com/clickety-clacks/harklight-agent/releases/latest),
 verify the checksum and put the `harklight-agent` binary on your `PATH`.
 
+### Bundled skills
+
+Setup installs the matching guide for each harness it finds. The guides share
+the same Harklight commands and describe how their harness receives replies.
+
+| Harness | Skill path |
+| --- | --- |
+| Codex | `~/.agents/skills/harklight/SKILL.md` |
+| Claude Code | `~/.claude/skills/harklight/SKILL.md` |
+| Pi | `skills/harklight/SKILL.md` in the Pi profile, by default `~/.pi/agent` |
+| Antigravity | `~/.gemini/config/skills/harklight/SKILL.md` |
+| Tightbeam | Export with `harklight-agent skill --harness tightbeam` for Tightbeam's managed skill bundle |
+
+Use `harklight-agent skill --help` for the available exports. Each guide
+documents the existing session-scoped `read` and `listen` JSON interfaces.
+
 ### Upgrading while agents are running
 
 Homebrew upgrades safely while `harklight-agent` processes are running. With a downloaded
@@ -318,11 +338,8 @@ new binary over the installed file: Linux refuses while it is running, and on ma
 overwriting a running signed binary in place is unsafe. Identities, journals and
 `HARKLIGHT_*` settings carry over unchanged.
 
-Upgrades refresh the installed skill automatically, whichever way you installed the
-new version. The first time a newer version runs any command, it refreshes the Harklight
-skill that setup installed for Claude Code and Codex
-(`~/.claude/skills/harklight/SKILL.md` and `~/.agents/skills/harklight/SKILL.md`), as
-`harklight-agent setup` does. It leaves a skill that setup did not install, and every
+On the first normal command after an upgrade, the new Agent refreshes the
+skills setup installed. It leaves a skill that setup did not install, and every
 other skill, exactly as it is, and it does not add a skill that isn't there. The
 refresh prints nothing when it works. If it can't write the skill, the command still
 runs, prints why on stderr, and the next command tries again. To refresh by hand, run

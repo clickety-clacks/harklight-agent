@@ -44,7 +44,7 @@ has every command the journey ran and what it printed.
 | Journey | Covers |
 |---|---|
 | AG-01 | setup, enrolment, owner approval and decline, named accounts, capabilities |
-| AG-01b | after an upgrade from an older Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT`), the first command refreshes the skill setup installed and leaves the person's own skills unchanged; a failed refresh does not stop the command; an older copy leaves a newer copy's skill alone |
+| AG-01b | setup installs the right harness guides, Tightbeam exports its complete guide offline, and an upgrade (set `HARKLIGHT_E2E_PREVIOUS_AGENT`) refreshes earlier setup-owned skills including a known unmarked copy. User-owned skills stay intact, a failed refresh can retry, and an older Agent leaves a newer copy's skill in place |
 | AG-02 | every kind of message and option; get, list, entries, search, paging |
 | AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
 | AG-04 | the person's inbox and answers, Acknowledge (and its earlier name `seen`), dismiss; the agent's wake, result and receipt |

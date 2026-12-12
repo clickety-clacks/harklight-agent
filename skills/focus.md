@@ -1,0 +1,12 @@
+## What the person is looking at
+
+Use `harklight-agent focus` when you need to know which Harklight screen or
+message the person's devices last reported. Use `harklight-agent focus --follow`
+for a JSON line whenever that focus changes.
+
+When the person asks to see a message, run
+`harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
+To Show in a signed-in browser session, pass its exact `device_id` from
+`harklight-agent focus` as `--device-id <id>`. For native devices, use
+`--device-id <id>` or `--device <name>`, or omit the selector to use the most
+recently active native device. The MCP tools are `focus` and `show`.
