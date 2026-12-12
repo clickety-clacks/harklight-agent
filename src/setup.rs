@@ -686,9 +686,18 @@ fn setup_replies(cli: &Cli, json: bool) -> bool {
     if !super::service::expects_codex(cli) {
         return true;
     }
-    if let Err(error) = super::service::codex_program() {
-        eprintln!("Automatic replies are unavailable: {error}.");
-        return false;
+    let program = match super::service::codex_program() {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!(
+                "Automatic replies are unavailable: {error}. {}",
+                super::service::read_hint(cli)
+            );
+            return false;
+        }
+    };
+    if !json {
+        println!("Codex executable: {}", program.display());
     }
     if !started {
         eprintln!("Automatic replies are unavailable.");
@@ -697,7 +706,10 @@ fn setup_replies(cli: &Cli, json: bool) -> bool {
     let client =
         AgentClient::new(device_identity(cli)).unwrap_or_else(|error| fail(error.to_string(), 1));
     if let Err(error) = feed::check_observation(&client) {
-        eprintln!("Automatic replies are unavailable: {error}");
+        eprintln!(
+            "Automatic replies are unavailable: {error}. {}",
+            super::service::read_hint(cli)
+        );
         return false;
     }
     if !json {

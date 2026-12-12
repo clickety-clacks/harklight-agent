@@ -68,6 +68,28 @@ pub(crate) fn codex_program() -> Result<PathBuf> {
     find_program("codex").ok_or_else(|| "codex is not on PATH".into())
 }
 
+fn account_option(cli: &Cli) -> String {
+    cli.account
+        .as_deref()
+        .map(|name| format!(" --account {}", account::shell_word(name)))
+        .unwrap_or_default()
+}
+
+pub(crate) fn read_hint(cli: &Cli) -> String {
+    format!(
+        "Meanwhile, use `harklight-agent{} read --session <session>` to read replies.",
+        account_option(cli)
+    )
+}
+
+fn setup_retry_hint(cli: &Cli) -> String {
+    format!(
+        "Run `harklight-agent{} setup` again to retry. {}",
+        account_option(cli),
+        read_hint(cli)
+    )
+}
+
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
     if !eligible(cli) {
         return None;
@@ -171,6 +193,9 @@ pub(crate) fn setup(cli: &Cli) -> bool {
         Ok(()) => true,
         Err(error) => {
             eprintln!("Could not start the Harklight reply service: {error}");
+            if expects_codex(cli) {
+                eprintln!("{}", setup_retry_hint(cli));
+            }
             false
         }
     }
@@ -195,9 +220,15 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
 fn status(base: &Path, cli: &Cli) -> Result<()> {
     let checked_codex = expects_codex(cli);
     if checked_codex {
-        codex_program()?;
+        let program = codex_program().map_err(|error| {
+            format!(
+                "Automatic replies are unavailable: {error}. {}",
+                read_hint(cli)
+            )
+        })?;
+        println!("Codex executable: {}", program.display());
     }
-    platform::status()?;
+    platform::status().map_err(|error| format!("{error}. {}", setup_retry_hint(cli)))?;
     let mut connections = list_connections(base)?;
     if let Some(account) = cli.account.as_deref() {
         connections.retain(|name, _| name == account);
@@ -207,13 +238,15 @@ fn status(base: &Path, cli: &Cli) -> Result<()> {
     }
     let mut all_ready = true;
     for (name, connection) in connections {
-        if name == "codex"
-            && !checked_codex
-            && let Err(error) = codex_program()
-        {
-            all_ready = false;
-            eprintln!("{name}: automatic replies are unavailable: {error}.");
-            continue;
+        if name == "codex" && !checked_codex {
+            match codex_program() {
+                Ok(program) => println!("Codex executable: {}", program.display()),
+                Err(error) => {
+                    all_ready = false;
+                    eprintln!("{name}: automatic replies are unavailable: {error}.");
+                    continue;
+                }
+            }
         }
         match client(&connection).and_then(|client| Ok(feed::check_observation(&client)?)) {
             Ok(()) => println!("{name}: Server supports automatic replies."),
@@ -224,7 +257,7 @@ fn status(base: &Path, cli: &Cli) -> Result<()> {
         }
     }
     if !all_ready {
-        return Err("Replies can still be read with harklight-agent read --session.".into());
+        return Err(read_hint(cli).into());
     }
     Ok(())
 }

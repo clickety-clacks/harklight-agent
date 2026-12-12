@@ -110,8 +110,10 @@ sys.exit(int(thread == "{broken}"))
     codex = enroll_as("codex", main)
     failed_setup = codex.with_env(FAIL_HARKLIGHT_SERVICE="1").run("setup")
     j.check("Automatic replies are unavailable." in failed_setup.err
+            and "harklight-agent --account codex setup" in failed_setup.err
+            and "harklight-agent --account codex read --session <session>" in failed_setup.err
             and "Harklight reply service started." not in failed_setup.out,
-            "setup reports a service install failure without claiming replies work")
+            "setup explains how to retry an install and catch up on replies")
     without_codex = codex.with_env(PATH=f"{bin_dir}:/usr/bin:/bin")
     stub_codex = bin_dir / "codex"
     saved_codex = bin_dir / "codex-fixture"
@@ -138,6 +140,8 @@ sys.exit(int(thread == "{broken}"))
     j.equal(service_status.code, 0, "status confirms the service and the selected Server")
     j.check("codex: Server supports automatic replies." in service_status.out,
             "status reports the selected account")
+    j.check(f"Codex executable: {stub_codex}" in service_status.out,
+            "status reports the Codex executable found on PATH")
     j.check(unit.is_file() and f"restart {unit.name}" in commands.read_text(),
             "setup installs the user unit and starts the service")
     sender = j.sender()
