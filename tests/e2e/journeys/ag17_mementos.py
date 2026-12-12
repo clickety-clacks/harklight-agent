@@ -76,9 +76,16 @@ def run(j):
     agent.ok("progress", "--session", session, "--request", progress["item_id"], "--memento", "metadata-only")
     j.equal(visible_item(), person_before, "metadata-only Progress leaves the person item unchanged")
     j.equal(read(progress["item_id"])["revision"], agent_revision + 1, "agent revision advances independently")
+    agent.ok("progress", "--session", session, "--request", progress["item_id"], "--memento", "metadata-only")
+    j.equal(visible_item(), person_before, "identical mementos stay invisible to the person")
+
     agent.ok("revise", "--item-id", progress["item_id"],
              "--base-revision", str(read(progress["item_id"])["revision"]), "--clear-mementos")
     j.equal(visible_item(), person_before, "metadata-only revise clear leaves the person item unchanged")
+    agent.ok("revise", "--item-id", progress["item_id"],
+             "--base-revision", str(read(progress["item_id"])["revision"]), "--clear-mementos")
+    j.equal(visible_item(), person_before, "clearing already-empty mementos stays invisible to the person")
+
 
     # The two-phase send used by integrations freezes mementos before execution.
     key = str(uuid.uuid4())
