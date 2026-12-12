@@ -39,6 +39,10 @@ struct Saved {
     state: String,
     #[serde(default)]
     request_generation: Option<Value>,
+    /// The CA given with --ca-file when the attempt started, so a resumed
+    /// setup reaches the same Server without it.
+    #[serde(default)]
+    ca_pem: Option<String>,
 }
 
 pub struct HostedAttempt {
@@ -63,7 +67,7 @@ impl HostedAttempt {
             )
         })?;
         let path = directory.join(ATTEMPT_FILE);
-        let saved = if path.exists() {
+        let mut saved = if path.exists() {
             ensure_private_directory(directory)?;
             ensure_private_file(&path)?;
             let bytes = fs::read(&path).map_err(|e| {
@@ -94,6 +98,7 @@ impl HostedAttempt {
                 approval_url: None,
                 state: "pending".into(),
                 request_generation: None,
+                ca_pem: None,
             };
             create_identity_directory(directory)?;
             write_json_private(directory, ATTEMPT_FILE, &saved)?;
@@ -105,13 +110,27 @@ impl HostedAttempt {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(None);
         // This is an explicit caller override for isolated/custom origins.
-        // The CLI must never pass an inherited self-hosted CA here.
-        if let Some(path) = ca_file {
-            let bytes = fs::read(path)
-                .map_err(|e| EnrollmentError::local(format!("cannot read the CA file: {e}")))?;
-            let certificate = Certificate::from_pem(&bytes)
+        // The CLI must never pass an inherited self-hosted CA here. Without
+        // one, a resumed attempt uses the CA it started with.
+        let ca_pem = match ca_file {
+            Some(path) => {
+                let bytes = fs::read(path)
+                    .map_err(|e| EnrollmentError::local(format!("cannot read the CA file: {e}")))?;
+                Some(
+                    String::from_utf8(bytes)
+                        .map_err(|_| EnrollmentError::local("invalid CA file: not PEM text"))?,
+                )
+            }
+            None => saved.ca_pem.clone(),
+        };
+        if let Some(pem) = &ca_pem {
+            let certificate = Certificate::from_pem(pem.as_bytes())
                 .map_err(|e| EnrollmentError::local(format!("invalid CA file: {e}")))?;
             builder = builder.add_root_certificate(certificate);
+        }
+        if ca_pem != saved.ca_pem {
+            saved.ca_pem = ca_pem;
+            write_json_private(directory, ATTEMPT_FILE, &saved)?;
         }
         let client = builder.build().map_err(|e| {
             EnrollmentError::local(format!("could not configure the connection: {e}"))
