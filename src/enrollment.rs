@@ -242,8 +242,8 @@ pub fn start(
     label: Option<&str>,
     device_port: Option<u16>,
 ) -> Result<(), EnrollmentError> {
-    let label = required(label, "--label")?;
     let context = make_context(identity_dir, ca_file, connect, tls_name, port)?;
+    let label = &crate::connection_name::choose(label, true);
     let device_port = device_port
         .filter(|port| *port != 0)
         .ok_or_else(|| EnrollmentError::local("provide --device-port for the enrolled API"))?;
@@ -292,11 +292,11 @@ pub fn retry(
     if let Some(saved) = invitation::saved(identity_dir)? {
         return saved.finish(true);
     }
-    let label = required(label, "--label")?;
     let context = make_context(identity_dir, ca_file, connect, tls_name, port)?;
     verify_existing_server(&context)?;
     resolve_before_mutation(&context.endpoint)?;
     let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
+    let label = &crate::connection_name::choose(label, true);
     retry_with(&context.identity_dir, label, &transport, &context.endpoint)
 }
 

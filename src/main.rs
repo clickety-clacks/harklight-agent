@@ -60,12 +60,7 @@ enum Command {
         /// Full Harklight join link, or a file containing the link or invitation JSON.
         invitation: Option<std::ffi::OsString>,
         /// Connect through Hosted browser sign-in instead of an invitation.
-        #[arg(
-            long,
-            value_name = "HTTPS_ORIGIN",
-            conflicts_with = "invitation",
-            requires = "label"
-        )]
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with = "invitation")]
         hosted: Option<String>,
         /// Open a local browser or only print the approval link.
         #[arg(long, value_enum, requires = "hosted")]
@@ -73,8 +68,9 @@ enum Command {
         /// Emit flushed Agent JSON events for Hosted setup.
         #[arg(long, requires = "hosted")]
         json: bool,
-        /// Name shown for this computer in Connections (defaults to its host name).
-        /// Recommended: choose a name you will recognise there.
+        /// Name shown for this connection in Connections. Without it, setup
+        /// asks on a terminal, defaulting to the app and computer, such as
+        /// "Claude Code on studio-mac".
         #[arg(long)]
         label: Option<String>,
         /// What this account is for, shown to agents by `harklight-agent accounts`.
@@ -1016,7 +1012,7 @@ fn main() {
             hosted_setup::run(
                 &mut cli,
                 &origin,
-                label.as_deref().expect("required Hosted label"),
+                label.as_deref(),
                 purpose.as_deref(),
                 browser.unwrap_or(hosted_setup::Browser::Auto),
                 json,

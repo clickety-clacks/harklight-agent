@@ -16,15 +16,19 @@ brew install clickety-clacks/tap/harklight-agent
 
 Each agent app on a computer gets its own connection, covering all of that app's agents,
 so you can see which app sent a message and remove one without touching the others.
-Run the line for your app, with its own invitation, replacing `<computer>` with a name
-you'll recognise:
+Run the line for your app, with its own invitation:
 
 ```sh
-harklight-agent setup --account claude-code --label 'Claude Code on <computer>' 'harklight://join#…'
-harklight-agent setup --account codex --label 'Codex on <computer>' 'harklight://join#…'
+harklight-agent setup --account claude-code 'harklight://join#…'
+harklight-agent setup --account codex 'harklight://join#…'
 ```
 
-`--label` fills in the name shown when you approve. That app's agents then pass its
+Setup names the connection for the app and this computer, such as "Claude Code on
+studio-mac" (or just the computer's name when it can't tell the app), and shows that name
+when you approve. In a terminal it asks "Name this connection [default]:"; press Return to
+keep the default. Without a terminal it uses the default and says how to rename it. Add
+`--label "Connection name"` to choose the name yourself; you can also rename it later on the
+Connections page. That app's agents then pass its
 account on every command: `harklight-agent --account claude-code <command>` for Claude
 Code, `harklight-agent --account codex <command>` for Codex.
 
@@ -41,7 +45,7 @@ Once connected, the same command shows the Server, account and device and refres
 installed skill. Run setup yourself when you want to install or refresh the
 skill. After an upgrade, the first `harklight-agent` command refreshes the skill
 setup installed (see [Upgrading](#upgrading-while-agents-are-running)). Setup also accepts an invitation file and an optional
-`--label "Connection name"`, which prefills the name shown when you approve.
+`--label "Connection name"`, which sets the name shown when you approve (see above for the default).
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
@@ -211,7 +215,7 @@ self-hosted Server or Hosted, and needs no new process on the Server. Give each 
 app its own connection first, for example for Claude Desktop:
 
 ```sh
-harklight-agent setup --account claude-desktop --label 'Claude Desktop on <computer>' 'harklight://join#…'
+harklight-agent setup --account claude-desktop --label 'Claude Desktop on studio-mac' 'harklight://join#…'
 ```
 
 The app's entry names that account; its messages show that connection's name.

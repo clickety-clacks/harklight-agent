@@ -108,6 +108,13 @@ impl HostedAttempt {
         })
     }
 
+    /// The label of the attempt saved in `directory`, if there is one.
+    pub fn saved_label(directory: &Path) -> Option<String> {
+        let saved: Saved =
+            serde_json::from_slice(&fs::read(directory.join(ATTEMPT_FILE)).ok()?).ok()?;
+        Some(saved.label)
+    }
+
     pub fn is_saved(directory: &Path) -> bool {
         directory.join(ATTEMPT_FILE).is_file()
     }

@@ -3355,7 +3355,7 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("setup --account claude-code --label 'Claude Code on <computer>'"),
+        stdout.contains("setup --account claude-code '<invitation link>'"),
         "{stdout}"
     );
     assert!(!stdout.contains("Account name:"), "{stdout}");
@@ -3535,7 +3535,7 @@ fn commands_with_only_named_accounts_say_how_to_choose_one() {
     let setup = home_cli(&fixture.0).arg("setup").output().unwrap();
     assert!(setup.status.success(), "{setup:?}");
     let guidance = String::from_utf8(setup.stdout).unwrap();
-    assert!(guidance.contains("setup --account claude-code --label"));
+    assert!(guidance.contains("setup --account claude-code '<invitation link>'"));
     assert!(!guidance.contains("This computer is not connected"));
 
     let output = home_cli(&fixture.0).arg("messages").output().unwrap();

@@ -2,6 +2,7 @@ pub mod account;
 pub mod commands;
 pub mod config;
 pub mod connect;
+pub mod connection_name;
 pub mod enrollment;
 pub mod files;
 pub mod journal;

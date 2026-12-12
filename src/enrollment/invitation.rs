@@ -41,7 +41,8 @@ pub fn start_invitation(
     label: Option<&str>,
 ) -> Result<(), EnrollmentError> {
     let input = read_invitation(path)?;
-    print_invitation_outcome(&start_with_input(identity_dir, &input, label)?)
+    let label = crate::connection_name::choose(label, true);
+    print_invitation_outcome(&start_with_input(identity_dir, &input, Some(&label))?)
 }
 
 pub fn start_setup(
