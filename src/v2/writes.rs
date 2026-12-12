@@ -663,10 +663,10 @@ fn deliver_operation(
     let mementos = operation
         .prepared_send
         .as_ref()
-        .is_some_and(|send| send.request.get("mementos").is_some())
+        .is_some_and(|send| send.request["message"].get("mementos").is_some())
         || wire_body
             .as_ref()
-            .is_some_and(|body| body.get("mementos").is_some());
+            .is_some_and(|body| body["message"].get("mementos").is_some());
     let client = client.clone().without_shared();
     if group_scope
         || shared_send
@@ -1879,7 +1879,7 @@ mod tests {
 
 /// An older Server silently drops this optional member; use its capability signal.
 pub fn check_mementos(client: &AgentClient, body: &Value) -> Result<(), WriteFailure> {
-    if body.get("mementos").is_some() {
+    if body["message"].get("mementos").is_some() {
         let capabilities = client
             .capabilities()
             .map_err(|error| WriteFailure::local(error.to_string()))?;

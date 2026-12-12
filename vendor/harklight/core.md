@@ -290,6 +290,9 @@ Feed connections are independent on the server: several readers may follow the
 same scope. Readers that share one identity directory share its saved cursor
 for that scope.
 
+If the Server refuses a request or closes a feed with a message, show the
+message as supplied. It can explain what the account owner needs to do.
+
 Revocation and account pause stop the command with a definite diagnostic. A
 `500 internal_error` batch or an SSE close with reason `internal_error` stops
 it at its last completed position and prints "live updates paused" with the

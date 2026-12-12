@@ -203,7 +203,7 @@ pub fn revise(
         body["message"] = message;
     }
     if let Some(mementos) = revision.mementos {
-        body["mementos"] = json!(mementos);
+        body["message"]["mementos"] = json!(mementos);
     }
     if let Some(plan) = revision.progress_plan {
         body["progress_plan"] = plan.clone();
@@ -379,7 +379,8 @@ pub fn progress(
     let message = report
         .map(|report| progress_content(&item["message"], report, now))
         .transpose()
-        .map_err(|error| WriteFailure::local_refusal(error.message))?;
+        .map_err(|error| WriteFailure::local_refusal(error.message))?
+        .or_else(|| mementos.map(|_| item["message"].clone()));
     let next_update_due_at_ms = next_update_due
         .map(|when| parse_next_update_due(when, now))
         .transpose()

@@ -201,6 +201,12 @@ pub fn send(
             .map_err(WriteFailure::local_refusal)?
             .into();
     }
+    if let Some(mementos) = body
+        .as_object_mut()
+        .and_then(|body| body.remove("mementos"))
+    {
+        body["message"]["mementos"] = mementos;
+    }
     writes::check_mementos(client, &body)?;
     writes::check_choice_groups(client, "send", key, &body["message"])?;
     writes::check_new_alarm(

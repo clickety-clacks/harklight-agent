@@ -94,7 +94,7 @@
           },
           "choices": {
             "type": "array",
-            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "description": "Answer choices: labels (choice-1, choice-2, \u2026), or named {id, label} objects (--choices-json).",
             "items": {
               "anyOf": [
                 {
@@ -161,7 +161,7 @@
           },
           "choice_styles": {
             "type": "object",
-            "description": "Choice label → primary, secondary or destructive.",
+            "description": "Choice label \u2192 primary, secondary or destructive.",
             "additionalProperties": {
               "enum": [
                 "primary",
@@ -305,6 +305,13 @@
             "type": "string",
             "minLength": 1,
             "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
+          },
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do."
           }
         },
         "required": [
@@ -372,6 +379,13 @@
             "type": "string",
             "minLength": 1,
             "description": "When to send the next Progress update (RFC 3339 or a duration such as 45m, 6h, 2d). A report with no deadline uses the one-day default. A plan-only edit with no deadline keeps the current deadline and reminder cycle."
+          },
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do."
           }
         },
         "required": [
@@ -380,14 +394,27 @@
         ],
         "anyOf": [
           {
-            "required": ["percent", "stage"]
+            "required": [
+              "percent",
+              "stage"
+            ]
           },
           {
-            "required": ["progress_plan"],
+            "required": [
+              "progress_plan"
+            ],
             "not": {
               "anyOf": [
-                {"required": ["percent"]},
-                {"required": ["stage"]}
+                {
+                  "required": [
+                    "percent"
+                  ]
+                },
+                {
+                  "required": [
+                    "stage"
+                  ]
+                }
               ]
             }
           }
@@ -667,7 +694,7 @@
           },
           "choices": {
             "type": "array",
-            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "description": "Answer choices: labels (choice-1, choice-2, \u2026), or named {id, label} objects (--choices-json).",
             "items": {
               "anyOf": [
                 {
@@ -734,7 +761,7 @@
           },
           "choice_styles": {
             "type": "object",
-            "description": "Choice label → primary, secondary or destructive.",
+            "description": "Choice label \u2192 primary, secondary or destructive.",
             "additionalProperties": {
               "enum": [
                 "primary",
@@ -802,6 +829,13 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do. Replaces when present; omitted keeps the current array; [] clears."
           }
         },
         "required": [
@@ -1259,6 +1293,10 @@
           "page": {
             "type": "string",
             "minLength": 1
+          },
+          "memento": {
+            "type": "string",
+            "description": "Exact, case-sensitive match against any current memento. A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do."
           }
         },
         "required": []
