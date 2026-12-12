@@ -43,6 +43,9 @@ def run(j):
     loginctl = bin_dir / "loginctl"
     loginctl.write_text("#!/bin/sh\nprintf 'yes\\n'\n")
     loginctl.chmod(0o700)
+    scope = bin_dir / "systemd-run"
+    scope.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+    scope.chmod(0o700)
     codex = bin_dir / "codex"
     codex.write_text("""#!/usr/bin/env python3
 import os

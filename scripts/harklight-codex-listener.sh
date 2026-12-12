@@ -121,6 +121,11 @@ remove_listener() {
 watch_session() {
     local session=$1 watch="$watches/$1" child= code thread output registration
     local result="$runtime/$session.out" errors="$runtime/$session.err"
+    local -a start_daemon=("$codex" app-server daemon start)
+    if [[ "$platform" == linux ]]; then
+        # A shared Codex daemon must outlive the listener that starts it.
+        start_daemon=(systemd-run --user --scope --quiet "${start_daemon[@]}")
+    fi
     trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :; fi; exit 0' TERM
     while registration=$(cat "$watch" 2>/dev/null); do
         "$agent" --account codex listen --next --session "$session" > "$result" 2> "$errors" &
@@ -148,7 +153,7 @@ watch_session() {
         output=$(cat "$result")
         if [[ -n "$output" ]] && IFS= read -r thread < "$watch"; then
             # queue --resume only resumes through a running shared server.
-            "$codex" app-server daemon start &
+            "${start_daemon[@]}" &
             child=$!
             code=0
             wait "$child" || code=$?
