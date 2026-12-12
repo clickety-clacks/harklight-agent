@@ -64,6 +64,12 @@ impl Fixture {
                 serde_json::from_slice(&fs::read(s.directory.join("hosted-connect.json")).unwrap())
                     .unwrap();
             assert!(!saved["private_key"].as_str().unwrap().is_empty());
+            if request.line.contains("/start ") && s.outcome == "no_agent_connect" {
+                s.starts += 1;
+                return Some(FixtureResponse {status:"404 Not Found",headers:&[],
+                    body:json!({"error":"not_found","retryable":false,"request_id":"fixture-request"}).to_string(),
+                    truncate:false});
+            }
             if request.line.contains("/start ") {
                 assert!(!s.directory.join("enrollment.json").exists());
                 assert!(saved["request_id"] == body["request_id"]);
@@ -180,7 +186,6 @@ impl Fixture {
             .arg(self.root.join("ca.pem"))
             .args([
                 "setup",
-                "--hosted",
                 origin,
                 "--label",
                 "Codex on MacBook",
@@ -362,7 +367,7 @@ fn hosted_cli_changed_intent_is_refused_without_replacing_pending_files() {
         .command_at("link", "https://other.example")
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stderr).contains("different Hosted setup intent"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("already waiting to connect to"));
     assert_eq!(output.status.code(), Some(2));
     assert!(before == fs::read(f.root.join("identity/hosted-connect.json")).unwrap());
     assert_eq!(f.state.lock().unwrap().starts, 1);
@@ -404,7 +409,7 @@ fn hosted_cli_auto_opener_failure_keeps_the_same_flushed_usable_link() {
     );
     let rows = events(&output.stdout);
     assert_eq!(fs::read_to_string(capture).unwrap(), rows[0]["url"]);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Use the printed approval link"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Use the printed link"));
     println!(
         "Opener fallback stderr sample: {}",
         String::from_utf8_lossy(&output.stderr)
@@ -519,8 +524,10 @@ fn hosted_cli_drops_inherited_ca_before_the_first_network_request() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(7));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("transport failed"));
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("read Hosted CA"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Could not reach the Harklight Server")
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("read the CA file"));
     assert!(!root.join("identity/enrollment.json").exists());
     fs::remove_dir_all(root).unwrap();
 }
@@ -672,4 +679,121 @@ fn hosted_cli_saved_approval_status_errors_never_report_success_in_human_or_json
             }
         }
     }
+}
+
+#[test]
+fn setup_on_a_server_without_web_sign_in_says_to_update_it_and_forgets_the_attempt() {
+    let f = Fixture::new("no_agent_connect");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("doesn't support connecting agents through web sign-in"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Update the Server"), "{stderr}");
+    assert!(!stderr.to_lowercase().contains("invitation"), "{stderr}");
+    assert!(!f.root.join("identity/hosted-connect.json").exists());
+    assert!(!f.root.join("identity/enrollment.json").exists());
+    assert_eq!(f.state.lock().unwrap().starts, 1);
+    // Nothing is left waiting, so setup can be run again for another Server.
+    let output = f
+        .command_at("link", "https://other.example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("already waiting"),
+        "{output:?}"
+    );
+    f.finish();
+}
+
+#[test]
+fn plain_setup_continues_a_saved_attempt_at_its_own_server() {
+    let f = Fixture::new("declined");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    // No Server address: setup continues the saved attempt, so it reads the
+    // fixture's outcome again instead of starting another one elsewhere.
+    let mut command = f.base_command();
+    command
+        .arg("--identity-dir")
+        .arg(f.root.join("identity"))
+        .arg("--state-dir")
+        .arg(f.root.join("state"))
+        .arg("--ca-file")
+        .arg(f.root.join("ca.pem"))
+        .args(["setup", "--browser", "link", "--json"]);
+    let resumed = command.output().unwrap();
+    assert_eq!(resumed.status.code(), Some(2), "{resumed:?}");
+    let rows = events(&resumed.stdout);
+    assert_eq!(rows.last().unwrap()["state"], "declined");
+    assert_eq!(f.state.lock().unwrap().starts, 1);
+    f.finish();
+}
+
+#[test]
+fn plain_setup_with_an_account_signs_in_to_hosted() {
+    // A proxy that refuses connections stands in for the network, so the
+    // test never reaches Hosted; the failure names where setup went.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let root = std::env::temp_dir().join(format!("hosted-default-{}", Uuid::new_v4()));
+    fs::create_dir_all(root.join(".claude")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("HTTPS_PROXY", format!("http://127.0.0.1:{port}"))
+        .env_remove("HARKLIGHT_IDENTITY_DIR")
+        .env_remove("HARKLIGHT_CA_FILE")
+        .env_remove("HARKLIGHT_DEVICE_PORT")
+        .env_remove("HARKLIGHT_AGENT_STATE_DIR")
+        .env_remove("HARKLIGHT_ACCOUNT")
+        .args([
+            "--account",
+            "claude-code",
+            "setup",
+            "--label",
+            "Claude Code on test",
+            "--browser",
+            "link",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Could not reach the Harklight Server at https://app.harklight.net"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plain_setup_without_an_account_says_how_to_connect_without_invitations() {
+    let root = std::env::temp_dir().join(format!("setup-guidance-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env_remove("HARKLIGHT_IDENTITY_DIR")
+        .env_remove("HARKLIGHT_CA_FILE")
+        .env_remove("HARKLIGHT_DEVICE_PORT")
+        .env_remove("HARKLIGHT_AGENT_STATE_DIR")
+        .env_remove("HARKLIGHT_ACCOUNT")
+        .arg("setup")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("run `harklight-agent setup --account claude-code`"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("choose Connect"), "{stdout}");
+    assert!(!stdout.to_lowercase().contains("invitation"), "{stdout}");
+    fs::remove_dir_all(root).unwrap();
 }

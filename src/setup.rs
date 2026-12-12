@@ -75,7 +75,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "To connect an agent app, create a new invitation in Connections and run `harklight-agent setup --account {EXAMPLE_ACCOUNT} '<invitation link>'`. Setup names the connection for your app and this computer, and asks you to confirm the name; add `--label` to choose it yourself."
+                "To connect an agent app, run `harklight-agent setup --account {EXAMPLE_ACCOUNT}`. Setup opens a link: sign in, check the connection name and choose Connect. For a self-hosted Server, add its web address, such as `harklight-agent setup --account {EXAMPLE_ACCOUNT} https://harklight.example`. Setup names the connection for your app and this computer; add `--label` to choose the name yourself."
             );
             list_accounts(cli);
             return;
@@ -100,7 +100,7 @@ pub(super) fn run(
         if state["state"] != "approved" {
             fail(
                 format!(
-                    "This enrollment request ended ({}). Move the identity directory at {} aside, create a new invitation in Connections, and run setup again.",
+                    "This enrollment request ended ({}). Move the identity directory at {} aside and run setup again.",
                     state["state"].as_str().unwrap_or("unknown"),
                     directory.display()
                 ),
@@ -201,10 +201,10 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
             .is_none_or(|name| name == account::DEFAULT)
     {
         println!(
-            "This connection belongs to the system that uses {}. Don't use it for your own agents; give each agent app its own connection with a new invitation. For Claude Code:",
+            "This connection belongs to the system that uses {}. Don't use it for your own agents; give each agent app its own connection. For Claude Code:",
             directory.display()
         );
-        println!("  harklight-agent setup --account {EXAMPLE_ACCOUNT} '<invitation link>'");
+        println!("  harklight-agent setup --account {EXAMPLE_ACCOUNT}");
         println!("For: {}", account::purpose(directory));
         return;
     }

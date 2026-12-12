@@ -3354,10 +3354,7 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         stdout.contains("This connection belongs to the system that uses"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("setup --account claude-code '<invitation link>'"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("setup --account claude-code"), "{stdout}");
     assert!(!stdout.contains("Account name:"), "{stdout}");
     assert!(!stdout.contains("mcpServers"), "{stdout}");
     assert_eq!(device(output), "fixture");
@@ -3535,7 +3532,7 @@ fn commands_with_only_named_accounts_say_how_to_choose_one() {
     let setup = home_cli(&fixture.0).arg("setup").output().unwrap();
     assert!(setup.status.success(), "{setup:?}");
     let guidance = String::from_utf8(setup.stdout).unwrap();
-    assert!(guidance.contains("setup --account claude-code '<invitation link>'"));
+    assert!(guidance.contains("setup --account claude-code"));
     assert!(!guidance.contains("This computer is not connected"));
 
     let output = home_cli(&fixture.0).arg("messages").output().unwrap();

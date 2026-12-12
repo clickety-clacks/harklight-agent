@@ -7,8 +7,7 @@ that serves the v2 Agent API.
 
 ## Quick start
 
-Join your Harklight account in the iPhone app first. In **Connections**, create an invitation and
-choose **Copy full link**. On the computer that runs Claude Code or Codex:
+On the computer that runs Claude Code or Codex:
 
 ```sh
 brew install clickety-clacks/tap/harklight-agent
@@ -16,16 +15,31 @@ brew install clickety-clacks/tap/harklight-agent
 
 Each agent app on a computer gets its own connection, covering all of that app's agents,
 so you can see which app sent a message and remove one without touching the others.
-Run the line for your app, with its own invitation:
+Run the line for your app:
 
 ```sh
-harklight-agent setup --account claude-code 'harklight://join#…'
-harklight-agent setup --account codex 'harklight://join#…'
+harklight-agent setup --account claude-code
+harklight-agent setup --account codex
 ```
 
+Setup opens a link in your browser and prints it, so you can also open it on another
+device. Sign in to Harklight, check the connection name and choose **Connect**. Setup
+waits until you do, then finishes. Add `--browser link` to only print the link.
+
+That connects to Harklight Hosted. For a self-hosted Server, add its web address:
+
+```sh
+harklight-agent setup --account claude-code https://harklight.example
+```
+
+When the Server uses its own certificate authority, for example at
+`https://192.168.1.20:8443` on your network, add `--ca-file` with that CA certificate.
+If the Server is too old to connect agents through web sign-in, setup says so; update
+the Server and run setup again.
+
 Setup names the connection for the app and this computer, such as "Claude Code on
-studio-mac" (or just the computer's name when it can't tell the app; on a Mac that is the computer name from System Settings), and shows that name
-when you approve. In a terminal it asks "Name this connection [default]:"; press Return to
+studio-mac" (or just the computer's name when it can't tell the app; on a Mac that is the computer name from System Settings), and the sign-in page
+shows that name. In a terminal it asks "Name this connection [default]:"; press Return to
 keep the default. Without a terminal it uses the default and says how to rename it. Add
 `--label "Connection name"` to choose the name yourself; you can also rename it later on the
 Connections page. That app's agents then pass its
@@ -35,17 +49,12 @@ Code, `harklight-agent --account codex <command>` for Codex.
 If Tightbeam also runs on this computer, it has its own Harklight folders and connection.
 Don't reuse them for another app.
 
-In **Connections**, choose **Review exact request**, match the displayed code, check the
-**Connection name** and approve the connection. All of that app's agents share it;
-each agent picks its own sender name on its messages. Answer the test question on your phone to finish.
-
-If you interrupt the approval wait, run `harklight-agent --account claude-code setup` (or
-`--account codex`) to resume with the same code.
+If you interrupt the wait, run `harklight-agent --account claude-code setup` (or
+`--account codex`) to continue with the same link.
 Once connected, the same command shows the Server, account and device and refreshes the
 installed skill. Run setup yourself when you want to install or refresh the
 skill. After an upgrade, the first `harklight-agent` command refreshes the skill
-setup installed (see [Upgrading](#upgrading-while-agents-are-running)). Setup also accepts an invitation file and an optional
-`--label "Connection name"`, which sets the name shown when you approve (see above for the default).
+setup installed (see [Upgrading](#upgrading-while-agents-are-running)).
 
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
@@ -55,14 +64,10 @@ connection, such as `Claude Code`. Any non-blank text works.
 One computer can connect to any number of Harklight accounts, on self-hosted Servers
 or Hosted, side by side. Each account has its own identity and its own journal.
 
-Run `harklight-agent setup '<invitation>'` for each account. When the computer already
-has a connection, setup leaves it exactly as it is and adds the new one beside it as a
-named account. It names Hosted accounts `hosted` and others after the Server's host
-name (for example `harklight` for `harklight.example`), adding `-2`, `-3`, … when the
-name is taken or still waiting for approval of another invitation. Choose the name yourself
-with `setup --account <name> '<invitation>'`; any name that works as a single directory
-name will do. Setup never takes over an account that is already set up. The computer's
-first connection is the account named `default`.
+Run `harklight-agent setup --account <name>` for each account, adding the Server's web
+address for a self-hosted Server. Any name that works as a single directory name will
+do. Setup never takes over an account that is already set up. The computer's first
+connection is the account named `default`.
 
 Each account has a line saying what it is for, which agents read to choose an
 account. Setup fills it in from the Server (for example
@@ -215,7 +220,7 @@ self-hosted Server or Hosted, and needs no new process on the Server. Give each 
 app its own connection first, for example for Claude Desktop:
 
 ```sh
-harklight-agent setup --account claude-desktop --label 'Claude Desktop on studio-mac' 'harklight://join#…'
+harklight-agent setup --account claude-desktop --label 'Claude Desktop on studio-mac'
 ```
 
 The app's entry names that account; its messages show that connection's name.
@@ -318,10 +323,6 @@ cargo test --locked
 ```
 
 ## Enrollment
-
-To start enrollment with an invitation file without running the setup checks, use
-`harklight-agent enroll start --invitation PATH`, then `harklight-agent enroll status`.
-The file may contain the invitation JSON or the full `harklight://join#…` link.
 
 For manual enrollment, provide the public Server CA file and the Server addresses from
 your operator. Use `--identity-dir` or `HARKLIGHT_IDENTITY_DIR` to select an identity
