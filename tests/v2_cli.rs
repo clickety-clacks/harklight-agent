@@ -1608,7 +1608,7 @@ fn setup_explains_short_links_and_sends_the_connection_label() {
         .output()
         .unwrap();
     assert!(!short.status.success(), "{short:?}");
-    assert!(String::from_utf8_lossy(&short.stderr).contains("Copy full link"));
+    assert!(String::from_utf8_lossy(&short.stderr).contains("short join link"));
     let identity = fixture.0.join("identity");
     assert!(!identity.exists());
 
@@ -3302,8 +3302,7 @@ fn setup_resumes_a_waiting_account_for_the_same_invitation() {
         "{stdout}"
     );
     assert!(
-        stdout
-            .contains("The earlier request with this invitation ended (expired). Starting again."),
+        stdout.contains("The earlier request with this join link ended (expired). Starting again."),
         "{stdout}"
     );
     assert!(stdout.contains("Connected."), "{stdout}");
