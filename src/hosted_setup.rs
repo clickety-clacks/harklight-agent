@@ -28,7 +28,9 @@ fn approval(url: &str, browser: Browser, json_output: bool) {
     if json_output {
         emit(json!({"event":"approval_required","url":url}));
     } else {
-        println!("Open this link and choose Connect for this connection:\n{url}");
+        println!(
+            "Open this link, sign in, check the connection name and choose Connect:\n{url}\nWaiting for Connect… (if interrupted, run the same setup command to continue)"
+        );
         io::stdout()
             .flush()
             .unwrap_or_else(|error| fail(error.to_string(), 1));
@@ -50,11 +52,11 @@ fn approval(url: &str, browser: Browser, json_output: bool) {
         Ok(mut child) => {
             thread::spawn(move || {
                 if !child.wait().is_ok_and(|status| status.success()) {
-                    eprintln!("The browser could not open. Use the printed approval link.");
+                    eprintln!("The browser could not open. Use the printed link.");
                 }
             });
         }
-        Err(_) => eprintln!("The browser could not open. Use the printed approval link."),
+        Err(_) => eprintln!("The browser could not open. Use the printed link."),
     }
 }
 
@@ -71,7 +73,7 @@ fn outcome(state: &str, account: Option<&str>, body: &Value, json_output: bool) 
     } else if state == "approved" {
         println!("Connected.");
     } else {
-        println!("Hosted connection state: {state}");
+        println!("Connection state: {state}");
     }
 }
 
@@ -93,7 +95,7 @@ pub(crate) fn run(
             && std::fs::read_dir(state).map_or(true, |mut entries| entries.next().is_some())
         {
             fail(
-                "Hosted setup needs a fresh --state-dir alongside its fresh --identity-dir.".into(),
+                "Web sign-in needs a fresh --state-dir alongside its fresh --identity-dir.".into(),
                 2,
             );
         }
@@ -113,7 +115,7 @@ pub(crate) fn run(
             &Value::Null,
             json_output,
         );
-        fail("This Hosted attempt has ended. Use a fresh account or identity directory for a new attempt.".into(), 2);
+        fail("This sign-in attempt has ended. Choose another name with --account, or a fresh identity directory, to start again.".into(), 2);
     }
     if attempt.approval_url().is_none() {
         if let Err(error) = attempt.start() {
@@ -156,7 +158,7 @@ pub(crate) fn run(
                 outcome(state, cli.account.as_deref(), &body, json_output);
                 fail(
                     format!(
-                        "This Hosted attempt ended as {state}. Use a fresh account or identity directory for a new attempt."
+                        "This sign-in attempt ended as {state}. Choose another name with --account, or a fresh identity directory, to start again."
                     ),
                     2,
                 );

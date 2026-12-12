@@ -1058,7 +1058,7 @@ fn enroll_refuses_v1_and_malformed_device_urls_before_creating_identity() {
     let mut version_one = join_fixture(12345, 1, "https://localhost:12346");
     version_one.as_object_mut().unwrap().remove("device_url");
     version_one["relay_url"] = "wss://localhost:12346".into();
-    let mut cases = vec![(version_one, "ask for a new one")];
+    let mut cases = vec![(version_one, "connect through web sign-in")];
     for device_url in [
         "http://localhost:12346",
         "https://localhost",
@@ -1092,8 +1092,8 @@ fn enroll_removes_unaccepted_identity_after_definite_invitation_refusal() {
     let identity = fixture.0.join("new-identity");
     let path = fixture.0.join("invite");
     for (status, error, diagnostic) in [
-        ("409 Conflict", "used", "invitation already used"),
-        ("404 Not Found", "refused", "ask for a new one"),
+        ("409 Conflict", "used", "join link has already been used"),
+        ("404 Not Found", "refused", "connect through web sign-in"),
     ] {
         let server = SlowServer::sequence(vec![FixtureResponse {
             status,
@@ -1608,7 +1608,7 @@ fn setup_explains_short_links_and_sends_the_connection_label() {
         .output()
         .unwrap();
     assert!(!short.status.success(), "{short:?}");
-    assert!(String::from_utf8_lossy(&short.stderr).contains("Copy full link"));
+    assert!(String::from_utf8_lossy(&short.stderr).contains("short join link"));
     let identity = fixture.0.join("identity");
     assert!(!identity.exists());
 
@@ -3302,8 +3302,7 @@ fn setup_resumes_a_waiting_account_for_the_same_invitation() {
         "{stdout}"
     );
     assert!(
-        stdout
-            .contains("The earlier request with this invitation ended (expired). Starting again."),
+        stdout.contains("The earlier request with this join link ended (expired). Starting again."),
         "{stdout}"
     );
     assert!(stdout.contains("Connected."), "{stdout}");
@@ -3354,10 +3353,7 @@ fn named_accounts_follow_the_command_line_then_the_environment() {
         stdout.contains("This connection belongs to the system that uses"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("setup --account claude-code '<invitation link>'"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("setup --account claude-code"), "{stdout}");
     assert!(!stdout.contains("Account name:"), "{stdout}");
     assert!(!stdout.contains("mcpServers"), "{stdout}");
     assert_eq!(device(output), "fixture");
@@ -3535,7 +3531,7 @@ fn commands_with_only_named_accounts_say_how_to_choose_one() {
     let setup = home_cli(&fixture.0).arg("setup").output().unwrap();
     assert!(setup.status.success(), "{setup:?}");
     let guidance = String::from_utf8(setup.stdout).unwrap();
-    assert!(guidance.contains("setup --account claude-code '<invitation link>'"));
+    assert!(guidance.contains("setup --account claude-code"));
     assert!(!guidance.contains("This computer is not connected"));
 
     let output = home_cli(&fixture.0).arg("messages").output().unwrap();

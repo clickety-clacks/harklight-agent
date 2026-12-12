@@ -101,8 +101,9 @@ pub fn resume_setup(
 }
 
 fn read_invitation(path: &Path) -> Result<String, EnrollmentError> {
-    fs::read_to_string(path)
-        .map_err(|error| EnrollmentError::local(format!("could not read invitation file: {error}")))
+    fs::read_to_string(path).map_err(|error| {
+        EnrollmentError::local(format!("could not read the join link file: {error}"))
+    })
 }
 
 fn start_with_input(
@@ -111,7 +112,7 @@ fn start_with_input(
     label: Option<&str>,
     notice_to_stderr: bool,
 ) -> Result<Value, EnrollmentError> {
-    let invalid = || EnrollmentError::local("invalid Harklight join invitation");
+    let invalid = || EnrollmentError::local("invalid Harklight join link");
     let document = decode_invitation(input)?;
     let device = invitation_endpoint(document["device_url"].as_str(), "device_url", "/")?;
     let invitation: Invitation = serde_json::from_value(document).map_err(|_| invalid())?;
@@ -152,11 +153,11 @@ fn start_with_input(
 }
 
 fn decode_invitation(input: &str) -> Result<Value, EnrollmentError> {
-    let invalid = || EnrollmentError::local("invalid Harklight join invitation");
+    let invalid = || EnrollmentError::local("invalid Harklight join link");
     let input = input.trim();
     if input.starts_with("https://") {
         return Err(EnrollmentError::local(
-            "This is a short invitation link. Use Copy full link in Connections and run setup again.",
+            "This is a short join link, which setup can't use. Run setup without it to connect through web sign-in.",
         ));
     }
     let document: Value = if let Some(fragment) = input.strip_prefix("harklight://join#") {
@@ -167,7 +168,7 @@ fn decode_invitation(input: &str) -> Result<Value, EnrollmentError> {
     };
     if document["v"] == 1 {
         return Err(EnrollmentError::local(
-            "this invitation is from an older Server; ask for a new one",
+            "this join link is from an older Server; run setup without it to connect through web sign-in",
         ));
     }
     if document["v"] != 2 {
@@ -188,7 +189,7 @@ pub(super) fn invitation_endpoint(
             "an HTTPS /enroll URL"
         };
         EnrollmentError::local(format!(
-            "invitation {field} must be {target} with an explicit port"
+            "the Server's {field} must be {target} with an explicit port"
         ))
     };
     let value = value.ok_or_else(invalid)?;
@@ -226,7 +227,7 @@ pub(super) fn invitation_endpoint(
 }
 
 pub(super) fn verify_ca_pin(pem: &[u8], pin: &str) -> Result<(), EnrollmentError> {
-    let invalid = || EnrollmentError::local("invalid invitation CA certificate or SHA-256 pin");
+    let invalid = || EnrollmentError::local("invalid Server CA certificate or SHA-256 pin");
     let pem_text = std::str::from_utf8(pem).map_err(|_| invalid())?.trim();
     let body = pem_text
         .strip_prefix("-----BEGIN CERTIFICATE-----")
@@ -250,12 +251,12 @@ pub(super) fn saved(
         Ok(bytes) => {
             ensure_private_file(&path)?;
             let state = serde_json::from_slice(&bytes)
-                .map_err(|_| EnrollmentError::local("invalid saved invitation enrollment"))?;
+                .map_err(|_| EnrollmentError::local("invalid saved enrollment request"))?;
             Ok(Some(SavedInvitation { directory, state }))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(EnrollmentError::local(format!(
-            "cannot read saved invitation enrollment: {error}"
+            "cannot read the saved enrollment request: {error}"
         ))),
     }
 }
@@ -273,11 +274,11 @@ impl SavedInvitation {
         let server: ServerFile = serde_json::from_slice(&server_bytes)
             .map_err(|_| EnrollmentError::local("invalid saved server JSON"))?;
         let ca_pem = fs::read(self.directory.join(CA_FILE)).map_err(|error| {
-            EnrollmentError::local(format!("cannot read saved invitation CA: {error}"))
+            EnrollmentError::local(format!("cannot read the saved Server CA: {error}"))
         })?;
         if hex::encode(Sha256::digest(&ca_pem)) != server.ca_sha256 {
             return Err(EnrollmentError::local(
-                "saved invitation CA does not match the enrolled server",
+                "the saved Server CA does not match the enrolled server",
             ));
         }
         let endpoint = Endpoint {
@@ -318,7 +319,7 @@ impl SavedInvitation {
             }
             None if retry => self.redeem(&transport, &endpoint),
             None => Err(EnrollmentError::local(
-                "no saved approval code; use enroll retry to recover this invitation",
+                "no saved approval code; use enroll retry to recover this request",
             )),
         }
     }
@@ -364,7 +365,9 @@ impl SavedInvitation {
         endpoint: &Endpoint,
     ) -> Result<Value, EnrollmentError> {
         let token = self.state.invite_token.as_ref().ok_or_else(|| {
-            EnrollmentError::local("no invitation remains to redeem; ask for a new one")
+            EnrollmentError::local(
+                "this join link has been used; run setup without it to connect through web sign-in",
+            )
         })?;
         let certificate =
             fs::read_to_string(self.directory.join("identity.pem")).map_err(|error| {
@@ -392,12 +395,12 @@ impl SavedInvitation {
         ) {
             (Some(409), Some("used")) => {
                 return Err(EnrollmentError::refused(
-                    "invitation already used; ask for a new one",
+                    "this join link has already been used; run setup without it to connect through web sign-in",
                 ));
             }
             (Some(404), Some("refused")) | (Some(410), Some("expired")) => {
                 return Err(EnrollmentError::refused(
-                    "the Server refused this invitation; ask for a new one",
+                    "the Server refused this join link; run setup without it to connect through web sign-in",
                 ));
             }
             _ => {}
@@ -417,7 +420,7 @@ impl SavedInvitation {
                     Ok(json!({"state":"approved","person_id":person_id,"device_id":device_id}))
                 }
                 _ => Err(EnrollmentError::refused(
-                    "this invitation can no longer enroll this device; ask for a new one",
+                    "this join link can no longer connect this device; run setup without it to connect through web sign-in",
                 )),
             };
         }

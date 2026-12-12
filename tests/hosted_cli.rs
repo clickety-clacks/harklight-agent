@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 struct Fixture {
     root: PathBuf,
+    connect_flag: &'static str,
     server: Option<SlowServer>,
     state: Arc<Mutex<State>>,
 }
@@ -64,6 +65,21 @@ impl Fixture {
                 serde_json::from_slice(&fs::read(s.directory.join("hosted-connect.json")).unwrap())
                     .unwrap();
             assert!(!saved["private_key"].as_str().unwrap().is_empty());
+            if request.line.contains("/start ") && s.outcome == "not_set_up" {
+                s.starts += 1;
+                return Some(FixtureResponse {
+                    status: "400 Bad Request",
+                    headers: &[],
+                    body: json!({"error":"unsupported","retryable":false}).to_string(),
+                    truncate: false,
+                });
+            }
+            if request.line.contains("/start ") && s.outcome == "no_agent_connect" {
+                s.starts += 1;
+                return Some(FixtureResponse {status:"404 Not Found",headers:&[],
+                    body:json!({"error":"not_found","retryable":false,"request_id":"fixture-request"}).to_string(),
+                    truncate:false});
+            }
             if request.line.contains("/start ") {
                 assert!(!s.directory.join("enrollment.json").exists());
                 assert!(saved["request_id"] == body["request_id"]);
@@ -133,6 +149,7 @@ impl Fixture {
             s.ca = server.ca_pem.clone();
         }
         Self {
+            connect_flag: "--server",
             root,
             server: Some(server),
             state,
@@ -178,9 +195,9 @@ impl Fixture {
             .arg(self.root.join("state"))
             .arg("--ca-file")
             .arg(self.root.join("ca.pem"))
+            .arg("setup")
+            .args((!self.connect_flag.is_empty()).then_some(self.connect_flag))
             .args([
-                "setup",
-                "--hosted",
                 origin,
                 "--label",
                 "Codex on MacBook",
@@ -226,130 +243,141 @@ fn events(bytes: &[u8]) -> Vec<Value> {
 
 #[test]
 fn hosted_cli_activates_only_after_private_approval_and_ignores_inherited_port() {
-    let f = Fixture::new("approved");
-    let output = f.command("link").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows = events(&output.stdout);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0]["event"], "approval_required");
-    assert_eq!(rows[1]["state"], "approved");
-    assert_eq!(rows[1]["account_name"], "Fixture account");
-    let identity = f.root.join("identity");
-    assert!(identity.join("enrollment.json").is_file());
-    let server: Value =
-        serde_json::from_slice(&fs::read(identity.join("server.json")).unwrap()).unwrap();
-    assert_eq!(server["device_port"], f.server.as_ref().unwrap().port);
-    assert!(
-        !f.root.join(".claude/skills/harklight/SKILL.md").exists(),
-        "an explicit wrapper identity leaves person's skills alone"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for name in ["hosted-connect.json", "identity.key", "enrollment.json"] {
-            assert_eq!(
-                fs::metadata(identity.join(name))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o077,
-                0
-            );
+    for connect_flag in ["--hosted", "--server", ""] {
+        let mut f = Fixture::new("approved");
+        f.connect_flag = connect_flag;
+        let output = f.command("link").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rows = events(&output.stdout);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["event"], "approval_required");
+        assert_eq!(rows[1]["state"], "approved");
+        assert_eq!(rows[1]["account_name"], "Fixture account");
+        let identity = f.root.join("identity");
+        assert!(identity.join("enrollment.json").is_file());
+        let server: Value =
+            serde_json::from_slice(&fs::read(identity.join("server.json")).unwrap()).unwrap();
+        assert_eq!(server["device_port"], f.server.as_ref().unwrap().port);
+        assert!(
+            !f.root.join(".claude/skills/harklight/SKILL.md").exists(),
+            "an explicit wrapper identity leaves person's skills alone"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in ["hosted-connect.json", "identity.key", "enrollment.json"] {
+                assert_eq!(
+                    fs::metadata(identity.join(name))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o077,
+                    0
+                );
+            }
         }
+        println!(
+            "Hosted JSON stdout sample: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let saved: Value =
+            serde_json::from_slice(&fs::read(identity.join("hosted-connect.json")).unwrap())
+                .unwrap();
+        println!(
+            "Persisted metadata sample: {}",
+            json!({
+                "origin":saved["origin"],"label":saved["label"],"request_id":"<persisted UUIDv4>",
+                "public_certificate":"<persisted PEM>","private_key":"<private PEM, redacted>",
+                "status_secret":"<private 32 bytes as hex, redacted>",
+                "attempt_id":saved["attempt_id"],"approval_url":saved["approval_url"],
+                "state":saved["state"],"request_generation":saved["request_generation"]
+            })
+        );
+        let resumed = f.command("link").output().unwrap();
+        assert!(resumed.status.success());
+        let resumed_rows = events(&resumed.stdout);
+        assert_eq!(resumed_rows.len(), 1);
+        assert_eq!(resumed_rows[0]["event"], "enrollment");
+        assert_eq!(resumed_rows[0]["state"], "approved");
+        f.finish();
     }
-    println!(
-        "Hosted JSON stdout sample: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let saved: Value =
-        serde_json::from_slice(&fs::read(identity.join("hosted-connect.json")).unwrap()).unwrap();
-    println!(
-        "Persisted metadata sample: {}",
-        json!({
-            "origin":saved["origin"],"label":saved["label"],"request_id":"<persisted UUIDv4>",
-            "public_certificate":"<persisted PEM>","private_key":"<private PEM, redacted>",
-            "status_secret":"<private 32 bytes as hex, redacted>",
-            "attempt_id":saved["attempt_id"],"approval_url":saved["approval_url"],
-            "state":saved["state"],"request_generation":saved["request_generation"]
-        })
-    );
-    let resumed = f.command("link").output().unwrap();
-    assert!(resumed.status.success());
-    let resumed_rows = events(&resumed.stdout);
-    assert_eq!(resumed_rows.len(), 1);
-    assert_eq!(resumed_rows[0]["event"], "enrollment");
-    assert_eq!(resumed_rows[0]["state"], "approved");
-    f.finish();
 }
 
 #[test]
 fn hosted_cli_flushes_link_and_resumes_the_same_pending_key_and_intent() {
-    let f = Fixture::new("pending");
-    let mut child = f
-        .command("link")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut first = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut first)
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&first).unwrap()["event"],
-        "approval_required"
-    );
-    assert!(!f.root.join("identity/enrollment.json").exists());
-    child.kill().unwrap();
-    child.wait().unwrap();
-    let before = fs::read(f.root.join("identity/hosted-connect.json")).unwrap();
-    f.state.lock().unwrap().outcome = "approved".into();
-    let output = f.command("link").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let old: Value = serde_json::from_slice(&before).unwrap();
-    let new: Value =
-        serde_json::from_slice(&fs::read(f.root.join("identity/hosted-connect.json")).unwrap())
+    for connect_flag in ["--hosted", "--server", ""] {
+        let mut f = Fixture::new("pending");
+        f.connect_flag = connect_flag;
+        let mut child = f
+            .command("link")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
             .unwrap();
-    for field in [
-        "request_id",
-        "public_certificate",
-        "private_key",
-        "status_secret",
-    ] {
-        assert!(old[field] == new[field], "same private intent must resume");
+        let mut first = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut first)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&first).unwrap()["event"],
+            "approval_required"
+        );
+        assert!(!f.root.join("identity/enrollment.json").exists());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let before = fs::read(f.root.join("identity/hosted-connect.json")).unwrap();
+        f.state.lock().unwrap().outcome = "approved".into();
+        let output = f.command("link").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let old: Value = serde_json::from_slice(&before).unwrap();
+        let new: Value =
+            serde_json::from_slice(&fs::read(f.root.join("identity/hosted-connect.json")).unwrap())
+                .unwrap();
+        for field in [
+            "request_id",
+            "public_certificate",
+            "private_key",
+            "status_secret",
+        ] {
+            assert!(old[field] == new[field], "same private intent must resume");
+        }
+        assert_eq!(f.state.lock().unwrap().starts, 1);
+        f.finish();
     }
-    assert_eq!(f.state.lock().unwrap().starts, 1);
-    f.finish();
 }
 
 #[test]
 fn hosted_cli_terminal_states_and_wrong_approval_never_activate_an_identity() {
-    for outcome in ["declined", "cancelled", "expired"] {
-        let f = Fixture::new(outcome);
+    for connect_flag in ["--hosted", "--server", ""] {
+        for outcome in ["declined", "cancelled", "expired"] {
+            let mut f = Fixture::new(outcome);
+            f.connect_flag = connect_flag;
+            let output = f.command("link").output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            let rows = events(&output.stdout);
+            assert_eq!(rows.last().unwrap()["state"], outcome);
+            assert!(!f.root.join("identity/enrollment.json").exists());
+            let resumed = f.command("link").output().unwrap();
+            assert_eq!(resumed.status.code(), Some(2));
+            assert_eq!(f.state.lock().unwrap().starts, 1);
+            f.finish();
+        }
+        let mut f = Fixture::new("approved");
+        f.connect_flag = connect_flag;
+        f.state.lock().unwrap().wrong_key = true;
         let output = f.command("link").output().unwrap();
         assert_eq!(output.status.code(), Some(2));
-        let rows = events(&output.stdout);
-        assert_eq!(rows.last().unwrap()["state"], outcome);
         assert!(!f.root.join("identity/enrollment.json").exists());
-        let resumed = f.command("link").output().unwrap();
-        assert_eq!(resumed.status.code(), Some(2));
-        assert_eq!(f.state.lock().unwrap().starts, 1);
         f.finish();
     }
-    let f = Fixture::new("approved");
-    f.state.lock().unwrap().wrong_key = true;
-    let output = f.command("link").output().unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(!f.root.join("identity/enrollment.json").exists());
-    f.finish();
 }
 
 #[test]
@@ -362,7 +390,7 @@ fn hosted_cli_changed_intent_is_refused_without_replacing_pending_files() {
         .command_at("link", "https://other.example")
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stderr).contains("different Hosted setup intent"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("already waiting to connect to"));
     assert_eq!(output.status.code(), Some(2));
     assert!(before == fs::read(f.root.join("identity/hosted-connect.json")).unwrap());
     assert_eq!(f.state.lock().unwrap().starts, 1);
@@ -371,107 +399,113 @@ fn hosted_cli_changed_intent_is_refused_without_replacing_pending_files() {
 
 #[test]
 fn hosted_cli_auto_opener_failure_keeps_the_same_flushed_usable_link() {
-    let f = Fixture::new("approved");
-    f.state.lock().unwrap().first_pending = true;
-    let bin = f.root.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let opener = bin.join(if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    });
-    fs::write(
-        &opener,
-        "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENER_CAPTURE\"\nexit 9\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let capture = f.root.join("opened-url");
-    let output = f
-        .command("auto")
-        .env("PATH", &bin)
-        .env("OPENER_CAPTURE", &capture)
-        .output()
+    for connect_flag in ["--hosted", "--server", ""] {
+        let mut f = Fixture::new("approved");
+        f.connect_flag = connect_flag;
+        f.state.lock().unwrap().first_pending = true;
+        let bin = f.root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let opener = bin.join(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        });
+        fs::write(
+            &opener,
+            "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENER_CAPTURE\"\nexit 9\n",
+        )
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows = events(&output.stdout);
-    assert_eq!(fs::read_to_string(capture).unwrap(), rows[0]["url"]);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Use the printed approval link"));
-    println!(
-        "Opener fallback stderr sample: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    f.finish();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let capture = f.root.join("opened-url");
+        let output = f
+            .command("auto")
+            .env("PATH", &bin)
+            .env("OPENER_CAPTURE", &capture)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let rows = events(&output.stdout);
+        assert_eq!(fs::read_to_string(capture).unwrap(), rows[0]["url"]);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Use the printed link"));
+        println!(
+            "Opener fallback stderr sample: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        f.finish();
+    }
 }
 
 #[test]
 fn hosted_cli_named_account_preserves_the_default_and_other_connections() {
-    let f = Fixture::new("approved");
-    #[cfg(target_os = "linux")]
-    let data = f.root.join(".local/share/harklight-agent");
-    #[cfg(target_os = "macos")]
-    let data = f.root.join("Library/Application Support/Harklight/Agent");
-    let directory = data.join("accounts/claude-code/identity");
-    f.state.lock().unwrap().directory = directory.clone();
-    for path in [
-        data.join("identity"),
-        data.join("accounts/other/identity"),
-        f.root.join("inherited-identity"),
-    ] {
-        fs::create_dir_all(&path).unwrap();
-        fs::write(path.join("sentinel"), "unchanged").unwrap();
-    }
-    let mut command = f.base_command();
-    command
-        .arg("--account")
-        .arg("claude-code")
-        .arg("--ca-file")
-        .arg(f.root.join("ca.pem"))
-        .args([
-            "setup",
-            "--hosted",
-            &f.origin(),
-            "--label",
-            "Claude Code on MacBook",
-            "--browser",
-            "link",
-            "--json",
-        ]);
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let rows = events(&output.stdout);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1]["account"], "claude-code");
-    assert!(directory.join("enrollment.json").is_file());
-    assert!(f.root.join(".claude/skills/harklight/SKILL.md").is_file());
-    for path in [
-        data.join("identity"),
-        data.join("accounts/other/identity"),
-        f.root.join("inherited-identity"),
-    ] {
-        assert_eq!(
-            fs::read_to_string(path.join("sentinel")).unwrap(),
-            "unchanged"
+    for connect_flag in ["--hosted", "--server"] {
+        let mut f = Fixture::new("approved");
+        f.connect_flag = connect_flag;
+        #[cfg(target_os = "linux")]
+        let data = f.root.join(".local/share/harklight-agent");
+        #[cfg(target_os = "macos")]
+        let data = f.root.join("Library/Application Support/Harklight/Agent");
+        let directory = data.join("accounts/claude-code/identity");
+        f.state.lock().unwrap().directory = directory.clone();
+        for path in [
+            data.join("identity"),
+            data.join("accounts/other/identity"),
+            f.root.join("inherited-identity"),
+        ] {
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("sentinel"), "unchanged").unwrap();
+        }
+        let mut command = f.base_command();
+        command
+            .arg("--account")
+            .arg("claude-code")
+            .arg("--ca-file")
+            .arg(f.root.join("ca.pem"))
+            .args([
+                "setup",
+                connect_flag,
+                &f.origin(),
+                "--label",
+                "Claude Code on MacBook",
+                "--browser",
+                "link",
+                "--json",
+            ]);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
+        let rows = events(&output.stdout);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["account"], "claude-code");
+        assert!(directory.join("enrollment.json").is_file());
+        assert!(f.root.join(".claude/skills/harklight/SKILL.md").is_file());
+        for path in [
+            data.join("identity"),
+            data.join("accounts/other/identity"),
+            f.root.join("inherited-identity"),
+        ] {
+            assert_eq!(
+                fs::read_to_string(path.join("sentinel")).unwrap(),
+                "unchanged"
+            );
+        }
+        assert!(!f.root.join("inherited-state").exists());
+        println!(
+            "Named account JSON stdout sample: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        f.finish();
     }
-    assert!(!f.root.join("inherited-state").exists());
-    println!(
-        "Named account JSON stdout sample: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    f.finish();
 }
 
 #[test]
@@ -519,8 +553,10 @@ fn hosted_cli_drops_inherited_ca_before_the_first_network_request() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(7));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("transport failed"));
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("read Hosted CA"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Could not reach the Harklight Server")
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("read the CA file"));
     assert!(!root.join("identity/enrollment.json").exists());
     fs::remove_dir_all(root).unwrap();
 }
@@ -565,32 +601,36 @@ fn hosted_cli_human_link_finishes_at_connect_without_an_invitation_or_second_que
 
 #[test]
 fn hosted_cli_uses_approved_native_tls_material_instead_of_start_overrides() {
-    let f = Fixture::new("approved");
-    let native = Fixture::new("approved");
-    f.state.lock().unwrap().native_material = Some((
-        native.origin(),
-        native.server.as_ref().unwrap().ca_pem.clone(),
-    ));
-    let output = f
-        .command("link")
-        .args(["--device-port", "1"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let server: Value =
-        serde_json::from_slice(&fs::read(f.root.join("identity/server.json")).unwrap()).unwrap();
-    assert_eq!(server["device_url"], native.origin());
-    assert_eq!(server["device_port"], native.server.as_ref().unwrap().port);
-    assert!(
-        fs::read(f.root.join("identity/invitation-ca.pem")).unwrap()
-            == native.server.as_ref().unwrap().ca_pem.as_bytes()
-    );
-    f.finish();
-    native.finish();
+    for connect_flag in ["--hosted", "--server", ""] {
+        let mut f = Fixture::new("approved");
+        f.connect_flag = connect_flag;
+        let native = Fixture::new("approved");
+        f.state.lock().unwrap().native_material = Some((
+            native.origin(),
+            native.server.as_ref().unwrap().ca_pem.clone(),
+        ));
+        let output = f
+            .command("link")
+            .args(["--device-port", "1"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let server: Value =
+            serde_json::from_slice(&fs::read(f.root.join("identity/server.json")).unwrap())
+                .unwrap();
+        assert_eq!(server["device_url"], native.origin());
+        assert_eq!(server["device_port"], native.server.as_ref().unwrap().port);
+        assert!(
+            fs::read(f.root.join("identity/invitation-ca.pem")).unwrap()
+                == native.server.as_ref().unwrap().ca_pem.as_bytes()
+        );
+        f.finish();
+        native.finish();
+    }
 }
 
 #[test]
@@ -616,60 +656,279 @@ fn hosted_cli_revoked_status_never_replays_a_cached_approved_event() {
 
 #[test]
 fn hosted_cli_saved_approval_status_errors_never_report_success_in_human_or_json() {
-    for activated in [false, true] {
-        for json_output in [false, true] {
-            for failure in ["not_found", "unavailable"] {
-                let f = Fixture::new("approved");
-                f.state.lock().unwrap().wrong_key = !activated;
-                let initial = f.command("link").output().unwrap();
-                assert_eq!(initial.status.success(), activated);
-                let marker = f.root.join("identity/enrollment.json");
-                assert_eq!(marker.exists(), activated);
-                let saved = f.root.join("identity/hosted-connect.json");
-                let before = fs::read(&saved).unwrap();
-                f.state.lock().unwrap().outcome = failure.into();
-                let template = f.command("link");
-                let args: Vec<_> = template
-                    .get_args()
-                    .filter(|arg| json_output || *arg != std::ffi::OsStr::new("--json"))
-                    .map(std::ffi::OsStr::to_os_string)
-                    .collect();
-                let failed = f.base_command().args(args).output().unwrap();
-                assert_eq!(
-                    failed.status.code(),
-                    Some(if failure == "not_found" { 2 } else { 7 })
-                );
-                assert!(!String::from_utf8_lossy(&failed.stdout).contains("Connected."));
-                if json_output {
-                    assert!(
-                        !events(&failed.stdout)
-                            .iter()
-                            .any(|e| e["event"] == "enrollment" && e["state"] == "approved")
+    for connect_flag in ["--hosted", "--server", ""] {
+        for activated in [false, true] {
+            for json_output in [false, true] {
+                for failure in ["not_found", "unavailable"] {
+                    let mut f = Fixture::new("approved");
+                    f.connect_flag = connect_flag;
+                    f.state.lock().unwrap().wrong_key = !activated;
+                    let initial = f.command("link").output().unwrap();
+                    assert_eq!(initial.status.success(), activated);
+                    let marker = f.root.join("identity/enrollment.json");
+                    assert_eq!(marker.exists(), activated);
+                    let saved = f.root.join("identity/hosted-connect.json");
+                    let before = fs::read(&saved).unwrap();
+                    f.state.lock().unwrap().outcome = failure.into();
+                    let template = f.command("link");
+                    let args: Vec<_> = template
+                        .get_args()
+                        .filter(|arg| json_output || *arg != std::ffi::OsStr::new("--json"))
+                        .map(std::ffi::OsStr::to_os_string)
+                        .collect();
+                    let failed = f.base_command().args(args).output().unwrap();
+                    assert_eq!(
+                        failed.status.code(),
+                        Some(if failure == "not_found" { 2 } else { 7 })
                     );
-                }
-                assert!(
-                    before == fs::read(&saved).unwrap(),
-                    "failed status preserves exact private resume intent"
-                );
-                assert_eq!(marker.exists(), activated);
-                assert_eq!(f.state.lock().unwrap().starts, 1);
-                if failure == "unavailable" {
-                    {
-                        let mut state = f.state.lock().unwrap();
-                        state.outcome = "approved".into();
-                        state.wrong_key = false;
+                    assert!(!String::from_utf8_lossy(&failed.stdout).contains("Connected."));
+                    if json_output {
+                        assert!(
+                            !events(&failed.stdout)
+                                .iter()
+                                .any(|e| e["event"] == "enrollment" && e["state"] == "approved")
+                        );
                     }
-                    let retry = f.command("link").output().unwrap();
                     assert!(
-                        retry.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&retry.stderr)
+                        before == fs::read(&saved).unwrap(),
+                        "failed status preserves exact private resume intent"
                     );
-                    assert!(marker.is_file());
+                    assert_eq!(marker.exists(), activated);
                     assert_eq!(f.state.lock().unwrap().starts, 1);
+                    if failure == "unavailable" {
+                        {
+                            let mut state = f.state.lock().unwrap();
+                            state.outcome = "approved".into();
+                            state.wrong_key = false;
+                        }
+                        let retry = f.command("link").output().unwrap();
+                        assert!(
+                            retry.status.success(),
+                            "{}",
+                            String::from_utf8_lossy(&retry.stderr)
+                        );
+                        assert!(marker.is_file());
+                        assert_eq!(f.state.lock().unwrap().starts, 1);
+                    }
+                    f.finish();
                 }
-                f.finish();
             }
         }
     }
+}
+
+#[test]
+fn setup_on_a_server_without_web_sign_in_says_to_update_it_and_forgets_the_attempt() {
+    let f = Fixture::new("no_agent_connect");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("doesn't support connecting agents through web sign-in"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Update the Server"), "{stderr}");
+    assert!(!stderr.to_lowercase().contains("invitation"), "{stderr}");
+    assert!(!f.root.join("identity/hosted-connect.json").exists());
+    assert!(!f.root.join("identity/enrollment.json").exists());
+    assert_eq!(f.state.lock().unwrap().starts, 1);
+    // Nothing is left waiting, so setup can be run again for another Server.
+    let output = f
+        .command_at("link", "https://other.example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("already waiting"),
+        "{output:?}"
+    );
+    f.finish();
+}
+
+#[test]
+fn standalone_requires_explicit_origin_trust_and_preserves_pending_intent_on_tls_failure() {
+    let mut f = Fixture::new("approved");
+    f.connect_flag = "--server";
+    let template = f.command("link");
+    let mut args = Vec::new();
+    let mut skip = false;
+    for arg in template.get_args() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if arg == "--ca-file" {
+            skip = true;
+            continue;
+        }
+        args.push(arg.to_os_string());
+    }
+    let untrusted = f.base_command().args(args).output().unwrap();
+    assert_eq!(untrusted.status.code(), Some(7));
+    assert!(!f.root.join("identity/enrollment.json").exists());
+    let before: Value =
+        serde_json::from_slice(&fs::read(f.root.join("identity/hosted-connect.json")).unwrap())
+            .unwrap();
+    assert!(
+        f.state.lock().unwrap().request.is_none(),
+        "untrusted TLS must not submit an attempt"
+    );
+    let trusted = f.command("link").output().unwrap();
+    assert!(
+        trusted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&trusted.stderr)
+    );
+    let after: Value =
+        serde_json::from_slice(&fs::read(f.root.join("identity/hosted-connect.json")).unwrap())
+            .unwrap();
+    for field in [
+        "request_id",
+        "public_certificate",
+        "private_key",
+        "status_secret",
+    ] {
+        assert_eq!(before[field], after[field]);
+    }
+    f.finish();
+}
+
+#[test]
+fn plain_setup_continues_a_saved_attempt_at_its_own_server() {
+    let f = Fixture::new("declined");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    // No Server address: setup continues the saved attempt, so it reads the
+    // fixture's outcome again instead of starting another one elsewhere.
+    let mut command = f.base_command();
+    command
+        .arg("--identity-dir")
+        .arg(f.root.join("identity"))
+        .arg("--state-dir")
+        .arg(f.root.join("state"))
+        .arg("--ca-file")
+        .arg(f.root.join("ca.pem"))
+        .args(["setup", "--browser", "link", "--json"]);
+    let resumed = command.output().unwrap();
+    assert_eq!(resumed.status.code(), Some(2), "{resumed:?}");
+    let rows = events(&resumed.stdout);
+    assert_eq!(rows.last().unwrap()["state"], "declined");
+    assert_eq!(f.state.lock().unwrap().starts, 1);
+    f.finish();
+}
+
+#[test]
+fn plain_setup_with_an_account_signs_in_to_hosted() {
+    // A proxy that refuses connections stands in for the network, so the
+    // test never reaches Hosted; the failure names where setup went.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let root = std::env::temp_dir().join(format!("hosted-default-{}", Uuid::new_v4()));
+    fs::create_dir_all(root.join(".claude")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("HTTPS_PROXY", format!("http://127.0.0.1:{port}"))
+        .env_remove("HARKLIGHT_IDENTITY_DIR")
+        .env_remove("HARKLIGHT_CA_FILE")
+        .env_remove("HARKLIGHT_DEVICE_PORT")
+        .env_remove("HARKLIGHT_AGENT_STATE_DIR")
+        .env_remove("HARKLIGHT_ACCOUNT")
+        .args([
+            "--account",
+            "claude-code",
+            "setup",
+            "--label",
+            "Claude Code on test",
+            "--browser",
+            "link",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Could not reach the Harklight Server at https://app.harklight.net"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plain_setup_without_an_account_says_how_to_connect_without_invitations() {
+    let root = std::env::temp_dir().join(format!("setup-guidance-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env("HOME", &root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env_remove("HARKLIGHT_IDENTITY_DIR")
+        .env_remove("HARKLIGHT_CA_FILE")
+        .env_remove("HARKLIGHT_DEVICE_PORT")
+        .env_remove("HARKLIGHT_AGENT_STATE_DIR")
+        .env_remove("HARKLIGHT_ACCOUNT")
+        .arg("setup")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("run `harklight-agent setup --account claude-code`"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("choose Connect"), "{stdout}");
+    assert!(!stdout.to_lowercase().contains("invitation"), "{stdout}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn standalone_origin_selectors_and_browser_options_are_explicit() {
+    let f = Fixture::new("approved");
+    for args in [
+        vec![
+            "setup",
+            "--server",
+            "https://localhost:9",
+            "--label",
+            "Agent",
+        ],
+        vec![
+            "setup",
+            "--server",
+            "https://localhost:9",
+            "--hosted",
+            "https://localhost:9",
+            "--label",
+            "Agent",
+        ],
+        vec![
+            "setup",
+            "--server",
+            "https://localhost:9",
+            "invitation",
+            "--label",
+            "Agent",
+        ],
+    ] {
+        let output = f.base_command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!f.root.join("identity").exists());
+    }
+    f.finish();
+}
+
+#[test]
+fn setup_on_a_server_not_set_up_to_connect_agents_says_what_its_owner_sets() {
+    let f = Fixture::new("not_set_up");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("isn't set up to connect agents"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("ATTENTION_SERVER_JOIN_NAME"), "{stderr}");
+    assert!(!f.root.join("identity/hosted-connect.json").exists());
+    f.finish();
 }

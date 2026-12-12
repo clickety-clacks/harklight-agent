@@ -8,7 +8,10 @@ use harklight_agent::{
     account,
     commands::{self, MessageFieldOptions, ProgressReport},
     config::{EnrolledIdentity, default_identity_dir, default_state_root},
-    enrollment,
+    enrollment::{
+        self,
+        hosted::{HOSTED_ORIGIN, HostedAttempt, web_origin},
+    },
     journal::JournalStore,
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
 };
@@ -57,16 +60,27 @@ enum Command {
     /// and refreshes the Harklight skill it installed. After an upgrade, the
     /// first harklight-agent command refreshes that skill the same way.
     Setup {
-        /// Full Harklight join link, or a file containing the link or invitation JSON.
-        invitation: Option<std::ffi::OsString>,
-        /// Connect through Hosted browser sign-in instead of an invitation.
-        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with = "invitation")]
+        /// A Server web address, or a join link or invitation file for older Servers.
+        #[arg(value_name = "SERVER", hide = true)]
+        target: Option<std::ffi::OsString>,
+        /// The Server's web address, such as https://harklight.example or
+        /// https://192.168.1.20:8443. Without it, setup connects to Harklight
+        /// Hosted. Add --ca-file when the Server uses its own certificate authority.
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with_all = ["target", "hosted"])]
+        server: Option<String>,
+        /// The earlier name for --server.
+        #[arg(
+            long,
+            value_name = "HTTPS_ORIGIN",
+            conflicts_with = "target",
+            hide = true
+        )]
         hosted: Option<String>,
-        /// Open a local browser or only print the approval link.
-        #[arg(long, value_enum, requires = "hosted")]
+        /// Open a local browser for the sign-in link, or only print the link.
+        #[arg(long, value_enum)]
         browser: Option<hosted_setup::Browser>,
-        /// Emit flushed Agent JSON events for Hosted setup.
-        #[arg(long, requires = "hosted")]
+        /// Print web sign-in progress as JSON events.
+        #[arg(long)]
         json: bool,
         /// Name shown for this connection in Connections. Without it, setup
         /// asks on a terminal, defaulting to the app and computer, such as
@@ -816,8 +830,8 @@ enum EnrollCommand {
     Start {
         #[command(flatten)]
         manual: EnrollStartArgs,
-        /// Private JSON invitation file or file containing a native join link.
-        #[arg(long, conflicts_with_all = ["connect", "name", "port"])]
+        /// Private file holding a join link, for older Servers.
+        #[arg(long, conflicts_with_all = ["connect", "name", "port"], hide = true)]
         invitation: Option<PathBuf>,
     },
     Retry(EnrollStartArgs),
@@ -987,12 +1001,12 @@ fn main() {
         .iter()
         .any(|id| matches.value_source(id).is_some());
     selection::select(&mut cli, &matches);
-    selection::select_hosted(&mut cli, &matches);
     if !embedded && !matches!(cli.command, Command::Setup { .. }) {
         setup::refresh_after_upgrade();
     }
     if let Command::Setup {
-        invitation,
+        target,
+        server,
         label,
         purpose,
         hosted,
@@ -1000,31 +1014,63 @@ fn main() {
         json,
     } = &cli.command
     {
-        let (invitation, label, purpose, hosted, browser, json) = (
-            invitation.clone(),
+        let (target, label, purpose, hosted, browser, json) = (
+            target.clone(),
             label.clone(),
             purpose.clone(),
-            hosted.clone(),
-            *browser,
+            hosted.clone().or_else(|| server.clone()),
+            browser.unwrap_or(hosted_setup::Browser::Auto),
             *json,
         );
-        if let Some(origin) = hosted {
+        // A Server web address means web sign-in; any other argument is a
+        // join link or invitation file, kept for older Servers and Tightbeam.
+        let origin = hosted.or_else(|| {
+            target
+                .as_ref()
+                .and_then(|target| target.to_str())
+                .and_then(web_origin)
+        });
+        if let Some(origin) = origin {
+            if !selection::select_web(&mut cli, &matches) {
+                fail(selection::WEB_NEEDS_ACCOUNT.into(), 2);
+            }
             hosted_setup::run(
                 &mut cli,
                 &origin,
                 label.as_deref(),
                 purpose.as_deref(),
-                browser.unwrap_or(hosted_setup::Browser::Auto),
+                browser,
                 json,
             );
-        } else {
-            setup::run(
-                &mut cli,
-                invitation.as_deref(),
-                label.as_deref(),
-                purpose.as_deref(),
-            );
+            return;
         }
+        if target.is_none() {
+            // Plain setup on an account that isn't connected yet signs in on
+            // the web: it continues a saved attempt, or starts one on Hosted.
+            let directory = identity_dir(&cli);
+            if !account::is_enrolled(&directory)
+                && (HostedAttempt::is_saved(&directory) || !directory.exists())
+                && selection::select_web(&mut cli, &matches)
+            {
+                let origin = HostedAttempt::saved_origin(&directory)
+                    .unwrap_or_else(|| HOSTED_ORIGIN.to_owned());
+                hosted_setup::run(
+                    &mut cli,
+                    &origin,
+                    label.as_deref(),
+                    purpose.as_deref(),
+                    browser,
+                    json,
+                );
+                return;
+            }
+        }
+        setup::run(
+            &mut cli,
+            target.as_deref(),
+            label.as_deref(),
+            purpose.as_deref(),
+        );
         return;
     }
     if let Command::Enroll { action } = &cli.command {

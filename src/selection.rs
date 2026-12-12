@@ -127,22 +127,17 @@ pub(crate) fn use_account(cli: &mut Cli, name: &str) {
     }
 }
 
-// Hosted setup always selects a named standalone account or the wrapper's
+/// What web sign-in needs when it can't tell which account to connect.
+pub(crate) const WEB_NEEDS_ACCOUNT: &str = "Name the account to connect with --account, for example `harklight-agent setup --account claude-code`, or give both --identity-dir and --state-dir.";
+
+// Web sign-in always selects a named standalone account or the wrapper's
 // explicitly selected fresh identity/state pair. Inherited self-hosted transport
 // settings must not take over either the browser attempt or its new connection.
-pub(crate) fn select_hosted(cli: &mut Cli, matches: &ArgMatches) {
-    if !matches!(
-        &cli.command,
-        Command::Setup {
-            hosted: Some(_),
-            ..
-        }
-    ) {
-        return;
-    }
+// `false` when neither was given on the command line.
+pub(crate) fn select_web(cli: &mut Cli, matches: &ArgMatches) -> bool {
     let on_line = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
     if !on_line("account") && !(on_line("identity_dir") && on_line("state_dir")) {
-        fail("Hosted setup needs --account NAME, or explicit --identity-dir and --state-dir without --account.".into(), 2);
+        return false;
     }
     if !cli.explicit.ca_file {
         cli.ca_file = None;
@@ -150,4 +145,5 @@ pub(crate) fn select_hosted(cli: &mut Cli, matches: &ArgMatches) {
     if !cli.explicit.device_port {
         cli.device_port = None;
     }
+    true
 }
