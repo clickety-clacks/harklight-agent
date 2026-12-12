@@ -211,6 +211,8 @@ reopening a session. A send from Pi's shell picks up its saved session file
 automatically. If Pi is open without the extension, the service holds the
 reply until the receiver is available or the conversation has closed. The
 service then resumes a closed conversation from the same file.
+Reopening that conversation at any point during the service's `pi --print`
+turn can branch from the transcript before the reply was added.
 
 ## Desktop agents (MCP)
 
