@@ -18,9 +18,13 @@ so the person can see which app sent a message and remove one without touching t
 The person creates and approves a separate invitation for each app, for example:
 
 ```sh
-harklight-agent setup --account claude-code --label 'Claude Code on <computer>' '<invitation link>'
-harklight-agent setup --account codex --label 'Codex on <computer>' '<invitation link>'
+harklight-agent setup --account claude-code '<invitation link>'
+harklight-agent setup --account codex '<invitation link>'
 ```
+
+Setup names each connection for the app and the computer, such as "Claude Code on
+studio-mac", and asks the person to confirm the name on a terminal. Don't type a
+`--label` unless the person asks for a particular name.
 
 Run `harklight-agent accounts` to see this computer's accounts. Pass your own
 app's with `--account <app>` on every `harklight-agent` command, including the

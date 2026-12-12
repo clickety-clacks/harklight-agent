@@ -78,7 +78,7 @@ fn outcome(state: &str, account: Option<&str>, body: &Value, json_output: bool) 
 pub(crate) fn run(
     cli: &mut Cli,
     origin: &str,
-    label: &str,
+    label: Option<&str>,
     purpose: Option<&str>,
     browser: Browser,
     json_output: bool,
@@ -98,7 +98,13 @@ pub(crate) fn run(
             );
         }
     }
-    let mut attempt = HostedAttempt::prepare(&directory, origin, label, cli.ca_file.as_deref())
+    // A resumed attempt keeps the label it was saved with.
+    let label = match (label, HostedAttempt::saved_label(&directory)) {
+        (Some(label), _) => label.to_owned(),
+        (None, Some(saved)) => saved,
+        (None, None) => harklight_agent::connection_name::choose(None, json_output),
+    };
+    let mut attempt = HostedAttempt::prepare(&directory, origin, &label, cli.ca_file.as_deref())
         .unwrap_or_else(|error| fail(error.message, error.exit_code));
     if matches!(attempt.state(), "declined" | "cancelled" | "expired") {
         outcome(

@@ -41,15 +41,21 @@ pub fn start_invitation(
     label: Option<&str>,
 ) -> Result<(), EnrollmentError> {
     let input = read_invitation(path)?;
-    print_invitation_outcome(&start_with_input(identity_dir, &input, label)?)
+    print_invitation_outcome(&start_with_input(identity_dir, &input, label, true)?)
 }
 
 pub fn start_setup(
     directory: &Path,
     input: &std::ffi::OsStr,
     label: Option<&str>,
+    notice_to_stderr: bool,
 ) -> Result<Value, EnrollmentError> {
-    start_with_input(Some(directory), &setup_input(input)?, label)
+    start_with_input(
+        Some(directory),
+        &setup_input(input)?,
+        label,
+        notice_to_stderr,
+    )
 }
 
 /// The Server host a setup invitation names, read without contacting it.
@@ -103,6 +109,7 @@ fn start_with_input(
     identity_dir: Option<&Path>,
     input: &str,
     label: Option<&str>,
+    notice_to_stderr: bool,
 ) -> Result<Value, EnrollmentError> {
     let invalid = || EnrollmentError::local("invalid Harklight join invitation");
     let document = decode_invitation(input)?;
@@ -125,18 +132,19 @@ fn start_with_input(
         ca_pem,
         endpoint,
     };
+    resolve_before_mutation(&context.endpoint)?;
+    let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
+    let label = crate::connection_name::choose(label, notice_to_stderr);
     let mut secret = [0; 32];
     getrandom::fill(&mut secret)
         .map_err(|_| EnrollmentError::local("could not generate an enrollment status secret"))?;
     let state = InvitationEnrollment {
         person_id: invitation.person_id,
-        label: label.map(str::to_owned),
+        label: Some(label),
         invitation_sha256: Some(hex::encode(Sha256::digest(&invitation.invite_token))),
         invite_token: Some(invitation.invite_token),
         status_secret: hex::encode(secret),
     };
-    resolve_before_mutation(&context.endpoint)?;
-    let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
     initialize_identity(&context, device.port, Some(invitation.device_url))?;
     atomic_write(&directory, CA_FILE, &context.ca_pem)?;
     write_json_private(&directory, INVITATION_STATE, &state)?;

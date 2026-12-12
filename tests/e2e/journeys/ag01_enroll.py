@@ -1,6 +1,7 @@
 """AG-01 Set up and enrol: setup, enrol, owner approval, named accounts, capabilities."""
 import os
 import re
+import socket
 
 from harness import wait_until
 
@@ -106,6 +107,29 @@ def run(j):
     unknown = computer.refused("--account", "nowhere", "journal-id")
     j.check("nowhere" in unknown.text, "an unknown account name is refused")
 
+    # Connection names: the default comes from the agent app and the computer.
+    host = socket.gethostname().split(".")[0]
+    no_harness = {"CLAUDECODE": "", "CODEX_THREAD_ID": "", "CODEX_CI": "", "HARKLIGHT_HARNESS": ""}
+
+    def named(account, env, *extra):
+        client = computer.with_env(**{**no_harness, **env})
+        setup_and_answer(j, client, phone, ["setup", "--account", account, invitation(j, account), *extra])
+        return seen_as(client.with_env(HARKLIGHT_ACCOUNT=account))
+
+    def seen_as(agent):
+        """The connection name the person sees on what this agent sends."""
+        return j.item(phone, j.send(agent, "--reply").item)["via"]["label"]
+
+    j.equal(named("claude", {"CLAUDECODE": "1"}), f"Claude Code on {host}",
+            "setup without --label names the connection for Claude Code and this computer")
+    j.equal(named("codex", {"CODEX_THREAD_ID": "thread-1", "CODEX_CI": "1"}), f"Codex on {host}",
+            "setup without --label names the connection for Codex and this computer")
+    j.equal(named("harness", {"HARKLIGHT_HARNESS": "tightbeam", "CLAUDECODE": "1"}), f"Tightbeam on {host}",
+            "Tightbeam names its app through HARKLIGHT_HARNESS, ahead of Claude Code detection")
+    j.equal(named("hostonly", {}), host, "with no app detected the connection is named for the computer")
+    chosen = j.unique("My laptop")
+    j.equal(named("explicit", {"CLAUDECODE": "1"}, "--label", chosen), chosen, "--label wins over the default")
+
     # Manual enrolment: start, approval by the owner, status.
     directory = j.path("manual-identity")
     manual = j.client({"HARKLIGHT_IDENTITY_DIR": directory,
@@ -126,6 +150,17 @@ def run(j):
     for name in os.listdir(directory):
         mode = os.stat(f"{directory}/{name}").st_mode & 0o077
         j.equal(mode, 0, f"identity file {name} is private")
+
+    # enroll start without --label names the connection the same way.
+    unnamed_dir = j.path("unnamed-identity")
+    unnamed = manual.with_env(HARKLIGHT_IDENTITY_DIR=unnamed_dir, **{**no_harness, "CLAUDECODE": "1"})
+    started = unnamed.run("--device-port", server["ports"]["device"], "enroll", "start", *endpoint)
+    j.equal(started.code, 0, "enroll start succeeds without --label")
+    j.check("Rename it on the Connections page" in started.err, "and says how to rename the connection")
+    approve(j, re.search(r"\b[A-Z2-7]{10}\b", started.text).group(0))
+    unnamed.run("enroll", "status", *endpoint)
+    j.equal(seen_as(unnamed.with_env(HARKLIGHT_DEVICE_PORT=str(server["ports"]["device"]))),
+            f"Claude Code on {host}", "enroll start without --label uses the app and computer name")
 
     # A missing device port is found before anything is created.
     portless_dir = j.path("portless-identity")

@@ -4,7 +4,6 @@ use std::{
     fs,
     io::{self, Write},
     path::PathBuf,
-    process::Command,
     thread,
     time::Duration,
 };
@@ -35,7 +34,6 @@ const SETUP_SENDER: &str = "Harklight Agent setup";
 
 /// The example account name and label for an agent app a person runs.
 const EXAMPLE_ACCOUNT: &str = "claude-code";
-const EXAMPLE_LABEL: &str = "Claude Code on <computer>";
 
 pub(super) fn run(
     cli: &mut Cli,
@@ -77,7 +75,7 @@ pub(super) fn run(
     } else {
         let Some(mut state) = enroll(cli, &directory, invitation, label) else {
             println!(
-                "To connect an agent app, create a new invitation in Connections and run `harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'`. Use the name and label for your app."
+                "To connect an agent app, create a new invitation in Connections and run `harklight-agent setup --account {EXAMPLE_ACCOUNT} '<invitation link>'`. Setup names the connection for your app and this computer, and asks you to confirm the name; add `--label` to choose it yourself."
             );
             list_accounts(cli);
             return;
@@ -177,12 +175,7 @@ fn enroll(
         Some(state) => state,
         None => {
             let invitation = invitation?;
-            let default_label = label.is_none().then(host_name).flatten();
-            enrollment_value(enrollment::start_setup(
-                directory,
-                invitation,
-                label.or(default_label.as_deref()),
-            ))
+            enrollment_value(enrollment::start_setup(directory, invitation, label, false))
         }
     };
     while state["state"] == "pending" {
@@ -211,9 +204,7 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
             "This connection belongs to the system that uses {}. Don't use it for your own agents; give each agent app its own connection with a new invitation. For Claude Code:",
             directory.display()
         );
-        println!(
-            "  harklight-agent setup --account {EXAMPLE_ACCOUNT} --label '{EXAMPLE_LABEL}' '<invitation link>'"
-        );
+        println!("  harklight-agent setup --account {EXAMPLE_ACCOUNT} '<invitation link>'");
         println!("For: {}", account::purpose(directory));
         return;
     }
@@ -280,13 +271,6 @@ const SKILL_MARKER: &str = "installed-by: harklight-agent setup";
 
 fn enrollment_value<T>(result: Result<T, EnrollmentError>) -> T {
     result.unwrap_or_else(|error| fail(error.message, error.exit_code))
-}
-
-fn host_name() -> Option<String> {
-    let output = Command::new("hostname").output().ok()?;
-    let name = String::from_utf8(output.stdout).ok()?;
-    let name = name.trim();
-    (output.status.success() && !name.is_empty()).then(|| name.to_owned())
 }
 
 /// A Server released before sender names became free labels refuses the
