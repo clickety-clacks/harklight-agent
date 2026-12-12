@@ -160,37 +160,44 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
 Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
-**Waking on a reply: supported, with a wake loop.** Codex can't wake itself, so run this
-loop in another terminal while you wait. That terminal is outside Codex, so the loop names
-the account. Get the Codex session ID from `/status` (or ask the
-agent for `$CODEX_THREAD_ID`) and the Harklight session handle from the agent's send:
+As part of Harklight setup, install the reply listener yourself after
+connecting the `codex` account. Run the download and install with Codex's
+network and sandbox approval if needed. Ask for approval in Codex, then run the
+commands yourself.
 
 ```sh
-THREAD=<codex session id>
-HARKLIGHT_SESSION=<session handle>
-while out=$(harklight-agent --account codex listen --next --session "$HARKLIGHT_SESSION"); do
-  codex queue --thread "$THREAD" --resume --message "Harklight update for session $HARKLIGHT_SESSION:
-$out"
-done
+case "$(uname -s)" in
+  Darwin) platform=macos ;;
+  Linux) platform=linux ;;
+esac
+(
+  installer=$(mktemp) || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL "https://github.com/clickety-clacks/harklight-agent/releases/latest/download/harklight-codex-listener-$platform.sh" -o "$installer" &&
+    bash "$installer" install
+)
 ```
 
-Each reply becomes a message in the original thread. If the session is idle, it starts a
-turn at once. If it is busy, it runs when the current turn ends. If it isn't open,
-`--resume` loads it on Codex's shared background server; reattach with
-`codex resume <id>`.
-- Codex uses that shared server by default, so don't start the session with `--no-daemon`.
-- A turn you cancelled isn't restarted by a queued message.
-- Codex's default sandbox blocks network access, so approve `harklight-agent` when asked
-  or enable network access for the session.
+Set `listener` to the installed listener path printed by `install`. After each send that
+expects an answer or Chat, run the commands below with the Harklight session
+handle from that send. End your turn once the watch is registered.
 
-Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
-up with `harklight-agent --account codex read --session <session>` when its work resumes. For a headless
-run, or a thread that isn't open anywhere, the loop can call
-`codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
+```sh
+"$listener" watch --session "$HARKLIGHT_SESSION" --thread "$CODEX_THREAD_ID"
+```
 
-Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume.
+Handle the listen output from the queued message in the original Codex thread.
+Keep the watch while an answer or further Chat is expected. When the Harklight
+conversation is done, run `"$listener" unwatch --session "$HARKLIGHT_SESSION"`.
+Use Codex's default shared background server. Closing Codex or a terminal
+leaves the listener running. On macOS it starts at sign-in. On Linux it also
+starts before sign-in and stays running after logout when systemd lingering
+is enabled. The installer tries to enable lingering and reports if the system
+denies it.
 
-Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
+The installed listener accepts `status` and `uninstall`. Removing the
+Harklight connection also removes the listener and its watches. Run
+`codex resume <thread-id>` to reattach to a thread.
 
 ## Antigravity
 

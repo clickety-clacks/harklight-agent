@@ -215,6 +215,7 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
         account::shell_word(name)
     );
     println!("For: {}", account::purpose(directory));
+    print_codex_listener(name);
     let command = invoked_path().display().to_string();
     let first = &cli.first;
     // A named account's entry names only the account, never the first
@@ -237,6 +238,14 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
     let entry = serde_json::json!({ "command": command, "args": args });
     println!("MCP server entry for desktop agents (mcpServers):");
     println!("  \"harklight\": {entry}");
+}
+
+fn print_codex_listener(name: &str) {
+    if name == "codex" {
+        println!(
+            "Codex: follow the Harklight skill’s reply listener instructions to install the listener during setup."
+        );
+    }
 }
 
 /// List this computer's accounts, as `harklight-agent accounts` does.
@@ -660,6 +669,7 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
                 "Use --account {} on Agent commands for this connection.",
                 account::shell_word(name)
             );
+            print_codex_listener(name);
             list_accounts(cli);
         }
     }

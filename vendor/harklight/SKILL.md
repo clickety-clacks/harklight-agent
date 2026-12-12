@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.55"
+version: "0.2.57"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -15,7 +15,18 @@ in the person's attention list (iPhone app or web) and returns their answers.
 
 Each agent app on this computer gets its own connection, covering all of that app's agents,
 so the person can see which app sent a message and remove one without touching the others.
-The person creates and approves a separate invitation for each app, for example:
+
+For a self-hosted Server, start at the trusted **Connections** URL for the
+intended Server. If the owner’s browser is signed out, the owner signs in there
+with the Server’s supported credential. Use an owner-issued one-time code or
+existing browser passkey on S1. Before S1, follow the packaged
+`SELF_HOST.md` instructions for `harklight owner browser-sign-in`. The owner
+listener is `--connect` (which can be loopback) and `--name` is its actual TLS
+certificate hostname. Have the owner verify successful issuance to a nonempty
+private file before using the one-use link. The owner keeps the sign-in
+credential private and pastes the full link on **Connections**.
+
+The person creates a separate invitation for each app, for example:
 
 ```sh
 harklight-agent setup --account claude-code '<invitation link>'
@@ -25,6 +36,11 @@ harklight-agent setup --account codex '<invitation link>'
 Setup names each connection for the app and the computer, such as "Claude Code on
 studio-mac", and asks the person to confirm the name on a terminal. Don't type a
 `--label` unless the person asks for a particular name.
+
+After self-hosted setup submits the pending request, give the owner the exact
+**Connections** URL supplied with the invitation. Ask them to choose
+**Review and approve** under **Waiting for your approval**, and to match the
+connection name and the code shown by setup before approving.
 
 Run `harklight-agent accounts` to see this computer's accounts. Pass your own
 app's with `--account <app>` on every `harklight-agent` command, including the
@@ -46,7 +62,40 @@ sees on notifications.
 
 **Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
 
-**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent --account codex read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
+**Codex:** As part of Harklight setup, install the reply listener yourself after
+connecting the `codex` account. Run the download and install with Codex's
+network and sandbox approval if needed. Ask for approval in Codex, then run the
+commands yourself.
+
+```sh
+case "$(uname -s)" in
+  Darwin) platform=macos ;;
+  Linux) platform=linux ;;
+esac
+(
+  installer=$(mktemp) || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fsSL "https://github.com/clickety-clacks/harklight-agent/releases/latest/download/harklight-codex-listener-$platform.sh" -o "$installer" &&
+    bash "$installer" install
+)
+```
+
+Set `listener` to the installed listener path printed by `install`. After each send that
+expects an answer or Chat, run the commands below with the Harklight session
+handle from that send. End your turn once the watch is registered.
+
+```sh
+"$listener" watch --session "$HARKLIGHT_SESSION" --thread "$CODEX_THREAD_ID"
+```
+
+Handle the listen output from the queued message in the original Codex thread.
+Keep the watch while an answer or further Chat is expected. When the Harklight
+conversation is done, run `"$listener" unwatch --session "$HARKLIGHT_SESSION"`.
+Use Codex's default shared background server. Closing Codex or a terminal
+leaves the listener running. On macOS it starts at sign-in. On Linux it also
+starts before sign-in and stays running after logout when systemd lingering
+is enabled. The installer tries to enable lingering and reports if the system
+denies it.
 
 **Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
 
@@ -66,6 +115,15 @@ To Show in a signed-in browser session, pass its exact `device_id` from
 recently active native device.
 
 The MCP tools are `focus` and `show`.
+
+### Person Seen reversal
+
+On the person API, SQLite builds may advertise `features.unseen` for API
+2026-12-12 and later. `POST /v2/items/{id}/unseen` with the current
+`request_revision` returns `WriteResult.item` and reverses only the person's
+Seen state. It does not reverse acknowledgment or answers, alter ranking,
+or notify the sender. This is not an Agent receipt or an Agent command.
+Older APIs, shared items and PostgreSQL do not gain this capability.
 
 # Harklight conversation core
 
