@@ -56,6 +56,23 @@ impl Fixture {
             if request.line.contains("/done ") {
                 return None;
             }
+            if request.line.starts_with("GET /v2/agent/delivery-baseline ") {
+                assert!(
+                    shared
+                        .lock()
+                        .unwrap()
+                        .directory
+                        .join("enrollment.json")
+                        .is_file()
+                );
+                assert!(request.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("harklight-ack2") && value == "observe"
+                }));
+                return Some(FixtureResponse {
+                    headers: &[("Harklight-Ack2", "observe")],
+                    ..FixtureResponse::json(json!({"rev":0,"next_page":"fixture"}))
+                });
+            }
             assert!(!request.headers.iter().any(|(name, _)| name == "cookie"));
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             let mut s = shared.lock().unwrap();
@@ -504,6 +521,84 @@ fn hosted_cli_named_account_preserves_the_default_and_other_connections() {
             "Named account JSON stdout sample: {}",
             String::from_utf8_lossy(&output.stdout)
         );
+        f.finish();
+    }
+}
+
+#[test]
+fn personal_browser_setup_installs_the_codex_reply_service() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (connect_flag, resume) in [
+        ("--hosted", false),
+        ("--server", false),
+        ("", false),
+        ("--server", true),
+    ] {
+        let f = Fixture::new(if resume { "unavailable" } else { "approved" });
+        #[cfg(target_os = "linux")]
+        let (data, state) = (
+            f.root.join("data/harklight-agent"),
+            f.root.join("state/harklight-agent"),
+        );
+        #[cfg(target_os = "macos")]
+        let (data, state) = {
+            let root = f.root.join("Library/Application Support/Harklight/Agent");
+            (root.clone(), root)
+        };
+        let identity = data.join("accounts/codex/identity");
+        f.state.lock().unwrap().directory = identity.clone();
+
+        let bin = f.root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        for executable in ["codex", "systemctl", "launchctl", "loginctl"] {
+            let script = bin.join(executable);
+            fs::write(&script, "#!/bin/sh\nprintf 'yes\\n'\n").unwrap();
+            fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let setup = |origin: bool| {
+            let mut command = f.base_command();
+            command
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("XDG_DATA_HOME", f.root.join("data"))
+                .env("XDG_STATE_HOME", f.root.join("state"))
+                .env("XDG_CONFIG_HOME", f.root.join("config"))
+                .env_remove("HARKLIGHT_IDENTITY_DIR")
+                .env_remove("HARKLIGHT_AGENT_STATE_DIR")
+                .arg("--ca-file")
+                .arg(f.root.join("ca.pem"))
+                .args([
+                    "--account",
+                    "codex",
+                    "setup",
+                    "--label",
+                    "Codex fixture",
+                    "--browser",
+                    "link",
+                ]);
+            if origin {
+                command
+                    .args((!connect_flag.is_empty()).then_some(connect_flag))
+                    .arg(f.origin());
+            }
+            command.output().unwrap()
+        };
+        let output = if resume {
+            assert_eq!(setup(true).status.code(), Some(7));
+            f.state.lock().unwrap().outcome = "approved".into();
+            setup(false)
+        } else {
+            setup(true)
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            stdout.contains("Harklight reply service started."),
+            "{output:?}"
+        );
+        assert!(stdout.ends_with("Connected.\n"), "{output:?}");
+        assert!(identity.join("enrollment.json").is_file());
+        assert!(state.join("reply-service/connections/codex").is_file());
         f.finish();
     }
 }

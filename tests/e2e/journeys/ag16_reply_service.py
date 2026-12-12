@@ -112,6 +112,21 @@ sys.exit(int(thread == "{broken}"))
     j.check("Automatic replies are unavailable." in failed_setup.err
             and "Harklight reply service started." not in failed_setup.out,
             "setup reports a service install failure without claiming replies work")
+    without_codex = codex.with_env(PATH=f"{bin_dir}:/usr/bin:/bin")
+    stub_codex = bin_dir / "codex"
+    saved_codex = bin_dir / "codex-fixture"
+    stub_codex.rename(saved_codex)
+    try:
+        setup_without_codex = without_codex.run("setup")
+        j.check("codex is not on PATH" in setup_without_codex.err
+                and "Harklight reply service started." not in setup_without_codex.out,
+                "setup reports missing Codex without claiming replies work")
+        for client in (without_codex, agent.with_env(PATH=f"{bin_dir}:/usr/bin:/bin")):
+            status_without_codex = client.run("service", "status")
+            j.check(status_without_codex.code != 0 and "codex is not on PATH" in status_without_codex.err,
+                    "service status reports the missing Codex executable")
+    finally:
+        saved_codex.rename(stub_codex)
     # Simulate an existing setup upgraded from the release before the service.
     j.equal(codex.run("service", "uninstall").code, 0, "remove the service without removing the account")
     (base.parent / "skill-version").write_text("0.0.1")

@@ -683,8 +683,12 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) -> boo
 
 fn setup_replies(cli: &Cli, json: bool) -> bool {
     let started = super::service::setup(cli);
-    if !super::service::expects_automatic_replies(cli) {
+    if !super::service::expects_codex(cli) {
         return true;
+    }
+    if let Err(error) = super::service::codex_program() {
+        eprintln!("Automatic replies are unavailable: {error}.");
+        return false;
     }
     if !started {
         eprintln!("Automatic replies are unavailable.");
