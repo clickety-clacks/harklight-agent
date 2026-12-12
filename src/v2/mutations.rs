@@ -294,7 +294,7 @@ pub fn revise_interactive(
             "base revision does not match the current message",
         ));
     }
-    let (message, warnings) = revised_message_with_fields(
+    let (mut message, warnings) = revised_message_with_fields(
         &item["message"],
         revision
             .title
@@ -308,6 +308,13 @@ pub fn revise_interactive(
     .map_err(|error| WriteFailure::local_refusal(error.message))?;
     for warning in warnings {
         eprintln!("{warning}");
+    }
+    if revision.mementos.is_some() {
+        let mut unchanged_content = message.clone();
+        unchanged_content["created_at"] = item["message"]["created_at"].clone();
+        if unchanged_content == item["message"] {
+            message = unchanged_content;
+        }
     }
     client.report_reply_deprecation(revision.fields.reply, &message["answer_ui"]);
     revise(

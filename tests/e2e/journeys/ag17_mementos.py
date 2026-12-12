@@ -62,14 +62,23 @@ def run(j):
 
     # Changing only agent metadata leaves the person's item and activity alone.
     phone = j.device()
-    person_before = j.item(phone, progress["item_id"])
+    # The shared fixture's legacy device enrollment is an agent connection;
+    # its item view intentionally carries agent metadata and account feed rev.
+    # Compare every person-visible field, retaining person revision and Seen.
+    def visible_item():
+        item = j.item(phone, progress["item_id"])
+        item.pop("rev", None)
+        item["message"].pop("mementos", None)
+        return item
+
+    person_before = visible_item()
     agent_revision = read(progress["item_id"])["revision"]
     agent.ok("progress", "--session", session, "--request", progress["item_id"], "--memento", "metadata-only")
-    j.equal(j.item(phone, progress["item_id"]), person_before, "metadata-only Progress leaves the person item unchanged")
+    j.equal(visible_item(), person_before, "metadata-only Progress leaves the person item unchanged")
     j.equal(read(progress["item_id"])["revision"], agent_revision + 1, "agent revision advances independently")
     agent.ok("revise", "--item-id", progress["item_id"],
              "--base-revision", str(read(progress["item_id"])["revision"]), "--clear-mementos")
-    j.equal(j.item(phone, progress["item_id"]), person_before, "metadata-only revise clear leaves the person item unchanged")
+    j.equal(visible_item(), person_before, "metadata-only revise clear leaves the person item unchanged")
 
     # The two-phase send used by integrations freezes mementos before execution.
     key = str(uuid.uuid4())
@@ -104,9 +113,9 @@ def run(j):
     j.equal(read(progress["item_id"])["message"]["mementos"], [marker], "MCP Progress passes mementos")
     mcp.ok("progress", session=session, request=progress["item_id"], percent=40, stage="verify", mementos=[])
     j.equal(read(progress["item_id"])["message"].get("mementos", []), [], "MCP Progress clears mementos")
-    person_before = j.item(phone, progress["item_id"])
+    person_before = visible_item()
     mcp.ok("progress", session=session, request=progress["item_id"], mementos=["metadata-only-mcp"])
-    j.equal(j.item(phone, progress["item_id"]), person_before, "MCP metadata-only Progress leaves person item unchanged")
+    j.equal(visible_item(), person_before, "MCP metadata-only Progress leaves person item unchanged")
 
 
 
