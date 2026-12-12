@@ -3,13 +3,18 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::Command;
 
 /// The agent app that is running this command, when it can be told.
-/// `HARKLIGHT_AGENT_HARNESS` is set by a launcher that knows its own name
-/// (Tightbeam does); Claude Code and Codex are recognised from the variables
-/// they set for the commands they run.
+/// `HARKLIGHT_HARNESS` is set by a launcher that knows its own name
+/// (Tightbeam sets `tightbeam`); Claude Code and Codex are recognised from the
+/// variables they set for the commands they run.
 fn harness() -> Option<String> {
     let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-    if let Some(name) = set("HARKLIGHT_AGENT_HARNESS") {
-        return Some(name.trim().to_owned());
+    if let Some(name) = set("HARKLIGHT_HARNESS") {
+        let name = name.trim();
+        return Some(if name.eq_ignore_ascii_case("tightbeam") {
+            "Tightbeam".into()
+        } else {
+            name.to_owned()
+        });
     }
     if std::env::var("CLAUDECODE").is_ok_and(|v| v == "1") {
         return Some("Claude Code".into());
@@ -20,8 +25,19 @@ fn harness() -> Option<String> {
     None
 }
 
-/// This computer's host name without any domain suffix.
+/// This computer's name: the friendly computer name on macOS, else the host
+/// name without any domain suffix.
 fn short_host() -> Option<String> {
+    if cfg!(target_os = "macos")
+        && let Ok(output) = Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+        && output.status.success()
+        && let Ok(name) = String::from_utf8(output.stdout)
+        && !name.trim().is_empty()
+    {
+        return Some(name.trim().to_owned());
+    }
     let output = Command::new("hostname").output().ok()?;
     let name = String::from_utf8(output.stdout).ok()?;
     let short = name.trim().split('.').next().unwrap_or("").to_owned();

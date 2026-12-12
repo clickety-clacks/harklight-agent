@@ -5,7 +5,7 @@
 - Name connections for you. `setup`, `setup --hosted` and `enroll start|retry`
   no longer need `--label`: the default is "<app> on <computer>" (for example
   "Claude Code on studio-mac") when the app is Claude Code or Codex, or when a
-  launcher sets `HARKLIGHT_AGENT_HARNESS`; otherwise the computer's name, or
+  launcher sets `HARKLIGHT_HARNESS`; otherwise the computer's name (its macOS computer name where there is one), or
   "Agent". On a terminal setup asks "Name this connection [default]:"; without
   one it uses the default and says how to rename it. An explicit `--label` still
   wins, and a resumed Hosted setup keeps its saved label.

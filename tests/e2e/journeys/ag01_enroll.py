@@ -109,7 +109,7 @@ def run(j):
 
     # Connection names: the default comes from the agent app and the computer.
     host = socket.gethostname().split(".")[0]
-    no_harness = {"CLAUDECODE": "", "CODEX_THREAD_ID": "", "CODEX_CI": "", "HARKLIGHT_AGENT_HARNESS": ""}
+    no_harness = {"CLAUDECODE": "", "CODEX_THREAD_ID": "", "CODEX_CI": "", "HARKLIGHT_HARNESS": ""}
 
     def named(account, env, *extra):
         client = computer.with_env(**{**no_harness, **env})
@@ -124,8 +124,8 @@ def run(j):
             "setup without --label names the connection for Claude Code and this computer")
     j.equal(named("codex", {"CODEX_THREAD_ID": "thread-1", "CODEX_CI": "1"}), f"Codex on {host}",
             "setup without --label names the connection for Codex and this computer")
-    j.equal(named("harness", {"HARKLIGHT_AGENT_HARNESS": "Tightbeam"}), f"Tightbeam on {host}",
-            "a launcher names its own app through HARKLIGHT_AGENT_HARNESS")
+    j.equal(named("harness", {"HARKLIGHT_HARNESS": "tightbeam", "CLAUDECODE": "1"}), f"Tightbeam on {host}",
+            "Tightbeam names its app through HARKLIGHT_HARNESS, ahead of Claude Code detection")
     j.equal(named("hostonly", {}), host, "with no app detected the connection is named for the computer")
     chosen = j.unique("My laptop")
     j.equal(named("explicit", {"CLAUDECODE": "1"}, "--label", chosen), chosen, "--label wins over the default")

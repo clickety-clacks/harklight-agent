@@ -24,7 +24,7 @@ harklight-agent setup --account codex 'harklight://join#…'
 ```
 
 Setup names the connection for the app and this computer, such as "Claude Code on
-studio-mac" (or just the computer's name when it can't tell the app), and shows that name
+studio-mac" (or just the computer's name when it can't tell the app; on a Mac that is the computer name from System Settings), and shows that name
 when you approve. In a terminal it asks "Name this connection [default]:"; press Return to
 keep the default. Without a terminal it uses the default and says how to rename it. Add
 `--label "Connection name"` to choose the name yourself; you can also rename it later on the
