@@ -2,6 +2,7 @@
 from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -48,7 +49,8 @@ def run(j):
         path.write_text(contents)
         path.chmod(0o700)
 
-    script("systemctl", f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{commands}"\n')
+    script("systemctl", f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{commands}"\n'
+           'test "$FAIL_HARKLIGHT_SERVICE" != 1\n')
     script("loginctl", "#!/bin/sh\nprintf 'yes\\n'\n")
     script("systemd-run", '#!/bin/sh\nshift 3\nexec "$@"\n')
     broken = str(uuid4())
@@ -106,6 +108,10 @@ sys.exit(int(thread == "{broken}"))
                                 stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file)
 
     codex = enroll_as("codex", main)
+    failed_setup = codex.with_env(FAIL_HARKLIGHT_SERVICE="1").run("setup")
+    j.check("Automatic replies are unavailable." in failed_setup.err
+            and "Harklight reply service started." not in failed_setup.out,
+            "setup reports a service install failure without claiming replies work")
     # Simulate an existing setup upgraded from the release before the service.
     j.equal(codex.run("service", "uninstall").code, 0, "remove the service without removing the account")
     (base.parent / "skill-version").write_text("0.0.1")
@@ -268,6 +274,22 @@ sys.exit(int(thread == "{broken}"))
                 process.wait(timeout=10)
             j.log(log.read_text())
             j.equal(grouped.run("service", "uninstall").code, 0, "uninstall the service")
+
+    previous = os.environ.get("HARKLIGHT_E2E_PREVIOUS_SERVER_PACKAGE")
+    if previous:
+        older_server = j.extra_server("older-reply-service", package=previous)
+        enrolled = j.agent(server=older_server)
+        status, reply = j.device_request(enrolled, "GET", "/v2/agent/changes?after=0",
+                                         headers={"Harklight-Ack2": "observe"}, server=older_server)
+        if status == 400 and reply.get("field") == "harklight_ack2":
+            older = enroll_as("older", enrolled).with_env(CODEX_THREAD_ID=str(uuid4()))
+            try:
+                result = older.run("setup")
+                j.check("too old for automatic replies" in result.err and "Upgrade the Server" in result.err
+                        and "Harklight reply service started." not in result.out,
+                        "setup reports an older Server and tells the person to upgrade")
+            finally:
+                j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
 
 
 JOURNEYS = [Journey("AG-16 Agent reply service", ["feed"], run)]

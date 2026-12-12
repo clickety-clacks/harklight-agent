@@ -178,8 +178,8 @@ the Server to enable delivery. If automatic replies are unavailable, Codex can
 catch up with `harklight-agent --account codex read --session <session>` when
 work resumes.
 
-On macOS, the service starts at sign-in after a restart and picks up waiting
-replies. On Linux with systemd lingering it starts at boot and stays running
+On macOS, [launchd starts the service at sign-in](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+after a restart and the service picks up waiting replies. On Linux with systemd lingering it starts at boot and stays running
 after logout. Without lingering it starts with the user session.
 
 When the Harklight conversation is done, Codex can run

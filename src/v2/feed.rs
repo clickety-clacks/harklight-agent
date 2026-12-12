@@ -177,7 +177,7 @@ pub enum FeedError {
     Output(io::Error),
     #[error("the Server does not support owner declarations")]
     OwnersUnsupported,
-    #[error("the Server does not support automatic replies. Upgrade the Harklight Server")]
+    #[error("this Harklight Server is too old for automatic replies. Upgrade the Server")]
     ObservationUnsupported,
 }
 

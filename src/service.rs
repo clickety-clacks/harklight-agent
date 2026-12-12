@@ -58,6 +58,12 @@ fn eligible(cli: &Cli) -> bool {
     !cli.embedded
 }
 
+pub(crate) fn expects_automatic_replies(cli: &Cli) -> bool {
+    eligible(cli)
+        && (cli.account.as_deref() == Some("codex")
+            || env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()))
+}
+
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
     if !eligible(cli) {
         return None;
