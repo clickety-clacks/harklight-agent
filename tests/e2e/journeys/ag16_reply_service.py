@@ -254,9 +254,9 @@ sys.exit(int(thread == "{broken}"))
             delivered(group_thread, sent.session, "group answer")
             def group_answer_handed():
                 message = grouped.ok("message-get", "--item-id", sent.item, "--groups")["message"]
-                return any(answer["person_id"] == people["alice"]
-                           and answer["terminal"]["delivery"].get("outcome") == "handed"
-                           for answer in message["shared"]["answers"])
+                terminal = message["terminal"]
+                return (terminal["speaker"]["id"] == people["alice"]
+                        and terminal["delivery"].get("outcome") == "handed")
 
             wait_until(group_answer_handed, "the group answer has a handoff receipt")
             j.equal((home / group_thread).read_text().count("group Chat"), 1,
