@@ -41,8 +41,9 @@ def run(j):
     log = Path(j.path("service.log"))
     commands = Path(j.path("service-manager.log"))
     env = j.client().environ()
-    env.update(PATH=f"{bin_dir}:{env['PATH']}", XDG_CONFIG_HOME=str(config))
-    agent = j.client(name="service-client", env={**env, "CODEX_THREAD_ID": ""})
+    env.update(PATH=f"{bin_dir}:{env['PATH']}", XDG_CONFIG_HOME=str(config),
+               CODEX_THREAD_ID="", CLAUDE_CODE_SESSION_ID="", CLAUDECODE="", HARKLIGHT_HARNESS="")
+    agent = j.client(name="service-client", env=env)
 
     def script(name, contents):
         path = bin_dir / name
@@ -69,7 +70,27 @@ if "group Chat" in text:
         time.sleep(0.1)
 sys.exit(int(thread == "{broken}"))
 ''')
-    j.stands_in.extend(["systemd and logind", "Codex CLI"])
+    claude_activity = home / "claude-activity.json"
+    claude_open, claude_closed = str(uuid4()), str(uuid4())
+    claude_activity.write_text("unavailable")
+    script("claude", f'''#!/usr/bin/env python3
+from pathlib import Path
+import os
+import sys
+
+if sys.argv[1:] == ["agents", "--json"]:
+    activity = Path({str(claude_activity)!r}).read_text()
+    if activity == "unavailable":
+        sys.exit(1)
+    print(activity)
+    sys.exit(0)
+_, mode, resume, thread, text = sys.argv
+assert (mode, resume) == ("--print", "--resume")
+assert os.getcwd() == {str(Path.cwd())!r}
+with (Path.home() / thread).open("a") as stream:
+    stream.write(text + "\\n")
+''')
+    j.stands_in.extend(["systemd and logind", "Codex CLI", "Claude Code CLI"])
 
     def enroll_as(name, enrolled):
         identity = home / ".local/share/harklight-agent/accounts" / name / "identity"
@@ -93,7 +114,7 @@ sys.exit(int(thread == "{broken}"))
             return text in output and f"Harklight update for session {session}:" in output
 
         wait_until(received, f"{text} queued for {thread}")
-        j.check(True, f"{text} arrived in the originating Codex thread")
+        j.check(True, f"{text} arrived in the originating conversation")
 
     def handed_chat(person, item, text, *flags):
         def handed():
@@ -152,9 +173,11 @@ sys.exit(int(thread == "{broken}"))
     first = j.send(first_sender, "--reply", sender=sender)
     second = j.send(second_sender, "--reply", sender=sender)
     third = j.send(third_sender, "--reply", sender=sender)
-    nested_claude = codex.with_env(CODEX_THREAD_ID=second_thread,
-                                  CLAUDE_CODE_SESSION_ID=str(uuid4()), CLAUDECODE="1")
-    unrouted = j.send(nested_claude, "--reply", sender=sender)
+    unrouted = j.send(codex, "--reply", sender=sender)
+    claude_first = j.send(codex.with_env(CODEX_THREAD_ID=second_thread,
+                                        CLAUDE_CODE_SESSION_ID=claude_open, CLAUDECODE="1"),
+                          "--reply", sender=sender)
+    claude_second = j.send(secondary.with_env(CLAUDE_CODE_SESSION_ID=claude_closed), "--reply", sender=sender)
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
@@ -209,7 +232,18 @@ sys.exit(int(thread == "{broken}"))
             entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
             entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
             j.equal(entry["delivery"]["delivered"], False,
-                    "Claude Code's Chat remains available to its own listener even with an inherited Codex thread")
+                    "unrouted Chat remains available to its owner")
+
+            phone.ok("person-reply", "--item-id", claude_first.item, "--text", "Claude held Chat")
+            phone.ok("person-reply", "--item-id", claude_second.item, "--text", "Claude closed Chat")
+            wait_until(lambda: "holding Claude Code replies" in log.read_text(), "failed inspection is logged")
+            j.check(not (home / claude_open).exists() and not (home / claude_closed).exists(),
+                    "a failed active-session check cannot resume a Claude conversation")
+            claude_activity.write_text(json.dumps([{"pid": 123, "kind": "interactive", "sessionId": claude_open}]))
+            delivered(claude_closed, claude_second.session, "Claude closed Chat")
+            j.check(not (home / claude_open).exists(), "Claude's open conversation stays pending")
+            claude_activity.write_text("[]")
+            delivered(claude_open, claude_first.session, "Claude held Chat")
 
             replacement = j.send(second_sender, "--reply", sender=sender, session=first.session)
             phone.ok("person-reply", "--item-id", replacement.item, "--text", "replacement Chat")

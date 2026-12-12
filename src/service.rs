@@ -1,3 +1,4 @@
+mod claude;
 mod platform;
 
 use std::{
@@ -58,19 +59,46 @@ fn eligible(cli: &Cli) -> bool {
     !cli.embedded
 }
 
-pub(crate) fn expects_codex(cli: &Cli) -> bool {
-    let named_codex = cli.account.as_deref() == Some("codex");
-    let inside_claude = cli.account.as_deref() == Some("claude-code")
-        || env::var("CLAUDECODE").is_ok_and(|value| value == "1")
-        || (!named_codex
-            && env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()));
-    eligible(cli)
-        && !inside_claude
-        && (named_codex || env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()))
+fn session_id(key: &str) -> Option<String> {
+    env::var(key).ok()?.parse::<Uuid>().ok().map(|id| id.to_string())
 }
 
-pub(crate) fn codex_program() -> Result<PathBuf> {
-    find_program("codex").ok_or_else(|| "codex is not on PATH".into())
+fn account_program(name: &str) -> Option<&'static str> {
+    match name {
+        "codex" => Some("codex"),
+        "claude-code" => Some("claude"),
+        _ => None,
+    }
+}
+
+pub(crate) fn expected_program(cli: &Cli) -> Option<&'static str> {
+    if !eligible(cli) {
+        return None;
+    }
+    if let Some(program) = cli.account.as_deref().and_then(account_program) {
+        return Some(program);
+    }
+    if session_id("CLAUDE_CODE_SESSION_ID").is_some() {
+        return Some("claude");
+    }
+    session_id("CODEX_THREAD_ID").map(|_| "codex")
+}
+
+pub(crate) fn program_on_path(program: &str) -> Result<PathBuf> {
+    find_program(program).ok_or_else(|| format!("{program} is not on PATH").into())
+}
+
+pub(crate) fn check_program(program: &str) -> Result<PathBuf> {
+    let path = program_on_path(program)?;
+    if program == "claude" {
+        claude::check(&path)?;
+    }
+    Ok(path)
+}
+
+pub(crate) fn program_status(program: &str, path: &Path) -> String {
+    let label = if program == "claude" { "Claude Code" } else { "Codex" };
+    format!("{label} executable: {}", path.display())
 }
 
 fn account_option(cli: &Cli) -> String {
@@ -96,19 +124,13 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    if !expects_codex(cli) {
+    if !eligible(cli) {
         return None;
     }
-    let conversation = env::var("CODEX_THREAD_ID")
-        .ok()?
-        .parse::<Uuid>()
-        .ok()?
-        .to_string();
+    let target = harness_target(cli)?;
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
-        eprintln!(
-            "Automatic Harklight replies are unavailable. Run harklight-agent setup to start the reply service."
-        );
+        eprintln!("Automatic Harklight replies are unavailable. Run harklight-agent setup to start the reply service.");
         return None;
     }
     if !base.join("connections").join(account_name(cli)).is_file()
@@ -123,18 +145,43 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         eprintln!("Could not start the Harklight reply service: {error}");
         return None;
     }
-    let executable = match codex_program() {
-        Ok(program) => program,
+    Some(target)
+}
+
+fn harness_target(cli: &Cli) -> Option<WakeTarget> {
+    let directory = env::current_dir().ok()?;
+    let codex = session_id("CODEX_THREAD_ID");
+    let claude = session_id("CLAUDE_CODE_SESSION_ID");
+    let (kind, program, home_var, conversation, working_directory) = match (codex, claude) {
+        (Some(id), None) => ("codex", "codex", "CODEX_HOME", id, None),
+        (Some(id), Some(_))
+            if cli.account.as_deref() == Some("codex")
+                && !env::var("CLAUDECODE").is_ok_and(|value| value == "1") =>
+        {
+            ("codex", "codex", "CODEX_HOME", id, None)
+        }
+        (_, Some(id)) => (
+            "claude-code",
+            "claude",
+            "CLAUDE_CONFIG_DIR",
+            id,
+            Some(directory.clone()),
+        ),
+        (None, None) => return None,
+    };
+    let executable = match program_on_path(program) {
+        Ok(executable) => executable,
         Err(error) => {
             eprintln!("Automatic Harklight replies are unavailable: {error}.");
             return None;
         }
     };
     Some(WakeTarget {
-        kind: "codex".into(),
+        kind: kind.into(),
         conversation,
         executable,
-        home: env::var_os("CODEX_HOME").map(PathBuf::from),
+        home: env::var_os(home_var).map(|path| directory.join(path)),
+        working_directory,
     })
 }
 
@@ -198,7 +245,7 @@ pub(crate) fn setup(cli: &Cli) -> bool {
         Ok(()) => true,
         Err(error) => {
             eprintln!("Could not start the Harklight reply service: {error}");
-            if expects_codex(cli) {
+            if expected_program(cli).is_some() {
                 eprintln!("{}", setup_retry_hint(cli));
             }
             false
@@ -223,15 +270,12 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
 }
 
 fn status(base: &Path, cli: &Cli) -> Result<()> {
-    let checked_codex = expects_codex(cli);
-    if checked_codex {
-        let program = codex_program().map_err(|error| {
-            format!(
-                "Automatic replies are unavailable: {error}. {}",
-                read_hint(cli)
-            )
+    let checked_program = expected_program(cli);
+    if let Some(program) = checked_program {
+        let path = check_program(program).map_err(|error| {
+            format!("Automatic replies are unavailable: {error}. {}", read_hint(cli))
         })?;
-        println!("Codex executable: {}", program.display());
+        println!("{}", program_status(program, &path));
     }
     platform::status().map_err(|error| format!("{error}. {}", setup_retry_hint(cli)))?;
     let mut connections = list_connections(base)?;
@@ -243,9 +287,11 @@ fn status(base: &Path, cli: &Cli) -> Result<()> {
     }
     let mut all_ready = true;
     for (name, connection) in connections {
-        if name == "codex" && !checked_codex {
-            match codex_program() {
-                Ok(program) => println!("Codex executable: {}", program.display()),
+        if let Some(program) = account_program(&name)
+            && checked_program != Some(program)
+        {
+            match check_program(program) {
+                Ok(path) => println!("{}", program_status(program, &path)),
                 Err(error) => {
                     all_ready = false;
                     eprintln!("{name}: automatic replies are unavailable: {error}.");
@@ -359,7 +405,7 @@ fn deliver_and_confirm(
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            deliver(delivery)?;
+            deliver(delivery, &connection.device_id)?;
             let Some(op_id) = journal.finish_wake(&delivery.event)? else {
                 return Ok(());
             };
@@ -394,7 +440,11 @@ fn deliver_and_confirm(
     Ok(())
 }
 
-fn deliver(delivery: &WakeDelivery) -> Result<()> {
+fn deliver(delivery: &WakeDelivery, device_id: &str) -> Result<()> {
+    let prompt = format!(
+        "Harklight update for session {}:\n{}",
+        delivery.session, delivery.update
+    );
     match delivery.target.kind.as_str() {
         "codex" => {
             let target = &delivery.target;
@@ -424,13 +474,11 @@ fn deliver(delivery: &WakeDelivery) -> Result<()> {
                         "--resume",
                         "--message",
                     ])
-                    .arg(format!(
-                        "Harklight update for session {}:\n{}",
-                        delivery.session, delivery.update
-                    )),
+                    .arg(prompt),
             )?;
             Ok(())
         }
+        "claude-code" => claude::resume(delivery, device_id),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
     }
 }
@@ -469,6 +517,7 @@ fn run(base: &Path) -> Result<()> {
     let mut refused = HashMap::new();
     let mut working = HashSet::new();
     let mut failed = HashMap::new();
+    let mut claude_sessions = claude::Activity::default();
     let (done, outcomes) = mpsc::channel::<DeliveryResult>();
     loop {
         let now = Instant::now();
@@ -538,6 +587,7 @@ fn run(base: &Path) -> Result<()> {
                 failed.insert((device, event), now + RETRY_DELAY);
             }
         }
+        claude_sessions.collect();
         for listener in listeners.values() {
             if listener.stop.load(Ordering::Relaxed) {
                 continue;
@@ -559,10 +609,17 @@ fn run(base: &Path) -> Result<()> {
                     route.conversation.clone(),
                 );
                 if failed.contains_key(&(device.clone(), delivery.event.clone()))
-                    || !working.insert(target.clone())
+                    || working.contains(&target)
                 {
                     continue;
                 }
+                if delivery.handoff.is_none()
+                    && route.kind == "claude-code"
+                    && !claude_sessions.can_resume(route)
+                {
+                    continue;
+                }
+                working.insert(target.clone());
                 let done = done.clone();
                 let client = listener.client.clone();
                 let config = listener.config.clone();
