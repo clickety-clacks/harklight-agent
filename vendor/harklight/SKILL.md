@@ -57,8 +57,9 @@ sees on notifications.
 returned handle on subsequent sends. The reply service records the Claude
 session automatically. Replies and Chat wait while the session is open.
 After it closes, the service resumes that session to handle each pending reply.
-Leave delivery for these sessions to the service. If setup reports automatic
-replies are unavailable, share its output as printed and catch up with
+Use a Claude Code release that supports `claude agents --json`. Leave delivery
+for these sessions to the service. If setup reports automatic replies are
+unavailable, share its output as printed and catch up with
 `harklight-agent --account claude-code read --session <session>` when work resumes.
 When the Harklight conversation is done, run
 `harklight-agent --account claude-code session end --session <session>`.

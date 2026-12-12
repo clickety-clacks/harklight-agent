@@ -101,7 +101,11 @@ pub(crate) fn check_program(program: &str) -> Result<PathBuf> {
 }
 
 pub(crate) fn program_status(program: &str, path: &Path) -> String {
-    let label = if program == "claude" { "Claude Code" } else { "Codex" };
+    let label = if program == "claude" {
+        "Claude Code"
+    } else {
+        "Codex"
+    };
     format!("{label} executable: {}", path.display())
 }
 
@@ -279,7 +283,10 @@ fn status(base: &Path, cli: &Cli) -> Result<()> {
     let checked_program = expected_program(cli);
     if let Some(program) = checked_program {
         let path = check_program(program).map_err(|error| {
-            format!("Automatic replies are unavailable: {error}. {}", read_hint(cli))
+            format!(
+                "Automatic replies are unavailable: {error}. {}",
+                read_hint(cli)
+            )
         })?;
         println!("{}", program_status(program, &path));
     }

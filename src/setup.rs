@@ -689,7 +689,10 @@ fn setup_replies(cli: &Cli, json: bool) -> bool {
     let path = match super::service::check_program(program) {
         Ok(path) => path,
         Err(error) => {
-            eprintln!("Automatic replies are unavailable: {error}. {}", super::service::read_hint(cli));
+            eprintln!(
+                "Automatic replies are unavailable: {error}. {}",
+                super::service::read_hint(cli)
+            );
             return false;
         }
     };

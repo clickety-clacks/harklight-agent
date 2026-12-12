@@ -124,6 +124,10 @@ The service holds replies and Chat while that session remains open. Once
 the session closes, the service starts a headless Claude Code resume for
 each reply, one process and turn per reply.
 
+Reopening that Claude session can overlap the whole headless turn. `/clear`
+starts a new Claude session. Pending replies stay attached to the session
+that sent the request.
+
 Use a Claude Code version that supports `claude agents --json`. Leave delivery
 for those sessions to the service. If setup reports automatic replies are
 unavailable, Claude Code can catch up with

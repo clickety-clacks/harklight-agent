@@ -42,7 +42,8 @@ def run(j):
     commands = Path(j.path("service-manager.log"))
     env = j.client().environ()
     env.update(PATH=f"{bin_dir}:{env['PATH']}", XDG_CONFIG_HOME=str(config),
-               CODEX_THREAD_ID="", CLAUDE_CODE_SESSION_ID="", CLAUDECODE="", HARKLIGHT_HARNESS="")
+               CODEX_THREAD_ID="", CLAUDE_CODE_SESSION_ID="", CLAUDECODE="",
+               CLAUDE_CONFIG_DIR=str(home / "claude-settings"), HARKLIGHT_HARNESS="")
     agent = j.client(name="service-client", env=env)
 
     def script(name, contents):
@@ -74,6 +75,7 @@ sys.exit(int(thread == "{broken}"))
     claude_open, claude_closed = str(uuid4()), str(uuid4())
     claude_activity.write_text("unavailable")
     script("claude", f'''#!/usr/bin/env python3
+import json
 from pathlib import Path
 import os
 import sys
@@ -89,6 +91,10 @@ assert (mode, resume) == ("--print", "--resume")
 assert os.getcwd() == {str(Path.cwd())!r}
 with (Path.home() / thread).open("a") as stream:
     stream.write(text + "\\n")
+if "Claude declined after recording" in text:
+    record = {{"type": "user", "message": {{"role": "user", "content": [{{"type": "text", "text": text}}]}}}}
+    (Path.home() / "last-claude-prompt.json").write_text(json.dumps(record) + "\\n")
+    sys.exit(1)
 ''')
     j.stands_in.extend(["systemd and logind", "Codex CLI", "Claude Code CLI"])
 
@@ -156,7 +162,26 @@ with (Path.home() / thread).open("a") as stream:
     codex.ok("journal-id")
     j.check((base / "connections" / "codex").is_file(),
             "the first command after upgrading an enrolled account installs the service")
-    secondary = enroll_as("local", other)
+    secondary = enroll_as("claude-code", other)
+    older_claude_setup = secondary.run("setup")
+    older_claude_status = secondary.run("service", "status")
+    j.check("update Claude Code" in older_claude_setup.err
+            and "read --session <session>" in older_claude_setup.err
+            and "Harklight reply service started." not in older_claude_setup.out,
+            "Claude Code setup explains how to update and read when active-session inspection is unavailable")
+    j.check(older_claude_status.code != 0 and "update Claude Code" in older_claude_status.err,
+            "Claude Code service status rejects unsupported activity inspection")
+    claude_stub = bin_dir / "claude"
+    saved_stub = bin_dir / "claude-fixture"
+    claude_stub.rename(saved_stub)
+    try:
+        missing = secondary.with_env(PATH=f"{bin_dir}:/usr/bin:/bin")
+        j.check("claude is not on PATH" in missing.run("setup").err,
+                "setup reports when Claude Code is missing")
+        j.check("claude is not on PATH" in missing.run("service", "status").err,
+                "service status reports when Claude Code is missing")
+    finally:
+        saved_stub.rename(claude_stub)
     service_status = codex.run("service", "status")
     j.equal(service_status.code, 0, "status confirms the service and the selected Server")
     j.check("codex: Server supports automatic replies." in service_status.out,
@@ -244,6 +269,20 @@ with (Path.home() / thread).open("a") as stream:
             j.check(not (home / claude_open).exists(), "Claude's open conversation stays pending")
             claude_activity.write_text("[]")
             delivered(claude_open, claude_first.session, "Claude held Chat")
+            text = "Claude declined after recording"
+            reply = phone.ok("person-reply", "--item-id", claude_second.item, "--text", text)
+            event = reply["response"]["entry"]["entry_id"]
+            wait_until(lambda: f"Could not deliver Harklight update entry:{event}" in log.read_text(),
+                       "a Claude turn that fails before its transcript can be read stays pending")
+            transcript = home / "claude-settings" / "projects" / "fixture" / f"{claude_closed}.jsonl"
+            transcript.parent.mkdir(parents=True)
+            transcript.write_text((home / "last-claude-prompt.json").read_text())
+            process.terminate()
+            process.wait(timeout=10)
+            process = start_service(log_file)
+            handed_chat(phone, claude_second.item, text)
+            j.equal((home / claude_closed).read_text().count(text), 1,
+                    "a prompt present in the Claude transcript is acknowledged without another resume")
 
             replacement = j.send(second_sender, "--reply", sender=sender, session=first.session)
             phone.ok("person-reply", "--item-id", replacement.item, "--text", "replacement Chat")

@@ -125,13 +125,20 @@ pub(super) fn check(executable: &Path) -> Result<()> {
     let config_dir = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     active_sessions(executable, config_dir.as_deref())
         .map(|_| ())
-        .map_err(|error| format!("update Claude Code to a version that supports `claude agents --json` ({error})").into())
+        .map_err(|error| {
+            format!(
+                "update Claude Code to a version that supports `claude agents --json` ({error})"
+            )
+            .into()
+        })
 }
 
 fn transcript_contains(target: &WakeTarget, header: &str) -> Result<bool> {
     let projects = match &target.home {
         Some(dir) => dir.join("projects"),
-        None => PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?).join(".claude/projects"),
+        None => {
+            PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?).join(".claude/projects")
+        }
     };
     let projects = match fs::read_dir(projects) {
         Ok(projects) => projects,
@@ -159,11 +166,15 @@ fn transcript_contains(target: &WakeTarget, header: &str) -> Result<bool> {
                 continue;
             }
             let content = &record["message"]["content"];
-            if content.as_str().is_some_and(|text| text.starts_with(header))
+            if content
+                .as_str()
+                .is_some_and(|text| text.starts_with(header))
                 || content.as_array().is_some_and(|blocks| {
                     blocks.iter().any(|block| {
                         block["type"] == "text"
-                            && block["text"].as_str().is_some_and(|text| text.starts_with(header))
+                            && block["text"]
+                                .as_str()
+                                .is_some_and(|text| text.starts_with(header))
                     })
                 })
             {
@@ -195,7 +206,10 @@ pub(super) fn resume(delivery: &WakeDelivery, device_id: &str) -> Result<()> {
     }
     // A manual reopen can overlap the whole headless turn.
     let result = run_command(command.stdout(Stdio::null()).args([
-        "--print", "--resume", &target.conversation, &prompt,
+        "--print",
+        "--resume",
+        &target.conversation,
+        &prompt,
     ]));
     if let Err(error) = result {
         if transcript_contains(target, &header)? {
