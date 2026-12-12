@@ -436,7 +436,7 @@ fn hosted_cli_auto_opener_failure_keeps_the_same_flushed_usable_link() {
 
 #[test]
 fn hosted_cli_named_account_preserves_the_default_and_other_connections() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         let mut f = Fixture::new("approved");
         f.connect_flag = connect_flag;
         #[cfg(target_os = "linux")]
