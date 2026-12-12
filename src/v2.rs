@@ -49,6 +49,7 @@ pub struct AgentClient {
     server_binding: String,
     identity: EnrolledIdentity,
     ack2: bool,
+    observe: bool,
     focus: bool,
     shared: bool,
     groups: bool,
@@ -85,6 +86,7 @@ impl AgentClient {
             address: identity.address.clone(),
             identity,
             ack2: false,
+            observe: false,
             focus: false,
             shared: false,
             groups: false,
@@ -102,6 +104,11 @@ impl AgentClient {
     pub fn with_groups(mut self) -> Self {
         self.shared = true;
         self.groups = true;
+        self
+    }
+
+    pub fn with_observation(mut self) -> Self {
+        self.observe = true;
         self
     }
 
@@ -194,6 +201,9 @@ impl AgentClient {
             .request(method, self.url(&path)?)
             .header(ACCEPT, "application/json")
             .header("Idempotency-Key", write.key.to_string());
+        if self.observe {
+            request = request.header("Harklight-Ack2", "observe");
+        }
         if let Some(tag) = write.if_match {
             request = request.header(IF_MATCH, tag);
         }

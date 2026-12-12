@@ -150,8 +150,12 @@ pub(crate) fn run(
                 cli.ca_file = None;
                 cli.device_port = None;
                 let _ = device_identity(cli);
-                setup::finish_hosted(cli, purpose, json_output);
-                outcome(state, cli.account.as_deref(), &body, json_output);
+                let automatic_replies = setup::finish_hosted(cli, purpose, json_output);
+                if automatic_replies || json_output {
+                    outcome(state, cli.account.as_deref(), &body, json_output);
+                } else {
+                    println!("Harklight account connected. Automatic replies are unavailable.");
+                }
                 return;
             }
             _ => {

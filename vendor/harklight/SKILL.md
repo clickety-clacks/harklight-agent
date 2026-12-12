@@ -54,7 +54,27 @@ sees on notifications.
 
 **Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
 
-**Codex:** Codex cannot wake itself when a reply arrives. After a send, give the person this thread's ID (`echo "$CODEX_THREAD_ID"`) and the session handle so they can run the wake loop in Harklight Server's SELF_HOST.md ("Wake the agent when a reply arrives"). With the loop running, each reply arrives as a new message in this thread that carries the `listen` output; handle the event from that message, because the loop has already read it. Without the loop, run `harklight-agent --account codex read --session <session>` when your work resumes. To reopen a thread that is not open anywhere, the person can run `codex exec resume <thread-id>`.
+**Codex:** Harklight Agent setup starts the background reply service. Send
+from the Codex conversation that should receive the reply. Use
+`harklight-agent --account codex send --session new` for a new Harklight
+conversation and pass its session handle on subsequent sends. The Agent
+records the Codex thread on send and queues replies and Chat in that thread.
+When the Harklight conversation is done, run
+`harklight-agent --account codex session end --session <session>`.
+
+Run `harklight-agent --account codex service status` to check the service and
+Server support after setup or when automatic delivery fails. If the Agent
+does not recognize `service`, use an Agent release that includes it. Report
+the setup or send output as printed if it says automatic replies are unavailable. If the
+service is unavailable, use
+`harklight-agent --account codex read --session <session>` when work resumes.
+If the Server does not support automatic replies, ask the person to upgrade
+it. Request sandbox approval if Codex requires it during setup or a send.
+
+On macOS, [launchd starts the service at sign-in](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+after a restart and the service picks up waiting replies. On Linux, the user service starts at boot and stays running
+after logout when lingering is enabled. Otherwise it starts with the user
+session.
 
 **Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
 
@@ -391,10 +411,13 @@ Feed output is not proof that a harness received an entry. Real same-session
 background-completion delivery must be established by the integration. Do not
 claim it from a running process, pending background task or printed line.
 
-The standalone CLI does not provide a managed runtime's wake integration.
-An existing runtime may own that integration and deliver entries into its
-originating agent session. Follow that runtime's supported send/receive
-procedure.
+A connection feed opened with `Harklight-Ack2: observe` leaves replies
+pending and does not mark conversations as listening. Integrations using
+this mode can report handoff for a specific reply after its harness receives it.
+
+Use the Harklight Agent reply service for Codex when the installed CLI
+provides it. A managed runtime may provide its own wake integration.
+Follow that runtime's send and receive procedure.
 
 Keep unsupported work with its current task owner, report the actual limitation
 and use a supported continuation or a later one-shot read. Do not fabricate a

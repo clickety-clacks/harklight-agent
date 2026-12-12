@@ -18,8 +18,10 @@ use uuid::Uuid;
 
 mod progress_files;
 mod v2_feed;
+mod wake;
 pub(crate) use progress_files::is_progress;
 pub(crate) use v2_feed::{DeliveryAttempt, DeliveryPages};
+pub use wake::{WakeDelivery, WakeTarget};
 
 #[derive(Debug, Error)]
 pub enum JournalError {
@@ -94,6 +96,8 @@ pub struct PreparedSend {
     pub inputs: Value,
     pub request: Value,
     pub files: Vec<crate::files::FileManifestEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_target: Option<WakeTarget>,
 }
 
 /// Private local bytes and the server identity for one upload associated with
@@ -191,6 +195,21 @@ impl JournalStore {
                 sender TEXT NOT NULL, local_id TEXT NOT NULL, item_id TEXT NOT NULL,
                 PRIMARY KEY(sender, local_id)
              );
+             CREATE TABLE IF NOT EXISTS wake_routes (
+                session TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS wake_items (
+                item TEXT PRIMARY KEY NOT NULL, session TEXT NOT NULL, op_id TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS wake_updates (
+                event TEXT PRIMARY KEY NOT NULL, item TEXT NOT NULL,
+                payload TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS wake_handoffs (
+                event TEXT PRIMARY KEY NOT NULL, op_id TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS wake_items_by_session ON wake_items(session);
+             CREATE INDEX IF NOT EXISTS wake_updates_pending ON wake_updates(item) WHERE delivered = 0;
              CREATE INDEX IF NOT EXISTS operations_by_session_message
                 ON operations(session_handle, message_id, op_id);
              CREATE INDEX IF NOT EXISTS operations_pending_by_session
@@ -530,6 +549,9 @@ impl JournalStore {
                     return Err(JournalError::OperationConflict(op_id));
                 }
                 write_v2_item_id(tx, sender, &op_id.to_string(), item_id)?;
+                wake::bind_send(tx, &operation, item_id)?;
+            } else if operation.kind == "session-end" {
+                wake::end_session(tx, operation.session_handle)?;
             }
             operation.state = OperationState::Committed;
             operation.updated_at_ms = now_ms();
@@ -919,6 +941,7 @@ mod tests {
         let key = Uuid::new_v4();
         let sender = "app:example";
         let prepared = PreparedSend {
+            wake_target: None,
             inputs: json!({"session":"new","sender":sender,"message":{"title":"Example"}}),
             request: json!({"session":session,"sender":sender,"message":{"title":"Example"}}),
             files: Vec::new(),

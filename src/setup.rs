@@ -130,11 +130,17 @@ pub(super) fn run(
     if let Err(error) = record_skill_version() {
         eprintln!("Could not record the installed Harklight skill version: {error}");
     }
+    let automatic_replies = setup_replies(cli, false);
     print_usage(cli, &directory);
     list_accounts(cli);
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
         test_connection(&client.with_ack2(true), &mut journal);
+        if automatic_replies {
+            println!("Connected.");
+        } else {
+            println!("Harklight account connected. Automatic replies are unavailable.");
+        }
         println!(
             "In the app you just connected, ask your agent:\nLast, use the Harklight skill to send me one plain FYI titled \"Harklight is connected: <App> on <computer>\", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked."
         );
@@ -483,12 +489,21 @@ fn release(version: &str) -> Option<Vec<u64>> {
 /// `harklight-agent setup` does, and record that version. An older copy on the
 /// same computer leaves the skill and the record alone. A failure is reported
 /// on stderr and the command continues; the next run tries again.
-pub(super) fn refresh_after_upgrade() {
+pub(super) fn refresh_after_upgrade(cli: &Cli) {
     let recorded = skill_version_file()
         .ok()
         .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|version| release(&version));
     if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
+        return;
+    }
+    if account::is_enrolled(&identity_dir(cli)) {
+        super::service::setup(cli);
+    } else if account::names().iter().any(|name| {
+        account::identity_dir(name).is_ok_and(|directory| account::is_enrolled(&directory))
+    }) {
+        // A command such as "accounts" can run with no selected connection.
+        // Defer the refresh until a command uses an enrolled account.
         return;
     }
     if install_skill(true, true)
@@ -572,7 +587,6 @@ fn test_connection(client: &AgentClient, journal: &mut JournalStore) {
         },
     )
     .unwrap_or_else(|error| write_failure(error));
-    println!("Connected.");
 }
 
 fn send_test_question(
@@ -584,6 +598,7 @@ fn send_test_question(
         client,
         journal,
         &sends::SendInput {
+            wake_target: None,
             session: Some("new"),
             sender,
             title: "Harklight is connected",
@@ -641,7 +656,7 @@ fn format_test_answer(terminal: &Value) -> String {
 /// Finish the Hosted Connect path after the approved identity is durable.
 /// Browser consent is the completion action; don't add setup's invitation-era
 /// test question as another required person action.
-pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
+pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) -> bool {
     let directory = identity_dir(cli);
     if let Some(purpose) = purpose {
         account::set_purpose(&directory, purpose)
@@ -663,4 +678,42 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
             list_accounts(cli);
         }
     }
+    setup_replies(cli, json)
+}
+
+fn setup_replies(cli: &Cli, json: bool) -> bool {
+    let started = super::service::setup(cli);
+    if !super::service::expects_codex(cli) {
+        return true;
+    }
+    let program = match super::service::codex_program() {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!(
+                "Automatic replies are unavailable: {error}. {}",
+                super::service::read_hint(cli)
+            );
+            return false;
+        }
+    };
+    if !json {
+        println!("Codex executable: {}", program.display());
+    }
+    if !started {
+        eprintln!("Automatic replies are unavailable.");
+        return false;
+    }
+    let client =
+        AgentClient::new(device_identity(cli)).unwrap_or_else(|error| fail(error.to_string(), 1));
+    if let Err(error) = feed::check_observation(&client) {
+        eprintln!(
+            "Automatic replies are unavailable: {error}. {}",
+            super::service::read_hint(cli)
+        );
+        return false;
+    }
+    if !json {
+        println!("Harklight reply service started. The Server supports automatic replies.");
+    }
+    true
 }
