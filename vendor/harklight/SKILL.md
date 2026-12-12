@@ -1,6 +1,6 @@
 ---
 name: harklight
-version: "0.2.55"
+version: "0.2.57"
 description: >-
   Send the person a question, a decision with choices or a notice through
   Harklight, and read their answer, with the harklight-agent command.
@@ -15,12 +15,20 @@ in the person's attention list (iPhone app or web) and returns their answers.
 
 Each agent app on this computer gets its own connection, covering all of that app's agents,
 so the person can see which app sent a message and remove one without touching the others.
-The person creates and approves a separate invitation for each app, for example:
+
+The person connects each app through web sign-in, for example:
 
 ```sh
-harklight-agent setup --account claude-code '<invitation link>'
-harklight-agent setup --account codex '<invitation link>'
+harklight-agent setup --account claude-code
+harklight-agent setup --account codex
 ```
+
+Setup opens or prints a link. The person signs in, checks the connection name
+and chooses **Connect**; setup waits, then finishes. For a self-hosted Server,
+add its web address, for example
+`harklight-agent setup --account claude-code --server https://harklight.example`,
+with `--ca-file` when the Server uses its own certificate authority. If setup is
+interrupted, `harklight-agent --account claude-code setup` continues it.
 
 Setup names each connection for the app and the computer, such as "Claude Code on
 studio-mac", and asks the person to confirm the name on a terminal. Don't type a
@@ -66,6 +74,15 @@ To Show in a signed-in browser session, pass its exact `device_id` from
 recently active native device.
 
 The MCP tools are `focus` and `show`.
+
+### Person Seen reversal
+
+On the person API, SQLite builds may advertise `features.unseen` for API
+2026-12-12 and later. `POST /v2/items/{id}/unseen` with the current
+`request_revision` returns `WriteResult.item` and reverses only the person's
+Seen state. It does not reverse acknowledgment or answers, alter ranking,
+or notify the sender. This is not an Agent receipt or an Agent command.
+Older APIs, shared items and PostgreSQL do not gain this capability.
 
 # Harklight conversation core
 
