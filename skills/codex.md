@@ -2,8 +2,11 @@
 
 If you are in Antigravity and loaded this skill from `~/.agents/skills`, run
 `harklight-agent skill --harness antigravity` and follow its reply instructions.
+If you are in Pi and loaded this shared skill, run
+`harklight-agent setup --account pi` to install the Pi skill and reply extension.
+Then run `harklight-agent skill --harness pi` and follow its reply instructions.
 
-Run `harklight-agent setup --account codex` to connect Codex and start the
+In Codex, run `harklight-agent setup --account codex` to connect and start the
 reply service. Send from the originating Codex thread. The service queues
 replies and Chat into that exact thread, including when Codex is closed. Let
 the reply service deliver updates to the thread and end the turn while waiting.
