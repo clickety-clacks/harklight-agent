@@ -60,7 +60,11 @@ fn eligible(cli: &Cli) -> bool {
 }
 
 fn session_id(key: &str) -> Option<String> {
-    env::var(key).ok()?.parse::<Uuid>().ok().map(|id| id.to_string())
+    env::var(key)
+        .ok()?
+        .parse::<Uuid>()
+        .ok()
+        .map(|id| id.to_string())
 }
 
 fn account_program(name: &str) -> Option<&'static str> {
@@ -130,7 +134,9 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
     let target = harness_target(cli)?;
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
-        eprintln!("Automatic Harklight replies are unavailable. Run harklight-agent setup to start the reply service.");
+        eprintln!(
+            "Automatic Harklight replies are unavailable. Run harklight-agent setup to start the reply service."
+        );
         return None;
     }
     if !base.join("connections").join(account_name(cli)).is_file()

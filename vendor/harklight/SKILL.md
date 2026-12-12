@@ -52,7 +52,16 @@ its own name. The person sees it next to the connection's name, for example
 `Claude Code · via Build box tool`. `--display-name` sets the name the person
 sees on notifications.
 
-**Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
+**Claude Code:** Send from the originating Claude Code session with
+`harklight-agent --account claude-code send --session new` and use the
+returned handle on subsequent sends. The reply service records the Claude
+session automatically. Replies and Chat wait while the session is open.
+After it closes, the service resumes that session to handle each pending reply.
+Leave delivery for these sessions to the service. If setup reports automatic
+replies are unavailable, share its output as printed and catch up with
+`harklight-agent --account claude-code read --session <session>` when work resumes.
+When the Harklight conversation is done, run
+`harklight-agent --account claude-code session end --session <session>`.
 
 **Codex:** Harklight Agent setup starts the background reply service. Send
 from the Codex conversation that should receive the reply. Use
@@ -415,8 +424,8 @@ A connection feed opened with `Harklight-Ack2: observe` leaves replies
 pending and does not mark conversations as listening. Integrations using
 this mode can report handoff for a specific reply after its harness receives it.
 
-Use the Harklight Agent reply service for Codex when the installed CLI
-provides it. A managed runtime may provide its own wake integration.
+Use the Harklight Agent reply service for Codex and closed Claude Code
+sessions when the installed CLI provides it. A managed runtime may provide its own wake integration.
 Follow that runtime's send and receive procedure.
 
 Keep unsupported work with its current task owner, report the actual limitation

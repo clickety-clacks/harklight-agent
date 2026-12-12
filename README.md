@@ -114,24 +114,23 @@ on macOS.
 ## Claude Code
 
 Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
-`~/.claude` exists. In Claude Code, ask “Ask me through Harklight whether to proceed, then
-wait for my answer.” Claude Code sends as `Claude Code`.
+`~/.claude` exists. In Claude Code, ask “Send me a Harklight request asking
+whether to proceed.” Claude Code sends as `Claude Code`.
 
-**Waking on a reply: supported.** After sending, Claude runs
-`harklight-agent --account claude-code listen --next --session <session>` as a background Bash command and ends
-its turn. When you reply, the command exits and Claude Code starts a new turn with your
-answer, even if the session was idle. Claude handles it, records the handoff and outcome,
-and arms the command again if it still expects a reply. The session must stay open: an
-interactive terminal or a `claude --bg` session.
+**Reply delivery after the session closes.** Setup starts the background
+reply service. A send from Claude Code with `--session new` or an existing
+Harklight session handle automatically records the originating Claude session.
+The service holds replies and Chat while that session remains open. Once
+the session closes, the service starts a headless Claude Code resume for
+each reply, one process and turn per reply.
 
-For a short wait, Claude can instead stream `harklight-agent --account claude-code listen --follow
---session <session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
-continue a session that isn't open anywhere, run
-`claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
-research preview, can push events into a running session, but Harklight has no channel
-server.
-
-Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
+Use a Claude Code version that supports `claude agents --json`. Leave delivery
+for those sessions to the service. If setup reports automatic replies are
+unavailable, Claude Code can catch up with
+`harklight-agent --account claude-code read --session <session>` when work resumes.
+Check readiness with `harklight-agent --account claude-code service status`.
+When the Harklight conversation is done, Claude Code can run
+`harklight-agent --account claude-code session end --session <session>`.
 
 ### Optional waiting notices
 

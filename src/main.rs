@@ -58,6 +58,9 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Manage the computer's Harklight reply service.
+    ///
+    /// Replies wake the originating Codex thread. Claude Code replies wait
+    /// while the session is open and resume it once it closes.
     Service {
         #[command(subcommand)]
         action: service::Action,
