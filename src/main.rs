@@ -830,8 +830,8 @@ enum EnrollCommand {
     Start {
         #[command(flatten)]
         manual: EnrollStartArgs,
-        /// Private JSON invitation file or file containing a native join link.
-        #[arg(long, conflicts_with_all = ["connect", "name", "port"])]
+        /// Private file holding a join link, for older Servers.
+        #[arg(long, conflicts_with_all = ["connect", "name", "port"], hide = true)]
         invitation: Option<PathBuf>,
     },
     Retry(EnrollStartArgs),

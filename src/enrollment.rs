@@ -620,7 +620,7 @@ fn status_outcome(
             let device_id = nonempty_string(body, "device_id")?;
             if expected_person.is_some_and(|expected| expected != person_id) {
                 return Err(EnrollmentError::refused(
-                    "the approved enrollment does not match the invitation's account",
+                    "the approved enrollment does not match the join link's account",
                 ));
             }
             let enrollment = EnrollmentFile {
@@ -777,7 +777,7 @@ fn refusal_response(
     let message = match (status, error) {
         (409, "key_pending") => Some((
             EXIT_REFUSED,
-            "The Server already holds a request for this key. Continue its invitation flow if it came from an invitation, or start over with `enroll start` in a new identity directory.",
+            "The Server already holds a request for this key. Continue it with the same setup command, or start over with `enroll start` in a new identity directory.",
         )),
         (409, "key_in_use") => Some((
             EXIT_REFUSED,

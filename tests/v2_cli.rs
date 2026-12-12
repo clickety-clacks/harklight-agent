@@ -1058,7 +1058,7 @@ fn enroll_refuses_v1_and_malformed_device_urls_before_creating_identity() {
     let mut version_one = join_fixture(12345, 1, "https://localhost:12346");
     version_one.as_object_mut().unwrap().remove("device_url");
     version_one["relay_url"] = "wss://localhost:12346".into();
-    let mut cases = vec![(version_one, "ask for a new one")];
+    let mut cases = vec![(version_one, "connect through web sign-in")];
     for device_url in [
         "http://localhost:12346",
         "https://localhost",
@@ -1092,8 +1092,8 @@ fn enroll_removes_unaccepted_identity_after_definite_invitation_refusal() {
     let identity = fixture.0.join("new-identity");
     let path = fixture.0.join("invite");
     for (status, error, diagnostic) in [
-        ("409 Conflict", "used", "invitation already used"),
-        ("404 Not Found", "refused", "ask for a new one"),
+        ("409 Conflict", "used", "join link has already been used"),
+        ("404 Not Found", "refused", "connect through web sign-in"),
     ] {
         let server = SlowServer::sequence(vec![FixtureResponse {
             status,

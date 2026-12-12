@@ -91,7 +91,7 @@ pub(super) fn run(
                 )
             });
             println!(
-                "The earlier request with this invitation ended ({}). Starting again.",
+                "The earlier request with this join link ended ({}). Starting again.",
                 state["state"].as_str().unwrap_or("unknown")
             );
             state = enroll(cli, &directory, invitation, label)
