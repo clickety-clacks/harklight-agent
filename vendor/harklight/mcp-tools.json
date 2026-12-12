@@ -394,6 +394,9 @@
         ],
         "anyOf": [
           {
+            "required": ["mementos"]
+          },
+          {
             "required": ["percent", "stage"]
           },
           {
