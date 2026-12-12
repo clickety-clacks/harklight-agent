@@ -590,6 +590,7 @@ fn send_test_question(
         client,
         journal,
         &sends::SendInput {
+            mementos: &[],
             wake_target: None,
             session: Some("new"),
             sender,

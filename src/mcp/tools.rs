@@ -586,6 +586,10 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         "progress" => {
             let a = &call.args;
             let mut argv = Argv::new(&["progress"]);
+            argv.each("--memento", a.strings("mementos")?).flag(
+                "--clear-mementos",
+                a.present("mementos") && a.strings("mementos")?.is_empty(),
+            );
             argv.field(a, "session", "--session")
                 .field(a, "request", "--request")
                 .field(a, "percent", "--percent")
@@ -766,6 +770,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .field(a, "state", "--state")
                 .field(a, "page", "--page")
                 .field(a, "q", "--q")
+                .field(a, "memento", "--memento")
                 .field(a, "limit", "--limit");
             call.read(&argv)?.into()
         }
@@ -965,6 +970,7 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
         .str("sender")
         .filter(|sender| !sender.is_empty())
         .unwrap_or_else(|| call.context.sender.to_owned());
+    argv.each("--memento", a.strings("mementos")?);
     argv.field(a, "title", "--title")
         .field(a, "type", "--type")
         .opt("--sender-id", Some(sender))
@@ -1011,6 +1017,10 @@ fn revise(call: &mut Call<'_, '_>) -> Result<Value> {
     let op_id = call_op_id(&call.args)?;
     let uploaded = upload_inline(call, "files", op_id)?;
     let a = &call.args;
+    argv.each("--memento", a.strings("mementos")?).flag(
+        "--clear-mementos",
+        a.present("mementos") && a.strings("mementos")?.is_empty(),
+    );
     argv.field(a, "item_id", "--item-id")
         .field(a, "base_revision", "--base-revision")
         .field(a, "in_reply_to", "--in-reply-to")

@@ -657,10 +657,28 @@ fn deliver_operation(
         .as_ref()
         .is_some_and(|send| has_blocked_progress(&send.request["message"]))
         || has_blocked_progress(&operation.request["message"]);
+    let wire_body = operation.request["wire"]["body"]
+        .as_str()
+        .and_then(|body| serde_json::from_str::<Value>(body).ok());
+    let mementos = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| send.request.get("mementos").is_some())
+        || wire_body
+            .as_ref()
+            .is_some_and(|body| body.get("mementos").is_some());
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm || next_update_due || blocked || progress_plan {
+    if group_scope
+        || shared_send
+        || alarm
+        || next_update_due
+        || blocked
+        || progress_plan
+        || mementos
+    {
         let supported = |features: &Value| {
-            (!group_scope || features["groups"] == true)
+            (!mementos || features["features"]["mementos"] == true)
+                && (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
                 && (!next_update_due || features["features"]["progress_reminders"] == true)
@@ -671,6 +689,9 @@ fn deliver_operation(
             Ok(features) if supported(&features) => {}
             result if was_unknown => {
                 let detail = match result {
+                    Ok(features) if mementos && features["features"]["mementos"] != true => {
+                        "This Server does not support mementos.".to_owned()
+                    }
                     Ok(features)
                         if next_update_due
                             && features["features"]["progress_reminders"] != true =>
@@ -710,7 +731,8 @@ fn deliver_operation(
                         recipients: None,
                         organization_ids: None,
                         reason: None,
-                        message: None,
+                        message: mementos
+                            .then(|| "This Server does not support mementos.".to_owned()),
                         sender_id: None,
                         granted_senders: None,
                     },
@@ -1853,4 +1875,19 @@ mod tests {
         );
         server.request();
     }
+}
+
+/// An older Server silently drops this optional member; use its capability signal.
+pub fn check_mementos(client: &AgentClient, body: &Value) -> Result<(), WriteFailure> {
+    if body.get("mementos").is_some() {
+        let capabilities = client
+            .capabilities()
+            .map_err(|error| WriteFailure::local(error.to_string()))?;
+        if capabilities["features"]["mementos"] != true {
+            return Err(WriteFailure::local_refusal(
+                "This Server does not support mementos.",
+            ));
+        }
+    }
+    Ok(())
 }

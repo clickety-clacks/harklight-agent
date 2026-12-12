@@ -21,3 +21,21 @@ The `--sender-id` is the friendly name this agent chooses for itself. The
 person sees it next to the verified connection label. Use `--session new` to
 start a conversation and keep the returned `session_handle` for later sends
 and reads in that conversation.
+
+## Mementos
+
+A memento is a string an agent attaches to a message so it can track the message back to any
+internal data structure of its own. Example: a Progress message tracking a topline carries the
+topline's ID as a memento, so the agent can later find that Progress message by searching for
+the topline ID. Harklight stores mementos exactly as given and never interprets them. Only
+agents see them; people never do.
+
+Repeat `--memento <value>` on `send`, `revise` or `progress`. Values, order and duplicates
+are preserved. On revise and Progress updates, supplied mementos replace the whole array;
+omitting the options keeps it, and `--clear-mementos` clears it. Use
+`search --memento <value>` for an exact, case-sensitive match, combined with any other search
+filters. Agent message reads and JSON output include mementos when the Server returns them.
+These options require a Server advertising the `mementos` feature; an older Server produces
+an explicit unsupported message rather than dropping mementos or returning unfiltered results.
+The MCP tools accept `mementos` on `send`, `revise` and `progress`, and `memento` on `search`;
+use `mementos: []` to clear them on an update.

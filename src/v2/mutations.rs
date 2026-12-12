@@ -70,6 +70,7 @@ pub fn submit(
         client.shared,
     )?;
     if let Ok(body) = serde_json::from_str::<Value>(&mutation.draft.body) {
+        writes::check_mementos(client, &body)?;
         writes::check_progress_capabilities(client, mutation.operation, op_id, &body)?;
     }
     let session = mutation.session.unwrap_or_else(Uuid::nil);
@@ -171,6 +172,7 @@ pub fn reply(
 }
 
 pub struct Revision<'a> {
+    pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,
     pub revision: u64,
     pub message: Option<Value>,
@@ -199,6 +201,9 @@ pub fn revise(
         content.remove("message_id");
         content.remove("supersedes");
         body["message"] = message;
+    }
+    if let Some(mementos) = revision.mementos {
+        body["mementos"] = json!(mementos);
     }
     if let Some(plan) = revision.progress_plan {
         body["progress_plan"] = plan.clone();
@@ -232,6 +237,7 @@ pub fn revise(
 }
 
 pub struct InteractiveRevision<'a> {
+    pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,
     pub revision: u64,
     pub title: &'a str,
@@ -305,6 +311,7 @@ pub fn revise_interactive(
         client,
         journal,
         Revision {
+            mementos: revision.mementos,
             item_id: revision.item_id,
             revision: revision.revision,
             message: Some(message),
@@ -326,6 +333,7 @@ pub fn progress(
     session: Uuid,
     request: &str,
     report: Option<&ProgressReport>,
+    mementos: Option<&[String]>,
     progress_plan: Option<&Value>,
     next_update_due: Option<&str>,
     op_id: Option<Uuid>,
@@ -380,6 +388,7 @@ pub fn progress(
         client,
         journal,
         Revision {
+            mementos,
             item_id: &item_id,
             revision,
             message,
@@ -543,6 +552,7 @@ mod tests {
             Some(&report),
             None,
             None,
+            None,
             Some(key),
         )
         .unwrap_err();
@@ -606,6 +616,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap_err();
         assert_eq!(failure.exit_code, 1);
@@ -624,6 +635,7 @@ mod tests {
         let client = client(&server);
         let key = Uuid::new_v4();
         let make = || Revision {
+            mementos: None,
             item_id: "opaque",
             revision: 4,
             message: Some(json!({"title":"Changed","created_at":1})),
