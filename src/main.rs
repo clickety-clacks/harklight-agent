@@ -106,6 +106,9 @@ enum Command {
         action: EnrollCommand,
     },
     /// Send a message: FYI, Request or Progress.
+    ///
+    /// For Tightbeam sends with --session, TIGHTBEAM_HARKLIGHT_SESSION records
+    /// the originating Tightbeam session for automatic replies.
     #[command(
         after_help = "For picture choices, provide an attention-client.ui/1 document and attach its images with --file:\n  harklight-agent send --session new --sender-id \"Claude Code\" --type request --title \"Choose the cover\" --answer-ui cover.json --file cover-a.jpg --file cover-b.jpg\n\nOnly after a definite refusal (exit 2), correct the named input and submit a new send. A prepared operation stays unchanged; use a new operation for the correction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>` using the same key and unchanged inputs; do not submit a changed send."
     )]

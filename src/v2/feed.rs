@@ -705,7 +705,7 @@ fn run_inner(
                                     json!({"kind":"baseline","rev":rev,"reason":baseline_reason}),
                                 )?;
                                 for change in &records {
-                                    emit_change(&mut output, change)?;
+                                    emit_change(&mut output, change, true)?;
                                 }
                                 emit_value(
                                     &mut output,
@@ -779,7 +779,7 @@ fn run_inner(
             if !focus_only {
                 for change in &batch.changes {
                     if !uses_journal || !baseline_replay(journal, &baseline_key, change)? {
-                        emit_change(&mut output, change)?;
+                        emit_change(&mut output, change, !client.observe)?;
                         output_changes = true;
                     }
                 }
@@ -851,7 +851,7 @@ fn run_inner(
                     let emitted = !focus_only
                         && (!uses_journal || !baseline_replay(journal, &baseline_key, &change)?);
                     if emitted {
-                        emit_change(&mut output, &change)?;
+                        emit_change(&mut output, &change, !client.observe)?;
                     }
                     if uses_journal {
                         journal.record_feed_after_delivery(
@@ -928,12 +928,17 @@ fn emit_value(
 fn emit_change(
     output: &mut impl FnMut(&Value) -> io::Result<()>,
     change: &Change,
+    chat_notice: bool,
 ) -> Result<(), FeedError> {
-    emit_value(output, change_value(change))
+    emit_value(output, change_value(change, chat_notice))
 }
 
-fn change_value(change: &Change) -> Value {
-    let mut value = json!({"kind":change.kind,"rev":change.rev,"data":crate::v2::with_chat_notice(change.data.clone())});
+fn change_value(change: &Change, chat_notice: bool) -> Value {
+    let mut data = change.data.clone();
+    if chat_notice {
+        data = crate::v2::with_chat_notice(data);
+    }
+    let mut value = json!({"kind":change.kind,"rev":change.rev,"data":data});
     if let Some(owner) = &change.owner {
         value["owner"] = owner.as_str().into();
     }

@@ -1,4 +1,4 @@
-"""AG-16 Agent setup, automatic Codex routing, and connection cleanup."""
+"""AG-16 Agent setup, automatic reply routing, and connection cleanup."""
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import fcntl
@@ -17,7 +17,7 @@ import termios
 from threading import Event, Thread
 from uuid import uuid4
 
-from harness import wait_until
+from harness import json_lines, wait_until
 from proxy import DROP_REQUESTS, PASS
 
 from . import DoesNotApply, Journey
@@ -39,6 +39,8 @@ def run(j):
     j.equal(status, 200, "the Server offers connection-scoped observation")
     other = j.agent("other")
     claude_identity = j.agent("claude")
+    first_identity = j.agent("first")
+    pi_identity = j.agent("pi-account")
     phone = j.device()
     home = Path(j.home)
     bin_dir = home / "bin"
@@ -79,10 +81,28 @@ if "group Chat" in text:
         time.sleep(0.1)
 sys.exit(int(thread == "{broken}"))
 ''')
-    j.stands_in.extend(["systemd and logind", "Codex CLI"])
+    tightbeam_origin = "agent:fixture:main s_origin"
+    other_origin = "agent:fixture:main s_other"
+    script("tightbeam", f'''#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+
+operation, option, session = sys.argv[1:]
+assert (operation, option) == ("harklight-capture", "--session")
+update = json.load(sys.stdin)
+captures = Path.home() / "tightbeam-captures"
+captures.mkdir(exist_ok=True)
+failed = session == "{tightbeam_origin}" and not (Path.home() / "allow-capture").exists()
+with (captures / update["itemId"]).open("a") as file:
+    print(json.dumps([session, update, not failed]), file=file)
+sys.exit(int(failed))
+''')
+    j.stands_in.extend(["systemd and logind", "Codex CLI", "Tightbeam CLI"])
 
     def enroll_as(name, enrolled):
-        identity = home / ".local/share/harklight-agent/accounts" / name / "identity"
+        data_dir = home / ".local/share/harklight-agent"
+        identity = (data_dir if name == "default" else data_dir / "accounts" / name) / "identity"
         shutil.copytree(enrolled.env["HARKLIGHT_IDENTITY_DIR"], identity)
         shutil.copyfile(enrolled.env["HARKLIGHT_CA_FILE"], identity / "invitation-ca.pem")
         server_file = identity / "server.json"
@@ -153,6 +173,8 @@ sys.exit(int(thread == "{broken}"))
             "the first command after upgrading an enrolled account installs the service")
     secondary = enroll_as("local", other)
     claude = enroll_as("claude-code", claude_identity)
+    first_account = enroll_as("default", first_identity)
+    pi_account = enroll_as("pi", pi_identity)
     service_status = codex.run("service", "status")
     j.equal(service_status.code, 0, "status confirms the service and the selected Server")
     j.check("codex: Server supports automatic replies." in service_status.out,
@@ -173,6 +195,39 @@ sys.exit(int(thread == "{broken}"))
     third = j.send(third_sender, "--reply", sender=sender)
     claude_unrouted = j.send(nested_claude, "--account", "claude-code", "--reply", sender=sender)
     unrouted = j.send(codex, "--reply", sender=sender)
+    tightbeam = first_account.with_env(TIGHTBEAM_HARKLIGHT_SESSION=tightbeam_origin,
+                                       CODEX_THREAD_ID=third_thread)
+    tightbeam_other = secondary.with_env(TIGHTBEAM_HARKLIGHT_SESSION=other_origin)
+    tightbeam_pi = pi_account.with_env(TIGHTBEAM_HARKLIGHT_SESSION=other_origin,
+                                        PI_SESSION_ID=str(uuid4()),
+                                        PI_SESSION_FILE=str(home / "tightbeam-pi.jsonl"))
+    routed_chat = j.send(tightbeam, "--reply", sender=sender)
+    routed_answer = j.send(tightbeam_other, "--account", "local", "--choice", "Proceed",
+                           "--choice", "Defer", sender=sender)
+
+    def capture(sent, accepted):
+        path = home / "tightbeam-captures" / sent.item
+
+        def captured():
+            if not path.exists():
+                return False
+            return next(((session, update) for session, update, success in
+                         json_lines(path.read_text()) if success == accepted), None)
+
+        return wait_until(captured, f"Tightbeam capture for {sent.title}")
+
+    def check_envelope(actual, origin, sent, connection, account, revision):
+        session, envelope = actual
+        j.equal(session, origin, "the capture targets the exact originating Tightbeam session")
+        expected = {"version": 1, "connectionId": device_id(connection), "account": account,
+                    "sessionHandle": sent.session, "opId": sent.op, "senderId": sender,
+                    "itemId": sent.item, "requestRevision": revision}
+        j.equal({key: envelope[key] for key in expected}, expected,
+                "the handoff carries the original send binding and the observed revision")
+        j.check(isinstance(envelope["feedPosition"], str) and envelope["feedPosition"].isdigit()
+                and bool(envelope["eventId"]), "the event identity and cursor are opaque strings")
+        return envelope
+
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
@@ -217,6 +272,60 @@ sys.exit(int(thread == "{broken}"))
                 pi_scope = hashlib.sha256(device_id(other).encode()).hexdigest()
                 pi_journal = base.parent / pi_scope / "journal.sqlite3"
                 exercise_pi(j, third_sender, phone, pi, sender, pi_journal, handed_chat)
+
+            phone.ok("person-reply", "--item-id", routed_chat.item, "--text", "Tightbeam Chat")
+            rejected = capture(routed_chat, False)
+            chat = check_envelope(rejected, tightbeam_origin, routed_chat, first_identity, None, 1)
+            j.equal((chat["entry"]["author"], chat["entry"]["text"]), ("person", "Tightbeam Chat"),
+                    "the capture carries the typed Chat")
+            j.check("terminal" not in chat and "notice" not in chat["entry"],
+                    "Chat contains only the Server's entry object")
+            entries = phone.ok("item-get", "--item-id", routed_chat.item, "--entries")["entries"]["entries"]
+            entry = next(entry for entry in entries if entry.get("text") == "Tightbeam Chat")
+            j.check(entry["delivery"].get("outcome") != "handed", "a rejected capture does not mark Chat handed")
+            secondary.ok("revise", "--item-id", routed_answer.item, "--base-revision", "1",
+                         "--title", "Revise the request")
+            phone.ok("answer", "--item-id", routed_answer.item, "--request-revision", "2",
+                     "--choice", "choice-1", "--comment", "with a note")
+            answer = check_envelope(capture(routed_answer, True), other_origin,
+                                    routed_answer, other, "local", 2)
+            j.equal(answer["terminal"]["outcome"].get("note"), "with a note",
+                    "a failed route leaves the other connection free to capture a choice with its note")
+            j.check("entry" not in answer, "the answer capture contains the typed terminal only")
+
+            def answer_handed():
+                message = secondary.ok("message-get", "--item-id", routed_answer.item)["message"]
+                return message["terminal"]["delivery"].get("outcome") == "handed"
+
+            wait_until(answer_handed, "a captured answer has a handoff receipt")
+            j.check("result" not in secondary.ok("message-get", "--item-id", routed_answer.item)["message"],
+                    "a handoff receipt does not report the person's answer received or applied")
+
+            process.terminate()
+            process.wait(timeout=10)
+            (home / "allow-capture").touch()
+            process = start_service(log_file)
+            j.equal(capture(routed_chat, True), rejected, "restart retries the identical capture")
+            handed_chat(phone, routed_chat.item, "Tightbeam Chat")
+
+            lifecycle = j.send(tightbeam_other, "--reply", sender=sender)
+            secondary.ok("retract", "--item-id", lifecycle.item)
+            terminal = check_envelope(capture(lifecycle, True), other_origin,
+                                      lifecycle, other, "local", 1)
+            j.equal(terminal["terminal"]["state"], "retracted", "the typed lifecycle outcome reaches Tightbeam")
+
+            fyi = j.send(tightbeam, "--account", "codex", kind="fyi", sender=sender)
+            phone.ok("acknowledge", "--item-id", fyi.item)
+            acknowledged = check_envelope(capture(fyi, True), tightbeam_origin, fyi, main, "codex", 1)
+            j.check(acknowledged["terminal"]["acknowledged"] is True and "entry" not in acknowledged,
+                    "the person's Acknowledge reaches Tightbeam with its original item payload")
+
+            pi_chat = j.send(tightbeam_pi, "--account", "pi", "--reply", sender=sender)
+            phone.ok("person-reply", "--item-id", pi_chat.item, "--text", "Tightbeam through Pi")
+            pi_update = check_envelope(capture(pi_chat, True), other_origin,
+                                       pi_chat, pi_identity, "pi", 1)
+            j.equal(pi_update["entry"]["text"], "Tightbeam through Pi",
+                    "an explicit Pi account still captures through Tightbeam")
 
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.
@@ -274,6 +383,8 @@ sys.exit(int(thread == "{broken}"))
             phone.ok("person-reply", "--item-id", third.item, "--text", "after first revocation")
             delivered(third_thread, third.session, "after first revocation")
             j.fixture("owner", "revoke-device", "--device", device_id(other))
+            j.fixture("owner", "revoke-device", "--device", device_id(first_identity))
+            j.fixture("owner", "revoke-device", "--device", device_id(pi_identity))
             wait_until(lambda: not unit.exists() and not base.exists(), "last revocation uninstalls the service")
             if pi:
                 j.check(not (home / ".pi/agent/extensions/harklight-replies.js").exists(),

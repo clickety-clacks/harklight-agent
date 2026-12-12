@@ -105,9 +105,9 @@ pub fn run(
         }
         for change in &changes {
             if not_pending(change) {
-                emit_value(&mut output, settled_value(change))?;
+                emit_value(&mut output, settled_value(change, true))?;
             } else {
-                emit_change(&mut output, change)?;
+                emit_change(&mut output, change, true)?;
             }
         }
         let Some(next) = next else { break };

@@ -47,8 +47,8 @@ Connections page. That app's agents then pass its
 account on every command: `harklight-agent --account claude-code <command>` for Claude
 Code, `harklight-agent --account codex <command>` for Codex.
 
-If Tightbeam also runs on this computer, it has its own Harklight folders and connection.
-Don't reuse them for another app.
+If Tightbeam also runs on this computer, keep its Harklight connections separate
+from other apps' connections.
 
 If you interrupt the wait, run `harklight-agent --account claude-code setup` (or
 `--account codex`) to continue with the same link.
@@ -187,6 +187,25 @@ When the Harklight conversation is done, Codex can run
 the background service, use `harklight-agent service uninstall`. The service
 also removes itself when the last connection goes away. Use `codex resume
 <thread-id>` to return to the original Codex conversation.
+
+## Tightbeam
+
+When a Tightbeam integration sets `TIGHTBEAM_HARKLIGHT_SESSION` to the
+originating session key, a send with `--session new` or an existing Harklight
+session handle records that route automatically. Use the selected Agent account
+for the whole conversation. Hosted and self-hosted connections can use separate
+account names. An explicit `--account` selects the connection, including when
+the account name is also used by another harness.
+
+The reply service runs `tightbeam harklight-capture --session <session-key>`
+with the typed Harklight update on stdin. Its PATH must include a Tightbeam CLI
+that supports that command and has normal access to the receiving gateway.
+The service retries a failed capture. It marks the handoff only after the
+capture succeeds. Tightbeam handles the person's answer or result.
+
+Use `harklight-agent read --session <handle>` to catch up or
+`harklight-agent listen --follow --session <handle>` for the existing JSON
+stream, with the same account options as the send.
 
 ## Antigravity
 
