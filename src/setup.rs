@@ -243,7 +243,7 @@ fn print_usage(cli: &Cli, directory: &std::path::Path) {
 fn print_codex_listener(name: &str) {
     if name == "codex" {
         println!(
-            "Codex: follow the Harklight skill’s reply listener instructions to install the listener during setup."
+            "Codex: after a send, the Harklight reply service routes replies to the originating conversation."
         );
     }
 }

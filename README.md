@@ -160,44 +160,26 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
 Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
-As part of Harklight setup, install the reply listener yourself after
-connecting the `codex` account. Run the download and install with Codex's
-network and sandbox approval if needed. Ask for approval in Codex, then run the
-commands yourself.
+**Waking on a reply.** Harklight Agent setup starts the background reply service. Use
+`harklight-agent --account codex send` from the Codex conversation that should
+receive the reply. The Agent records the conversation on send, and replies
+and Chat arrive as new messages in that Codex thread. End your turn after
+sending a request. Handle the event from the message the service delivers.
+When the Harklight conversation is done, run
+`harklight-agent --account codex session end --session <session>`.
 
-```sh
-case "$(uname -s)" in
-  Darwin) platform=macos ;;
-  Linux) platform=linux ;;
-esac
-(
-  installer=$(mktemp) || exit 1
-  trap 'rm -f "$installer"' EXIT
-  curl -fsSL "https://github.com/clickety-clacks/harklight-agent/releases/latest/download/harklight-codex-listener-$platform.sh" -o "$installer" &&
-    bash "$installer" install
-)
-```
+Use the current Harklight Agent, a Server that supports observing replies,
+and Codex's shared background server. If Codex asks for sandbox approval
+during setup or a send, request it and run the command yourself. On macOS,
+the service starts at sign-in and delivers replies that arrived meanwhile.
+On Linux it starts at boot and keeps running after logout when systemd
+lingering is enabled. If Linux denies that permission during setup, delivery
+resumes at sign-in.
 
-Set `listener` to the installed listener path printed by `install`. After each send that
-expects an answer or Chat, run the commands below with the Harklight session
-handle from that send. End your turn once the watch is registered.
-
-```sh
-"$listener" watch --session "$HARKLIGHT_SESSION" --thread "$CODEX_THREAD_ID"
-```
-
-Handle the listen output from the queued message in the original Codex thread.
-Keep the watch while an answer or further Chat is expected. When the Harklight
-conversation is done, run `"$listener" unwatch --session "$HARKLIGHT_SESSION"`.
-Use Codex's default shared background server. Closing Codex or a terminal
-leaves the listener running. On macOS it starts at sign-in. On Linux it also
-starts before sign-in and stays running after logout when systemd lingering
-is enabled. The installer tries to enable lingering and reports if the system
-denies it.
-
-The installed listener accepts `status` and `uninstall`. Removing the
-Harklight connection also removes the listener and its watches. Run
-`codex resume <thread-id>` to reattach to a thread.
+To inspect or remove the background service, use `harklight-agent service status`
+or `harklight-agent service uninstall`. The service removes a connection when
+the Server revokes it and removes itself when the last connection goes away.
+Use `codex resume <thread-id>` to return to the original Codex conversation.
 
 ## Antigravity
 
