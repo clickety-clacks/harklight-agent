@@ -60,6 +60,17 @@ def run(j):
         agent.ok("progress", "--session", session, "--request", item, "--percent", "20", "--stage", "build", *args)
         j.equal(read(item)["message"].get("mementos", []), expected, "Progress keeps, replaces or clears mementos")
 
+    # Changing only agent metadata leaves the person's item and activity alone.
+    phone = j.device()
+    person_before = j.item(phone, progress["item_id"])
+    agent_revision = read(progress["item_id"])["revision"]
+    agent.ok("progress", "--session", session, "--request", progress["item_id"], "--memento", "metadata-only")
+    j.equal(j.item(phone, progress["item_id"]), person_before, "metadata-only Progress leaves the person item unchanged")
+    j.equal(read(progress["item_id"])["revision"], agent_revision + 1, "agent revision advances independently")
+    agent.ok("revise", "--item-id", progress["item_id"],
+             "--base-revision", str(read(progress["item_id"])["revision"]), "--clear-mementos")
+    j.equal(j.item(phone, progress["item_id"]), person_before, "metadata-only revise clear leaves the person item unchanged")
+
     # The two-phase send used by integrations freezes mementos before execution.
     key = str(uuid.uuid4())
     prepared_marker = j.unique("prepared-topline")
@@ -93,6 +104,10 @@ def run(j):
     j.equal(read(progress["item_id"])["message"]["mementos"], [marker], "MCP Progress passes mementos")
     mcp.ok("progress", session=session, request=progress["item_id"], percent=40, stage="verify", mementos=[])
     j.equal(read(progress["item_id"])["message"].get("mementos", []), [], "MCP Progress clears mementos")
+    person_before = j.item(phone, progress["item_id"])
+    mcp.ok("progress", session=session, request=progress["item_id"], mementos=["metadata-only-mcp"])
+    j.equal(j.item(phone, progress["item_id"]), person_before, "MCP metadata-only Progress leaves person item unchanged")
+
 
 
 JOURNEYS = [Journey("AG-17 Mementos and older-Server compatibility", ["send", "inbox", "mcp"], run)]

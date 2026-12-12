@@ -240,7 +240,7 @@ pub struct InteractiveRevision<'a> {
     pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,
     pub revision: u64,
-    pub title: &'a str,
+    pub title: Option<&'a str>,
     pub body: Option<&'a str>,
     pub choices: &'a [String],
     pub clear_choices: bool,
@@ -296,7 +296,10 @@ pub fn revise_interactive(
     }
     let (message, warnings) = revised_message_with_fields(
         &item["message"],
-        revision.title,
+        revision
+            .title
+            .or_else(|| item["message"]["title"].as_str())
+            .ok_or_else(|| WriteFailure::local("message read has no title"))?,
         revision.body,
         revision.choices,
         revision.clear_choices,

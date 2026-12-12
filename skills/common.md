@@ -39,3 +39,6 @@ These options require a Server advertising the `mementos` feature; an older Serv
 an explicit unsupported message rather than dropping mementos or returning unfiltered results.
 The MCP tools accept `mementos` on `send`, `revise` and `progress`, and `memento` on `search`;
 use `mementos: []` to clear them on an update.
+
+To change only mementos, omit the title on `revise`, or the percent and stage on
+`progress`. Agent revision and search advance; the person’s message, feed and Seen state stay unchanged.

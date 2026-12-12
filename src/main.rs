@@ -305,7 +305,7 @@ enum Command {
         )]
         request: String,
         #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100),
-              required_unless_present = "progress_plan_json", requires = "stage")]
+              required_unless_present_any = ["progress_plan_json", "mementos", "clear_mementos"], requires = "stage")]
         percent: Option<u8>,
         #[arg(long, value_name = "LABEL", requires = "percent")]
         stage: Option<String>,
@@ -686,7 +686,7 @@ enum Command {
         item_id: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         base_revision: u64,
-        #[arg(long, required_unless_present = "message_json")]
+        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos"])]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
             "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
@@ -2054,7 +2054,7 @@ fn run_device_write(cli: &Cli) {
             clear_mementos,
             item_id,
             base_revision,
-            title: Some(title),
+            title,
             body,
             choices,
             choices_json,
@@ -2100,7 +2100,7 @@ fn run_device_write(cli: &Cli) {
                         .then_some(mementos.as_slice()),
                     item_id,
                     revision: *base_revision,
-                    title,
+                    title: title.as_deref(),
                     body: body.as_deref(),
                     choices,
                     clear_choices: *clear_choices,
