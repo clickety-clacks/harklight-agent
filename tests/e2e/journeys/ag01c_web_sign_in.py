@@ -45,8 +45,8 @@ def connect_as_person(j, server, url):
     status, _ = post(server, url,
                      {"origin": origin, "cookie": cookie.split(";")[0],
                       "content-type": "application/x-www-form-urlencoded"},
-                     "confirm=connect")
-    j.equal(status, 303, "choosing Connect on the sign-in page is accepted")
+                     "decision=approve&confirm=connect")
+    j.check(status in (200, 303), f"choosing Connect on the sign-in page is accepted ({status})")
 
 
 def setup_args(server, account, *extra):

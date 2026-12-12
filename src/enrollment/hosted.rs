@@ -7,7 +7,7 @@ use rcgen::PublicKeyData;
 const ATTEMPT_FILE: &str = "hosted-connect.json";
 
 /// The first self-hosted Server release that serves web sign-in for agents.
-const MIN_SERVER: &str = "Harklight Server 0.2.XX";
+const MIN_SERVER: &str = "Harklight Server 0.2.57";
 
 /// Where `harklight-agent setup` signs in when no Server address is given.
 pub const HOSTED_ORIGIN: &str = "https://app.harklight.net";
