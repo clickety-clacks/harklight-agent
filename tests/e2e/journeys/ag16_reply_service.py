@@ -9,6 +9,7 @@ from uuid import uuid4
 from harness import wait_until
 
 from . import DoesNotApply, Journey
+from .ag06_feed import lose_response
 from .ag12_owners import device_id
 from .in01_install import command
 
@@ -112,6 +113,26 @@ sys.exit(int(thread == "{broken}"))
             phone.ok("person-reply", "--item-id", third.item, "--text", "third Chat")
             delivered(second_thread, second.session, "second Chat")
             delivered(third_thread, third.session, "third Chat")
+
+            # Lose a committed send response, then let the reply reach the
+            # service before the original sender learns its operation settled.
+            _, faulty = j.through_proxy(main)
+            through = second_sender.with_env(HARKLIGHT_DEVICE_PORT=str(faulty.port))
+            retry_client = codex.with_env(HARKLIGHT_DEVICE_PORT=str(faulty.port))
+            # Named accounts ignore inherited port overrides from other apps.
+            override = ["--device-port", str(faulty.port)]
+            title = j.unique("Unknown send")
+            def found():
+                return codex.ok("search", "--q", title)["items"]
+            op = lose_response(j, faulty, through,
+                               [*override, "send", "--session", "new", "--sender-id", sender,
+                                "--type", "request", "--title", title, "--reply"],
+                               found, "the Codex send")
+            (request,) = found()
+            phone.ok("answer", "--item-id", request["item_id"], "--request-revision", "1",
+                     "--comment", "reply before send recovery")
+            recovered = retry_client.ok(*override, "retry", "--op-id", op)
+            delivered(second_thread, recovered["session_handle"], "reply before send recovery")
             entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
             entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
             j.equal(entry["delivery"]["delivered"], False, "unrouted Chat remains available to its owner")
