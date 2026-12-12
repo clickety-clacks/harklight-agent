@@ -65,6 +65,15 @@ impl Fixture {
                 serde_json::from_slice(&fs::read(s.directory.join("hosted-connect.json")).unwrap())
                     .unwrap();
             assert!(!saved["private_key"].as_str().unwrap().is_empty());
+            if request.line.contains("/start ") && s.outcome == "not_set_up" {
+                s.starts += 1;
+                return Some(FixtureResponse {
+                    status: "400 Bad Request",
+                    headers: &[],
+                    body: json!({"error":"unsupported","retryable":false}).to_string(),
+                    truncate: false,
+                });
+            }
             if request.line.contains("/start ") && s.outcome == "no_agent_connect" {
                 s.starts += 1;
                 return Some(FixtureResponse {status:"404 Not Found",headers:&[],
@@ -906,5 +915,20 @@ fn standalone_origin_selectors_and_browser_options_are_explicit() {
         assert_eq!(output.status.code(), Some(2));
         assert!(!f.root.join("identity").exists());
     }
+    f.finish();
+}
+
+#[test]
+fn setup_on_a_server_not_set_up_to_connect_agents_says_what_its_owner_sets() {
+    let f = Fixture::new("not_set_up");
+    let output = f.command("link").output().unwrap();
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("isn't set up to connect agents"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("ATTENTION_SERVER_JOIN_NAME"), "{stderr}");
+    assert!(!f.root.join("identity/hosted-connect.json").exists());
     f.finish();
 }

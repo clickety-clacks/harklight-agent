@@ -298,6 +298,12 @@ impl HostedAttempt {
         if status == 200 {
             return Ok(body);
         }
+        // A self-hosted Server without guided enrollment can't connect agents.
+        if status == 400 && body["error"] == "unsupported" {
+            return Err(EnrollmentError::unsupported(format!(
+                "The Harklight Server at {origin} isn't set up to connect agents. Ask its owner to set ATTENTION_SERVER_JOIN_NAME, as SELF_HOST.md describes, then run setup again."
+            )));
+        }
         let error = body["error"].as_str().unwrap_or("unsupported_response");
         let exit_code = if status >= 500 {
             EXIT_UNKNOWN
