@@ -9,6 +9,7 @@ import pty
 import shlex
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import struct
 import subprocess
@@ -231,6 +232,39 @@ sys.exit(int(failed))
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
+            channel_thread = str(uuid4())
+            channel = claude.with_env(CLAUDE_CODE_SESSION_ID=channel_thread,
+                                      HARKLIGHT_CLAUDE_CHANNEL_SESSION=channel_thread)
+            routed = j.send(channel, "--reply", sender=sender)
+            directory = Path(f"/tmp/harklight-claude-{channel_thread}")
+            directory.mkdir(mode=0o700)
+            try:
+                with socket.socket(socket.AF_UNIX) as listener:
+                    listener.bind(str(directory / "channel.sock"))
+                    listener.listen()
+                    listener.settimeout(20)
+
+                    def channel_update(text):
+                        phone.ok("person-reply", "--item-id", routed.item, "--text", text)
+                        connection, _ = listener.accept()
+                        with connection, connection.makefile() as stream:
+                            envelope = json.loads(stream.readline())
+                        j.equal(envelope["session"], routed.session, "Channel carries the original Harklight handle")
+                        j.equal(envelope["update"]["data"]["text"], text, "Channel receives the expected reply")
+                        j.check(envelope["id"].startswith(f"{device_id(claude_identity)}/"),
+                                "Channel event identity is scoped to the connection")
+
+                    channel_update("Claude Channel first reply")
+                    process.terminate()
+                    process.wait(timeout=10)
+                    process = start_service(log_file)
+                    channel_update("Claude Channel follow-up")
+                    entries = phone.ok("item-get", "--item-id", routed.item, "--entries")["entries"]["entries"]
+                    reply = next(entry for entry in entries if entry.get("text") == "Claude Channel first reply")
+                    j.equal(reply["delivery"]["delivered"], False,
+                            "a Channel offer does not mark the reply as picked up")
+            finally:
+                shutil.rmtree(directory)
             phone.ok("answer", "--item-id", first.item, "--request-revision", "1", "--comment", "first answer")
             delivered(broken, first.session, "first answer")
             wait_until(lambda: "Could not deliver Harklight update" in log.read_text(), "failed queue is logged")

@@ -208,6 +208,9 @@ impl JournalStore {
              CREATE TABLE IF NOT EXISTS wake_handoffs (
                 event TEXT PRIMARY KEY NOT NULL, op_id TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS wake_channel_offers (
+                event TEXT PRIMARY KEY NOT NULL
+             );
              CREATE INDEX IF NOT EXISTS wake_items_by_session ON wake_items(session);
              CREATE INDEX IF NOT EXISTS wake_updates_pending ON wake_updates(item) WHERE delivered = 0;
              CREATE INDEX IF NOT EXISTS operations_by_session_message
