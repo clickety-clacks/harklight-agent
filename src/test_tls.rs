@@ -257,7 +257,8 @@ impl SlowServer {
                     let mut reader = BufReader::new(StreamOwned::new(connection, tcp));
                     let mut line = String::new();
                     match reader.read_line(&mut line) {
-                        Ok(_) => break (reader, line),
+                        Ok(read) if read > 0 => break (reader, line),
+                        Ok(_) => continue,
                         // A caller rejecting this fixture CA has not sent an
                         // HTTP request. Keep the handler for its trusted retry.
                         Err(error)
@@ -272,7 +273,9 @@ impl SlowServer {
                         {
                             continue;
                         }
-                        Err(error) => panic!("fixture request read failed: {error}"),
+                        // A client killed mid-request (as resume tests do) drops
+                        // its connection; keep serving the next one.
+                        Err(_) => continue,
                     }
                 };
                 let mut request_content_length = 0usize;
