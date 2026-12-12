@@ -419,7 +419,10 @@ enum Event {
     Change(Change),
     Focus(Value),
     Heartbeat,
-    Closing(String),
+    Closing {
+        reason: String,
+        message: Option<String>,
+    },
     /// An event kind this build does not know; carries its revision when it
     /// had one so the cursor can move past it.
     Skipped(Option<u64>),
@@ -449,12 +452,13 @@ impl EventStream {
                 let parsed = match (event.as_str(), id) {
                     ("focus", None) if data["focus"].is_object() => Event::Focus(data),
                     ("heartbeat", None) => Event::Heartbeat,
-                    ("closing", None) => Event::Closing(
-                        data["reason"]
+                    ("closing", None) => Event::Closing {
+                        reason: data["reason"]
                             .as_str()
                             .ok_or(FeedError::InvalidChange)?
                             .to_owned(),
-                    ),
+                        message: data["message"].as_str().map(str::to_owned),
+                    },
                     (kind, Some(rev))
                         if matches!(kind, "message" | "entry" | "advisory")
                             || (self.shared && shared_change_kind(kind)) =>
@@ -885,30 +889,35 @@ fn run_inner(
                         start_position = rev;
                     }
                 }
-                Event::Closing(reason) => match reason.as_str() {
-                    "cursor_expired" => {
-                        if stop_on_expired {
-                            return Err(FeedError::CursorExpired {
-                                rev: start_position,
+                Event::Closing { reason, message } => {
+                    if let Some(message) = message {
+                        eprintln!("{message}");
+                    }
+                    match reason.as_str() {
+                        "cursor_expired" => {
+                            if stop_on_expired {
+                                return Err(FeedError::CursorExpired {
+                                    rev: start_position,
+                                });
+                            }
+                            cursor = if focus_only {
+                                Some(focus_position(&mut client, session)?)
+                            } else {
+                                None
+                            };
+                            baseline_reason = "cursor_expired";
+                            continue 'resume;
+                        }
+                        "storage_unavailable" | "server_shutdown" => break None,
+                        "internal_error" => {
+                            break Some(FeedError::InternalClosing {
+                                request_id: stream.request_id.take(),
                             });
                         }
-                        cursor = if focus_only {
-                            Some(focus_position(&mut client, session)?)
-                        } else {
-                            None
-                        };
-                        baseline_reason = "cursor_expired";
-                        continue 'resume;
+                        "revoked" | "account_paused" => return Err(FeedError::Closed(reason)),
+                        _ => break Some(FeedError::Closed(reason)),
                     }
-                    "storage_unavailable" | "server_shutdown" => break None,
-                    "internal_error" => {
-                        break Some(FeedError::InternalClosing {
-                            request_id: stream.request_id.take(),
-                        });
-                    }
-                    "revoked" | "account_paused" => return Err(FeedError::Closed(reason)),
-                    _ => break Some(FeedError::Closed(reason)),
-                },
+                }
             }
             retry.recovered();
         };

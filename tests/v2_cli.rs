@@ -846,14 +846,16 @@ fn follow_reconnects_after_an_unrecognized_closing_reason() {
         body: body.into(),
         truncate: false,
     };
+    let message = "Complete the account’s setup at https://example.test/settings";
     for terminal in ["revoked", "account_paused"] {
+        let closing = json!({"reason":terminal, "message":message});
         let (server, identity) = SlowServer::mutual_tls_sequence(vec![
             batch(),
             stream("event: closing\ndata: {\"reason\":\"upstream_maintenance\"}\n\n"),
             batch(),
             stream(&format!(
                 "id: 11\nevent: entry\ndata: {{\"entry_id\":\"one\",\"rev\":11}}\n\n\
-                 event: closing\ndata: {{\"reason\":\"{terminal}\"}}\n\n"
+                 event: closing\ndata: {closing}\n\n"
             )),
         ]);
         let fixture = CliFixture::new(&server, identity);
@@ -866,6 +868,10 @@ fn follow_reconnects_after_an_unrecognized_closing_reason() {
         for detail in ["upstream_maintenance", "live updates resumed", terminal] {
             assert_eq!(diagnostic.matches(detail).count(), 1, "{diagnostic}");
         }
+        assert!(
+            diagnostic.lines().any(|line| line == message),
+            "{diagnostic}"
+        );
         assert_eq!(journal.v2_feed_cursor("").unwrap(), Some(11));
         let requests = server.requests();
         assert_eq!(requests.len(), 4);
@@ -886,6 +892,7 @@ fn follow_reconnects_after_an_unrecognized_closing_reason() {
 fn follow_stops_on_definite_api_refusals() {
     use test_tls::FixtureResponse;
 
+    let message = "Complete the account’s setup at https://example.test/settings";
     for (status, token) in [
         ("401 Unauthorized", "unauthorized"),
         ("403 Forbidden", "forbidden"),
@@ -895,14 +902,67 @@ fn follow_stops_on_definite_api_refusals() {
         let (server, identity) = SlowServer::mutual_tls_sequence(vec![FixtureResponse {
             status,
             headers: &[],
-            body: json!({"error":token,"retryable":false,"request_id":"refusal"}).to_string(),
+            body: json!({
+                "error":token,"retryable":false,"request_id":"refusal","message":message
+            })
+            .to_string(),
             truncate: false,
         }]);
         let fixture = CliFixture::new(&server, identity);
         let session = Uuid::new_v4().to_string();
         let result = fixture.run(&["listen", "--follow", "--session", &session, "--after", "10"]);
         assert_eq!(result.status.code(), Some(2), "{result:?}");
-        assert!(String::from_utf8_lossy(&result.stderr).contains(token));
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        assert!(diagnostic.contains(token), "{diagnostic}");
+        assert!(diagnostic.contains(message), "{diagnostic}");
+        assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[test]
+fn send_and_reply_report_the_server_refusal_message_verbatim() {
+    use test_tls::FixtureResponse;
+
+    let message = "Complete the account’s setup at https://example.test/settings";
+    for args in [
+        &[
+            "send",
+            "--sender-id",
+            "app:test",
+            "--type",
+            "fyi",
+            "--title",
+            "Notice",
+        ][..],
+        &[
+            "reply",
+            "--item-id",
+            "item",
+            "--body",
+            "Reply",
+            "--in-reply-to",
+            "original",
+        ],
+    ] {
+        let (server, identity) = SlowServer::mutual_tls_sequence(vec![FixtureResponse {
+            status: "403 Forbidden",
+            headers: &[],
+            body: json!({
+                "error":"account_paused","retryable":false,"request_id":"refusal","message":message
+            })
+            .to_string(),
+            truncate: false,
+        }]);
+        let fixture = CliFixture::new(&server, identity);
+
+        let refused = fixture.run(args);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert_eq!(
+            String::from_utf8(refused.stderr).unwrap(),
+            format!("{message}\n")
+        );
+        let result: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(result["message"], message);
         assert_eq!(server.requests().len(), 1);
     }
 }
