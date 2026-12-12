@@ -206,12 +206,11 @@ conversation must stay open in `agy`.
 ## Pi
 
 Run `harklight-agent setup --account pi` to connect Pi and install the reply
-extension in its user extensions directory. Pi loads the extension when the
-next conversation starts. A Harklight send from Pi's shell tool picks up the
-current session file automatically. The service delivers into an open Pi
-conversation through the extension and resumes a closed conversation from
-that same session file. Use a saved session for replies that can arrive after
-Pi exits.
+extension in its user extensions directory. Pi loads it when starting or
+reopening a session. A send from Pi's shell picks up its saved session file
+automatically. If Pi is open without the extension, the service holds the
+reply until the receiver is available or the conversation has closed. The
+service then resumes a closed conversation from the same file.
 
 ## Desktop agents (MCP)
 

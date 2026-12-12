@@ -1,6 +1,6 @@
 // Installed by Harklight Agent setup.
 import { createHash } from "node:crypto";
-import { mkdirSync, unlinkSync } from "node:fs";
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,12 +10,16 @@ const socketDirectory = __HARKLIGHT_SOCKET_DIR__;
 export default function (pi) {
     let server;
     let pending;
+    const registration = join(socketDirectory, `${process.pid}.session`);
     const connections = new Set();
 
     function stop() {
         for (const socket of connections) socket.destroy();
-        server?.close();
-        server = undefined;
+        if (server) {
+            rmSync(registration, { force: true });
+            server.close();
+            server = undefined;
+        }
         pending = undefined;
     }
 
@@ -72,6 +76,9 @@ export default function (pi) {
                 }
                 receiver.listen(address);
             });
+        });
+        receiver.on("listening", () => {
+            if (server === receiver) writeFileSync(registration, name);
         });
         server = receiver;
         receiver.listen(address);

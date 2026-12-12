@@ -1,5 +1,5 @@
 """AG-16 Agent setup, automatic Codex routing, and connection cleanup."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import fcntl
 import hashlib
@@ -8,14 +8,13 @@ import os
 import pty
 import shlex
 from pathlib import Path
-from threading import Thread
-from threading import Thread
 import shutil
 import sqlite3
 import struct
 import subprocess
 import sys
 import termios
+from threading import Event, Thread
 from uuid import uuid4
 
 from harness import wait_until
@@ -67,8 +66,6 @@ def run(j):
     broken = str(uuid4())
     script("codex", f'''#!/usr/bin/env python3
 from pathlib import Path
-from threading import Thread
-from threading import Thread
 import sys
 import time
 if sys.argv[1:] == ["app-server", "daemon", "start"]:
@@ -145,7 +142,13 @@ sys.exit(int(thread == "{broken}"))
     # Simulate an existing setup upgraded from the release before the service.
     j.equal(codex.run("service", "uninstall").code, 0, "remove the service without removing the account")
     (base.parent / "skill-version").write_text("0.0.1")
+    if pi:
+        extension = home / ".pi/agent/extensions/harklight-replies.js"
+        extension.write_text("// Installed by Harklight Agent setup.\n// previous extension\n")
     codex.ok("journal-id")
+    if pi:
+        j.check("previous extension" not in extension.read_text(),
+                "the first command after upgrading refreshes the installed Pi extension")
     j.check((base / "connections" / "codex").is_file(),
             "the first command after upgrading an enrolled account installs the service")
     secondary = enroll_as("local", other)
@@ -371,18 +374,29 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
     args = [agent.binary, "send", "--session", "new",
             "--sender-id", sender, "--type", "request", "--title", title, "--reply"]
     shell = f"{shlex.join(args)} > {shlex.quote(str(send_file))}"
+    process_checks = home / "pi-process-checks"
+    ps = home / "bin/ps"
+    ps.write_text("#!/bin/sh\n"
+                  f"if [ \"$*\" = '-x -o pid= -o stat= -o comm= -o args=' ]; then "
+                  f"printf 'check\\n' >> {shlex.quote(str(process_checks))}; fi\n"
+                  "exec /bin/ps \"$@\"\n")
+    ps.chmod(0o700)
 
-    def confirm_reply(item, text):
+    def send_reply(item, text):
         reply = phone.ok("person-reply", "--item-id", item, "--text", text)
-        event = "entry:" + reply["response"]["entry"]["entry_id"]
+        return "entry:" + reply["response"]["entry"]["entry_id"]
 
-        def handed_off():
-            with closing(sqlite3.connect(journal)) as db:
-                row = db.execute("SELECT delivered FROM wake_updates WHERE event = ?", (event,)).fetchone()
-            return row == (1,)
+    def delivery_state(event):
+        with closing(sqlite3.connect(journal)) as db:
+            return db.execute("SELECT delivered FROM wake_updates WHERE event = ?", (event,)).fetchone()
 
-        wait_until(handed_off, f"{text} is durably handed off by the reply service")
+    def confirm_reply(item, text, event):
+        wait_until(lambda: delivery_state(event) == (1,),
+                   f"{text} is durably handed off by the reply service")
         handed_chat(phone, item, text)
+
+    paused_model = Event()
+    release_model = Event()
 
     class Model(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -391,7 +405,12 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             messages = request["messages"]
-            if "Send the Harklight fixture request" in json.dumps(messages[-1].get("content")):
+            last = json.dumps(messages[-1].get("content"))
+            if "interrupted Pi Chat" in last:
+                paused_model.set()
+                release_model.wait(timeout=20)
+                return
+            if "Send the Harklight fixture request" in last:
                 delta = {"role": "assistant", "tool_calls": [{
                     "index": 0, "id": "call_send", "type": "function",
                     "function": {"name": "bash", "arguments": json.dumps({"command": shell})},
@@ -424,42 +443,80 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
                 "models": [{"id": "fixture"}],
             }}}))
             file = home / "pi-conversation.jsonl"
-            argv = [pi, "--session", str(file), "--provider", "fixture",
-                    "--model", "fixture", "Send the Harklight fixture request"]
+            argv = [pi, "--session", str(file), "--provider", "fixture", "--model", "fixture"]
             env = {**agent.environ(), "TERM": "xterm-256color"}
-            master, terminal = pty.openpty()
-            fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 108, 0, 0))
-            proc = subprocess.Popen(argv, cwd=home, env=env, stdin=terminal,
-                                    stdout=terminal, stderr=terminal)
-            os.close(terminal)
 
-            def drain():
+            def transcript():
+                return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+            def accepted(text):
+                return [row for row in transcript() if row.get("type") == "custom_message"
+                        and row.get("customType") == "harklight"
+                        and text in json.dumps(row["content"])]
+
+            @contextmanager
+            def terminal_pi(*args):
+                master, terminal = pty.openpty()
+                fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 108, 0, 0))
+                proc = subprocess.Popen([*argv, *args], cwd=home, env=env, stdin=terminal,
+                                        stdout=terminal, stderr=terminal)
+                os.close(terminal)
+
+                def drain():
+                    try:
+                        while os.read(master, 8192):
+                            pass
+                    except OSError:
+                        pass  # The terminal closes with Pi.
+
+                terminal_reader = Thread(target=drain, daemon=True)
+                terminal_reader.start()
                 try:
-                    while os.read(master, 8192):
-                        pass
-                except OSError:
-                    pass  # The terminal closes with Pi.
+                    yield proc
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    proc.wait(timeout=15)
+                    terminal_reader.join(timeout=5)
+                    os.close(master)
 
-            terminal_reader = Thread(target=drain, daemon=True)
-            terminal_reader.start()
-            try:
+            with terminal_pi("Send the Harklight fixture request") as proc:
                 wait_until(lambda: send_file.exists() and send_file.stat().st_size > 0,
                            "Pi's built-in shell sends a Harklight request")
                 sent = json.loads(send_file.read_text())
-                confirm_reply(sent["item_id"], "open Pi Chat")
-                wait_until(lambda: file.exists() and "open Pi Chat" in file.read_text(),
-                           "live Pi Chat is recorded")
-                j.check(proc.poll() is None, "Pi's open terminal accepts the reply in place")
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                proc.wait(timeout=15)
-                terminal_reader.join(timeout=5)
-                os.close(master)
+                item = sent["item_id"]
+                text = "open Pi Chat"
+                confirm_reply(item, text, send_reply(item, text))
+                j.equal(len(accepted(text)), 1, "the live Pi extension records the open reply in place")
+                j.check(proc.poll() is None, "Pi is still open after accepting the reply")
 
-            confirm_reply(sent["item_id"], "closed Pi Chat")
-            wait_until(lambda: "closed Pi Chat" in file.read_text(), "closed Pi session resumes")
-            j.check("closed Pi Chat" in file.read_text(), "closed Pi records the reply in the same transcript")
+                text = "interrupted Pi Chat"
+                interrupted = send_reply(item, text)
+                wait_until(lambda: paused_model.is_set() and accepted(text),
+                           "Pi records the interrupted reply before the turn settles")
+                j.equal(delivery_state(interrupted), (0,), "the interrupted reply is pending before the crash")
+                proc.kill()
+
+            release_model.set()
+            confirm_reply(item, "interrupted Pi Chat", interrupted)
+            j.equal(file.read_text().count("interrupted Pi Chat"), 1,
+                    "the running service never injects the interrupted reply twice")
+
+            with terminal_pi("--no-extensions", "Pi without Harklight extension") as proc:
+                wait_until(lambda: file.exists() and "Pi without Harklight extension" in file.read_text(),
+                           "the same conversation is open without the extension")
+                checks_before = process_checks.stat().st_size if process_checks.exists() else 0
+                text = "held Pi Chat"
+                held = send_reply(item, text)
+                wait_until(lambda: process_checks.exists() and process_checks.stat().st_size > checks_before,
+                           "the service checks for Pi processes before a closed-session resume")
+                j.equal(delivery_state(held), (0,), "the service keeps the reply pending while Pi is open")
+                j.check(proc.poll() is None and text not in file.read_text(),
+                        "an open Pi without the extension keeps its transcript free of concurrent writes")
+
+            confirm_reply(item, "held Pi Chat", held)
+            j.check("held Pi Chat" in file.read_text(),
+                    "the service resumes the exact saved conversation after the terminal exits")
         finally:
             model.shutdown()
             thread.join()

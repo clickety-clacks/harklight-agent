@@ -139,7 +139,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
                 })
                 .ok()?,
             home: env::var_os("CODEX_HOME").map(PathBuf::from),
-            working_directory: None,
+            cwd: None,
         }
     };
     let base = root().ok()?;
@@ -240,10 +240,10 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
                 return Err("The reply service manages personal Harklight accounts.".into());
             }
             register(cli, &base)?;
-            if let Err(error) = pi::install(&base) {
-                eprintln!("Could not install the Harklight extension for Pi: {error}");
-            }
-            platform::install(&base)
+            platform::install(&base)?;
+            pi::install(&base).map_err(|error| {
+                format!("Could not install the Harklight extension for Pi: {error}").into()
+            })
         }
         Action::Run => run(&base),
         Action::Status => status(&base, cli),
@@ -387,14 +387,16 @@ fn deliver_and_confirm(
     client: AgentClient,
     connection: &Connection,
     delivery: &WakeDelivery,
-) -> Result<()> {
+) -> Result<bool> {
     let mut journal = journal(connection)?;
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            deliver(base, &connection.device_id, delivery)?;
+            if !deliver(base, &connection.device_id, delivery)? {
+                return Ok(false);
+            }
             let Some(op_id) = journal.finish_wake(&delivery.event)? else {
-                return Ok(());
+                return Ok(true);
             };
             op_id
         }
@@ -424,10 +426,10 @@ fn deliver_and_confirm(
         },
     )?;
     journal.finish_handoff(&delivery.event)?;
-    Ok(())
+    Ok(true)
 }
 
-fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<()> {
+fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<bool> {
     match delivery.target.kind.as_str() {
         "codex" => {
             let target = &delivery.target;
@@ -462,7 +464,7 @@ fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<()>
                         delivery.session, delivery.update
                     )),
             )?;
-            Ok(())
+            Ok(true)
         }
         "pi" => pi::deliver(base, connection, delivery),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
@@ -483,7 +485,7 @@ type DeliveryResult = (
     Conversation,
     String,
     String,
-    std::result::Result<(), String>,
+    std::result::Result<bool, String>,
 );
 
 fn run(base: &Path) -> Result<()> {
@@ -502,12 +504,12 @@ fn run(base: &Path) -> Result<()> {
     let mut listeners: HashMap<String, Listener> = HashMap::new();
     let mut refused = HashMap::new();
     let mut working = HashSet::new();
-    let mut failed = HashMap::new();
+    let mut retry_after = HashMap::new();
     let (done, outcomes) = mpsc::channel::<DeliveryResult>();
     loop {
         let now = Instant::now();
         refused.retain(|_, (_, retry_at)| *retry_at > now);
-        failed.retain(|_, retry_at| *retry_at > now);
+        retry_after.retain(|_, retry_at| *retry_at > now);
         let mut connections = list_connections(base)?;
         for name in listeners.keys().cloned().collect::<Vec<_>>() {
             let listener = &listeners[&name];
@@ -567,9 +569,15 @@ fn run(base: &Path) -> Result<()> {
         }
         while let Ok((target, device, event, result)) = outcomes.try_recv() {
             working.remove(&target);
-            if let Err(error) = result {
-                eprintln!("Could not deliver Harklight update {event}: {error}");
-                failed.insert((device, event), now + RETRY_DELAY);
+            match result {
+                Ok(true) => {}
+                Ok(false) => {
+                    retry_after.insert((device, event), now + RETRY_DELAY);
+                }
+                Err(error) => {
+                    eprintln!("Could not deliver Harklight update {event}: {error}");
+                    retry_after.insert((device, event), now + RETRY_DELAY);
+                }
             }
         }
         for listener in listeners.values() {
@@ -586,13 +594,20 @@ fn run(base: &Path) -> Result<()> {
             for delivery in deliveries {
                 let device = &listener.config.device_id;
                 let route = &delivery.target;
+                // A Pi session file is itself the conversation identity, even
+                // when it was opened with a different executable or profile.
+                let (executable, home) = if route.kind == "pi" {
+                    (PathBuf::new(), None)
+                } else {
+                    (route.executable.clone(), route.home.clone())
+                };
                 let target = (
                     route.kind.clone(),
-                    route.executable.clone(),
-                    route.home.clone(),
+                    executable,
+                    home,
                     route.conversation.clone(),
                 );
-                if failed.contains_key(&(device.clone(), delivery.event.clone()))
+                if retry_after.contains_key(&(device.clone(), delivery.event.clone()))
                     || !working.insert(target.clone())
                 {
                     continue;

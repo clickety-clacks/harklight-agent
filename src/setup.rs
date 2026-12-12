@@ -504,16 +504,19 @@ pub(super) fn refresh_after_upgrade(cli: &Cli) {
     if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
         return;
     }
-    if account::is_enrolled(&identity_dir(cli)) {
-        super::service::setup(cli);
+    let service_ready = if account::is_enrolled(&identity_dir(cli)) {
+        super::service::setup(cli)
     } else if account::names().iter().any(|name| {
         account::identity_dir(name).is_ok_and(|directory| account::is_enrolled(&directory))
     }) {
         // A command such as "accounts" can run with no selected connection.
         // Defer the refresh until a command uses an enrolled account.
         return;
-    }
+    } else {
+        true
+    };
     if install_skill(true, true)
+        && service_ready
         && let Err(error) = record_skill_version()
     {
         eprintln!("Could not record the refreshed Harklight skill version: {error}");
