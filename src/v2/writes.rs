@@ -389,7 +389,7 @@ pub(super) fn check_new_alarm(
     Ok(())
 }
 
-/// Explicit Progress options need their corresponding Server capabilities.
+/// Check capabilities only when the caller uses optional Progress write members.
 pub(super) fn check_progress_capabilities(
     client: &AgentClient,
     operation: &str,
@@ -398,7 +398,8 @@ pub(super) fn check_progress_capabilities(
 ) -> Result<(), WriteFailure> {
     let due = body.get("next_update_due_at_ms").is_some();
     let blocked = has_blocked_progress(&body["message"]);
-    if !due && !blocked {
+    let plan = body.get("progress_plan").is_some();
+    if !due && !plan && !blocked {
         return Ok(());
     }
     let capabilities = client
@@ -409,6 +410,13 @@ pub(super) fn check_progress_capabilities(
             operation,
             key,
             "The Server does not advertise Progress reminders (--next-update-due).",
+        ));
+    }
+    if plan && capabilities["features"]["progress_plan"] != true {
+        return Err(unsupported(
+            operation,
+            key,
+            "The Server does not advertise planned Progress (--progress-plan-json).",
         ));
     }
     if blocked && capabilities["features"]["progress_blocked"] != true {
@@ -636,18 +644,24 @@ fn deliver_operation(
         .prepared_send
         .as_ref()
         .is_some_and(|send| send.request.get("next_update_due_at_ms").is_some());
+    let progress_plan = operation
+        .prepared_send
+        .as_ref()
+        .is_some_and(|send| send.request.get("progress_plan").is_some())
+        || operation.request.get("progress_plan").is_some();
     let blocked = operation
         .prepared_send
         .as_ref()
         .is_some_and(|send| has_blocked_progress(&send.request["message"]))
         || has_blocked_progress(&operation.request["message"]);
     let client = client.clone().without_shared();
-    if group_scope || shared_send || alarm || next_update_due || blocked {
+    if group_scope || shared_send || alarm || next_update_due || blocked || progress_plan {
         let supported = |features: &Value| {
             (!group_scope || features["groups"] == true)
                 && (!shared_send || features["shared_messages"] == true)
                 && (!alarm || features["alarm"] == true)
                 && (!next_update_due || features["features"]["progress_reminders"] == true)
+                && (!progress_plan || features["features"]["progress_plan"] == true)
                 && (!blocked || features["features"]["progress_blocked"] == true)
         };
         match client.capabilities() {
@@ -659,6 +673,11 @@ fn deliver_operation(
                             && features["features"]["progress_reminders"] != true =>
                     {
                         "The Server no longer advertises Progress reminders.".to_owned()
+                    }
+                    Ok(features)
+                        if progress_plan && features["features"]["progress_plan"] != true =>
+                    {
+                        "The Server no longer advertises planned Progress.".to_owned()
                     }
                     Ok(features) if blocked && features["features"]["progress_blocked"] != true => {
                         "The Server no longer advertises blocked Progress.".to_owned()
@@ -871,6 +890,34 @@ fn valid_send_recipients(request: &Value, response: &Value) -> bool {
     })
 }
 
+fn valid_sent_progress(request: &Value, returned: &Value) -> bool {
+    let mut expected = request["message"]["progress"].clone();
+    if let Some(patch) = request["progress_plan"].as_object() {
+        let plan: serde_json::Map<String, Value> = patch
+            .iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !plan.is_empty() {
+            expected["plan"] = Value::Object(plan);
+        }
+    }
+    returned == &expected
+}
+
+fn valid_plan_edit(request: &Value, returned: &Value) -> bool {
+    request["progress_plan"].as_object().is_none_or(|patch| {
+        patch.iter().all(|(key, value)| {
+            let actual = returned.get(key);
+            if value.is_null() {
+                actual.is_none()
+            } else {
+                actual == Some(value)
+            }
+        })
+    })
+}
+
 fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value) -> bool {
     if request.method == RequestMethod::Delete {
         return response.is_object();
@@ -930,13 +977,15 @@ fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value)
                 && valid_send_recipients(&request_body, response)
                 && message["sender"] == request_body["sender"]
                 && message["session"] == request_body["session"]
-                && ["title", "body", "created_at", "message_type", "progress"]
+                && ["title", "body", "created_at", "message_type"]
                     .into_iter()
                     .all(|field| message["message"][field] == request_body["message"][field])
+                && valid_sent_progress(&request_body, &message["message"]["progress"])
         }
         "chat-close" => valid_message(message) && message["shared"]["chat_open"] == false,
         "revise" | "progress" | "retract" | "lifecycle" => {
             valid_message(message)
+                && valid_plan_edit(&request_body, &message["message"]["progress"]["plan"])
                 && request_body["in_reply_to"]
                     .as_str()
                     .is_none_or(|id| valid_entry() && entry["entry_id"] == id)

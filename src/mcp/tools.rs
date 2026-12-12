@@ -151,6 +151,18 @@ fn blocked_reason(value: Option<&Value>, field: &str) -> Result<Option<String>> 
         .transpose()
 }
 
+fn progress_plan_argument(value: Option<&Value>) -> Result<Option<String>> {
+    value
+        .map(|plan| {
+            if plan.is_object() {
+                Ok(plan.to_string())
+            } else {
+                Err(refuse("progress_plan must be an object", "progress_plan"))
+            }
+        })
+        .transpose()
+}
+
 impl Args<'_> {
     fn get(&self, key: &str) -> Option<&Value> {
         self.0.get(key).filter(|value| !value.is_null())
@@ -579,6 +591,10 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .field(a, "percent", "--percent")
                 .field(a, "stage", "--stage")
                 .field(a, "note", "--note")
+                .opt(
+                    "--progress-plan-json",
+                    progress_plan_argument(a.0.get("progress_plan"))?,
+                )
                 .opt("--blocked", blocked_reason(a.0.get("blocked"), "blocked")?)
                 .field(a, "next_update_due", "--next-update-due")
                 .op_id(a);
@@ -929,6 +945,7 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
 }
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
+    let progress_plan = progress_plan_argument(call.args.0.get("progress_plan"))?;
     let blocked = blocked_reason(
         call.args
             .get("progress")
@@ -969,6 +986,7 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
             .opt("--progress-note", progress.get("note").and_then(scalar));
     }
     argv.opt("--blocked", blocked)
+        .opt("--progress-plan-json", progress_plan)
         .field(a, "next_update_due", "--next-update-due");
     call.write(&argv)
 }

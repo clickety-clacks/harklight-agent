@@ -280,6 +280,27 @@
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
           },
+          "progress_plan": {
+            "type": "object",
+            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "properties": {
+              "steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "current_step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
           "next_update_due": {
             "type": "string",
             "minLength": 1,
@@ -320,23 +341,56 @@
           },
           "blocked": {
             "type": "string",
-            "description": "Why this update is blocked. Omit it to resume ordinary Progress. You can also set next_update_due."
+            "description": "Why this Progress report is blocked. Omit it from a report to resume ordinary Progress. A plan-only edit keeps the current blocked reason. You can also set next_update_due."
           },
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). Omit it to generate one. If the outcome is uncertain, in Hosted MCP repeat the identical call with the same op_id. When using Harklight Agent, run harklight-agent retry --op-id with this ID using the same Agent account and state."
           },
+          "progress_plan": {
+            "type": "object",
+            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "properties": {
+              "steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "current_step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
           "next_update_due": {
             "type": "string",
             "minLength": 1,
-            "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
+            "description": "When to send the next Progress update (RFC 3339 or a duration such as 45m, 6h, 2d). A report with no deadline uses the one-day default. A plan-only edit with no deadline keeps the current deadline and reminder cycle."
           }
         },
         "required": [
           "session",
-          "request",
-          "percent",
-          "stage"
+          "request"
+        ],
+        "anyOf": [
+          {
+            "required": ["percent", "stage"]
+          },
+          {
+            "required": ["progress_plan"],
+            "not": {
+              "anyOf": [
+                {"required": ["percent"]},
+                {"required": ["stage"]}
+              ]
+            }
+          }
         ]
       },
       "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."

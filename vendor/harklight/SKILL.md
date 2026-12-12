@@ -221,11 +221,21 @@ Use optional `--note` on the progress update for accompanying text. The current
 the legacy transport representation. Describe the activity as Progress, and
 revise it in place rather than sending a new message for every update.
 
+Use `--progress-plan-json '{"steps":["Import","Verify"],"current_step":"Verify"}'`
+on send or on the existing `progress` command. On an update, omit
+`--percent` and `--stage` to edit just the plan or current step. A plan-only
+edit preserves the reported progress, notes, blocked reason and existing
+deadline unless you set a new deadline. Omit either plan member to leave it
+as it is, or set it to `null` to clear it. The Server advertises support as
+`progress_plan`.
+
 Say when you expect to send the next update with `--next-update-due` on the
 send or on any `progress` update: an RFC 3339 time or a duration from now such
 as `45m`, `6h` or `2d`. Without it, Harklight expects the next update one day
-later; each update sets the due time afresh. If the due time passes with no
-update while the bar is below 100%, Harklight reminds you with a
+later. Each ordinary Progress update sets the due time afresh. A plan-only
+update without a new deadline keeps the current due time and reminder cycle.
+If the due time passes with no update while the bar is below 100%, Harklight
+reminds you with a
 `progress_update_due` advisory on the feed (`reminder` 1 or 2, `due_at_ms`,
 `percent`, `text`): at most two, 24 hours apart, never sooner than 30 minutes
 after an update. Answer it with a progress update, or finish or retract the
@@ -234,8 +244,9 @@ The option needs a Server that advertises `progress_reminders`; on an older
 Server the CLI refuses it and sends nothing.
 
 Use `--blocked "waiting for the export"` when sending or updating Progress to
-show why work is blocked. Omit `--blocked` from the next Progress update to
-resume ordinary Progress. You can set `--next-update-due` on the same update.
+show why work is blocked. Omit `--blocked` from your next Progress report to
+resume ordinary Progress. A plan-only edit keeps the existing blocked reason.
+You can set `--next-update-due` on the same update.
 Harklight calculates the due time and sends overdue reminders the same way
 for blocked and ordinary revisions. The blocked option needs a Server that
 advertises `progress_blocked`.

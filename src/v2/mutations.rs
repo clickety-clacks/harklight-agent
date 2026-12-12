@@ -50,6 +50,9 @@ pub fn submit(
         request["revision_intent"] = mutation.item_id.into();
         if let Ok(body) = serde_json::from_str::<Value>(&mutation.draft.body) {
             request["message"] = body["message"].clone();
+            if let Some(plan) = body.get("progress_plan") {
+                request["progress_plan"] = plan.clone();
+            }
         }
     }
     if let Some(saved) = journal.operation(op_id)? {
@@ -170,7 +173,8 @@ pub fn reply(
 pub struct Revision<'a> {
     pub item_id: &'a str,
     pub revision: u64,
-    pub message: Value,
+    pub message: Option<Value>,
+    pub progress_plan: Option<&'a Value>,
     pub file_ids: Option<&'a [String]>,
     pub files: &'a [PathBuf],
     pub operation: &'a str,
@@ -186,14 +190,19 @@ pub fn revise(
     revision: Revision<'_>,
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
-    let mut message = revision.message;
-    let content = message
-        .as_object_mut()
-        .ok_or_else(|| WriteFailure::local("a revision message must be a JSON object"))?;
-    content.remove("sender_id");
-    content.remove("message_id");
-    content.remove("supersedes");
-    let mut body = json!({"message":message});
+    let mut body = json!({});
+    if let Some(mut message) = revision.message {
+        let content = message
+            .as_object_mut()
+            .ok_or_else(|| WriteFailure::local("a revision message must be a JSON object"))?;
+        content.remove("sender_id");
+        content.remove("message_id");
+        content.remove("supersedes");
+        body["message"] = message;
+    }
+    if let Some(plan) = revision.progress_plan {
+        body["progress_plan"] = plan.clone();
+    }
     if let Some(ids) = revision.file_ids {
         body["file_ids"] = json!(ids);
     }
@@ -298,7 +307,8 @@ pub fn revise_interactive(
         Revision {
             item_id: revision.item_id,
             revision: revision.revision,
-            message,
+            message: Some(message),
+            progress_plan: None,
             file_ids: revision.file_ids,
             files: revision.files,
             operation: "revise",
@@ -315,7 +325,8 @@ pub fn progress(
     journal: &mut JournalStore,
     session: Uuid,
     request: &str,
-    report: &ProgressReport,
+    report: Option<&ProgressReport>,
+    progress_plan: Option<&Value>,
     next_update_due: Option<&str>,
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
@@ -357,7 +368,9 @@ pub fn progress(
         .filter(|rev| *rev > 0)
         .ok_or_else(|| WriteFailure::local("message read has no revision"))?;
     let now = now_ms();
-    let message = progress_content(&item["message"], report, now)
+    let message = report
+        .map(|report| progress_content(&item["message"], report, now))
+        .transpose()
         .map_err(|error| WriteFailure::local_refusal(error.message))?;
     let next_update_due_at_ms = next_update_due
         .map(|when| parse_next_update_due(when, now))
@@ -370,6 +383,7 @@ pub fn progress(
             item_id: &item_id,
             revision,
             message,
+            progress_plan,
             file_ids: None,
             files: &[],
             operation: "progress",
@@ -526,7 +540,8 @@ mod tests {
             &mut journal.store,
             session,
             "opaque/item",
-            &report,
+            Some(&report),
+            None,
             None,
             Some(key),
         )
@@ -587,7 +602,8 @@ mod tests {
             &mut journal.store,
             session,
             "opaque/item",
-            &report,
+            Some(&report),
+            None,
             None,
             None,
         )
@@ -610,7 +626,8 @@ mod tests {
         let make = || Revision {
             item_id: "opaque",
             revision: 4,
-            message: json!({"title":"Changed","created_at":1}),
+            message: Some(json!({"title":"Changed","created_at":1})),
+            progress_plan: None,
             file_ids: None,
             files: &[],
             operation: "revise",
