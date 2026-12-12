@@ -282,8 +282,10 @@ impl HostedAttempt {
                 ))
             })?;
         let status = response.status().as_u16();
-        // A Server without web sign-in for agents has no such route.
-        if action == "start" && matches!(status, 404 | 405) {
+        // A Server without web sign-in for agents has no such route: it answers
+        // 404 or 405, or 401 as for any unauthenticated /v2 request. Start
+        // itself needs no credentials on a Server that serves it.
+        if action == "start" && matches!(status, 401 | 404 | 405) {
             return Err(EnrollmentError::unsupported(format!(
                 "The Harklight Server at {origin} doesn't support connecting agents through web sign-in. Update the Server to {MIN_SERVER} or later, then run setup again."
             )));
