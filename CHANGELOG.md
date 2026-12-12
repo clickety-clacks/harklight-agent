@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.2.32
+
+- `harklight-agent setup` installs the Harklight skill for Codex, Claude Code,
+  Pi and Antigravity at each harness's existing setup path. Each guide
+  describes how replies reach that harness: automatically for Codex and Pi,
+  through the session listener for Claude Code and Antigravity. Upgrading
+  replaces the previous Harklight skill and keeps a skill you wrote yourself.
+- `harklight-agent skill --harness <harness>` prints the complete bundled
+  guide for a harness, offline. Tightbeam uses `--harness tightbeam` to get its
+  guide.
+
 ## Unreleased
 
 - Ship separate standard Harklight guides for Codex, Claude Code, Pi,
