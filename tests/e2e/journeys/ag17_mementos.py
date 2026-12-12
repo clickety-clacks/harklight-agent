@@ -1,5 +1,6 @@
 """AG-17 Mementos through the real CLI and stdio MCP, including older Servers."""
 import json
+import uuid
 
 from . import Journey
 from .ag10_mcp import Session
@@ -51,7 +52,6 @@ def run(j):
              "--message-json", message_json, "--memento", "json-revision")
     j.equal(read()["message"]["mementos"], ["json-revision"], "JSON revision also carries mementos")
 
-
     progress = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "progress",
                         "--title", j.unique("Topline"), "--progress", "10", "--progress-stage", "build",
                         "--memento", marker)
@@ -59,6 +59,24 @@ def run(j):
     for args, expected in (([], [marker]), (["--memento", "next"], ["next"]), (["--clear-mementos"], [])):
         agent.ok("progress", "--session", session, "--request", item, "--percent", "20", "--stage", "build", *args)
         j.equal(read(item)["message"].get("mementos", []), expected, "Progress keeps, replaces or clears mementos")
+
+    # The two-phase send used by integrations freezes mementos before execution.
+    key = str(uuid.uuid4())
+    prepared_marker = j.unique("prepared-topline")
+    agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "fyi",
+             "--title", j.unique("Prepared"), "--memento", prepared_marker,
+             "--op-id", key, "--prepare")
+    executed = agent.ok("send", "--execute", "--op-id", key)
+    prepared_item = executed["item_id"]
+    j.equal(read(prepared_item)["message"]["mementos"], [prepared_marker],
+            "prepared execution uses frozen mementos without restating them")
+    j.equal(agent.ok("retry", "--op-id", key)["response"]["message"]["message"]["mementos"],
+            [prepared_marker], "send replay preserves the array")
+    clear_key = str(uuid.uuid4())
+    agent.ok("revise", "--item-id", prepared_item, "--base-revision", str(read(prepared_item)["revision"]),
+             "--title", read(prepared_item)["message"]["title"], "--clear-mementos", "--op-id", clear_key)
+    j.equal(agent.ok("retry", "--op-id", clear_key)["response"]["message"]["message"]["mementos"], [],
+            "revision replay preserves explicit empty mementos")
 
     mcp = Session(j, agent, "mementos")
     mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
