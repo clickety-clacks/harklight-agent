@@ -78,6 +78,18 @@ session.
 
 **Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
 
+**Pi:** Send from the shell in a saved Pi session. Setup installs the
+reply extension. Pi loads it when starting or reopening a session. Replies
+for a conversation already open during setup wait until Pi loads the extension
+or the service establishes that the conversation has closed. The service can
+then resume the same saved session. Handle the typed update when it arrives.
+
+**Other harnesses:** Harness authors can read the conversation's JSON
+stream with `read --session UUID` and `listen --follow --session UUID`.
+Use the sending account and the Harklight session handle returned by
+`send`. Keep the waiter scoped to that session so it can run alongside
+the reply service.
+
 If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
 
 ## What the person is looking at

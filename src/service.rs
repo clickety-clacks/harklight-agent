@@ -1,3 +1,7 @@
+mod pi;
+
+pub(crate) use pi::available_profile as pi_profile;
+
 mod platform;
 
 use std::{
@@ -58,6 +62,22 @@ fn eligible(cli: &Cli) -> bool {
     !cli.embedded
 }
 
+fn inside_claude() -> bool {
+    env::var("CLAUDECODE").is_ok_and(|value| value == "1")
+        || env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok())
+}
+
+pub(crate) fn expects_pi(cli: &Cli) -> bool {
+    if !eligible(cli) {
+        return false;
+    }
+    match cli.account.as_deref() {
+        Some("pi") => true,
+        Some("claude-code" | "codex" | "antigravity") => false,
+        _ => !inside_claude() && env::var_os("PI_SESSION_ID").is_some_and(|id| !id.is_empty()),
+    }
+}
+
 pub(crate) fn expects_codex(cli: &Cli) -> bool {
     if !eligible(cli) {
         return false;
@@ -66,9 +86,7 @@ pub(crate) fn expects_codex(cli: &Cli) -> bool {
         Some("codex") => true,
         Some("claude-code" | "pi" | "antigravity") => false,
         _ => {
-            let inside_claude = env::var("CLAUDECODE").is_ok_and(|value| value == "1")
-                || env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok());
-            !inside_claude
+            !inside_claude()
                 && env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok())
         }
     }
@@ -101,14 +119,29 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    if !expects_codex(cli) {
-        return None;
-    }
-    let conversation = env::var("CODEX_THREAD_ID")
-        .ok()?
-        .parse::<Uuid>()
-        .ok()?
-        .to_string();
+    // With a custom account name, a Pi tool command can inherit a Codex thread ID.
+    let target = if expects_pi(cli) {
+        pi::send_target()?
+    } else {
+        if !expects_codex(cli) {
+            return None;
+        }
+        WakeTarget {
+            kind: "codex".into(),
+            conversation: env::var("CODEX_THREAD_ID")
+                .ok()?
+                .parse::<Uuid>()
+                .ok()?
+                .to_string(),
+            executable: codex_program()
+                .inspect_err(|error| {
+                    eprintln!("Automatic Harklight replies are unavailable: {error}.");
+                })
+                .ok()?,
+            home: env::var_os("CODEX_HOME").map(PathBuf::from),
+            cwd: None,
+        }
+    };
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
         eprintln!(
@@ -128,19 +161,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         eprintln!("Could not start the Harklight reply service: {error}");
         return None;
     }
-    let executable = match codex_program() {
-        Ok(program) => program,
-        Err(error) => {
-            eprintln!("Automatic Harklight replies are unavailable: {error}.");
-            return None;
-        }
-    };
-    Some(WakeTarget {
-        kind: "codex".into(),
-        conversation,
-        executable,
-        home: env::var_os("CODEX_HOME").map(PathBuf::from),
-    })
+    Some(target)
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -219,7 +240,10 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
                 return Err("The reply service manages personal Harklight accounts.".into());
             }
             register(cli, &base)?;
-            platform::install(&base)
+            platform::install(&base)?;
+            pi::install(&base).map_err(|error| {
+                format!("Could not install the Harklight extension for Pi: {error}").into()
+            })
         }
         Action::Run => run(&base),
         Action::Status => status(&base, cli),
@@ -277,6 +301,9 @@ fn uninstall(base: &Path) -> Result<()> {
         for connection in connections.values() {
             journal(connection)?.clear_wakes()?;
         }
+    }
+    if let Err(error) = pi::uninstall(base) {
+        eprintln!("Could not remove the Harklight extension for Pi: {error}");
     }
     platform::uninstall(base)
 }
@@ -356,17 +383,20 @@ impl Listener {
 }
 
 fn deliver_and_confirm(
+    base: &Path,
     client: AgentClient,
     connection: &Connection,
     delivery: &WakeDelivery,
-) -> Result<()> {
+) -> Result<bool> {
     let mut journal = journal(connection)?;
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            deliver(delivery)?;
+            if !deliver(base, &connection.device_id, delivery)? {
+                return Ok(false);
+            }
             let Some(op_id) = journal.finish_wake(&delivery.event)? else {
-                return Ok(());
+                return Ok(true);
             };
             op_id
         }
@@ -396,10 +426,10 @@ fn deliver_and_confirm(
         },
     )?;
     journal.finish_handoff(&delivery.event)?;
-    Ok(())
+    Ok(true)
 }
 
-fn deliver(delivery: &WakeDelivery) -> Result<()> {
+fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<bool> {
     match delivery.target.kind.as_str() {
         "codex" => {
             let target = &delivery.target;
@@ -434,8 +464,9 @@ fn deliver(delivery: &WakeDelivery) -> Result<()> {
                         delivery.session, delivery.update
                     )),
             )?;
-            Ok(())
+            Ok(true)
         }
+        "pi" => pi::deliver(base, connection, delivery),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
     }
 }
@@ -454,7 +485,7 @@ type DeliveryResult = (
     Conversation,
     String,
     String,
-    std::result::Result<(), String>,
+    std::result::Result<bool, String>,
 );
 
 fn run(base: &Path) -> Result<()> {
@@ -473,12 +504,12 @@ fn run(base: &Path) -> Result<()> {
     let mut listeners: HashMap<String, Listener> = HashMap::new();
     let mut refused = HashMap::new();
     let mut working = HashSet::new();
-    let mut failed = HashMap::new();
+    let mut retry_after = HashMap::new();
     let (done, outcomes) = mpsc::channel::<DeliveryResult>();
     loop {
         let now = Instant::now();
         refused.retain(|_, (_, retry_at)| *retry_at > now);
-        failed.retain(|_, retry_at| *retry_at > now);
+        retry_after.retain(|_, retry_at| *retry_at > now);
         let mut connections = list_connections(base)?;
         for name in listeners.keys().cloned().collect::<Vec<_>>() {
             let listener = &listeners[&name];
@@ -538,9 +569,15 @@ fn run(base: &Path) -> Result<()> {
         }
         while let Ok((target, device, event, result)) = outcomes.try_recv() {
             working.remove(&target);
-            if let Err(error) = result {
-                eprintln!("Could not deliver Harklight update {event}: {error}");
-                failed.insert((device, event), now + RETRY_DELAY);
+            match result {
+                Ok(true) => {}
+                Ok(false) => {
+                    retry_after.insert((device, event), now + RETRY_DELAY);
+                }
+                Err(error) => {
+                    eprintln!("Could not deliver Harklight update {event}: {error}");
+                    retry_after.insert((device, event), now + RETRY_DELAY);
+                }
             }
         }
         for listener in listeners.values() {
@@ -557,13 +594,20 @@ fn run(base: &Path) -> Result<()> {
             for delivery in deliveries {
                 let device = &listener.config.device_id;
                 let route = &delivery.target;
+                // A Pi session file is itself the conversation identity, even
+                // when it was opened with a different executable or profile.
+                let (executable, home) = if route.kind == "pi" {
+                    (PathBuf::new(), None)
+                } else {
+                    (route.executable.clone(), route.home.clone())
+                };
                 let target = (
                     route.kind.clone(),
-                    route.executable.clone(),
-                    route.home.clone(),
+                    executable,
+                    home,
                     route.conversation.clone(),
                 );
-                if failed.contains_key(&(device.clone(), delivery.event.clone()))
+                if retry_after.contains_key(&(device.clone(), delivery.event.clone()))
                     || !working.insert(target.clone())
                 {
                     continue;
@@ -571,8 +615,9 @@ fn run(base: &Path) -> Result<()> {
                 let done = done.clone();
                 let client = listener.client.clone();
                 let config = listener.config.clone();
+                let base = base.to_path_buf();
                 thread::spawn(move || {
-                    let result = deliver_and_confirm(client, &config, &delivery)
+                    let result = deliver_and_confirm(&base, client, &config, &delivery)
                         .map_err(|error| error.to_string());
                     let _ = done.send((target, config.device_id, delivery.event, result));
                 });

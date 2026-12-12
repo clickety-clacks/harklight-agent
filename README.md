@@ -203,6 +203,17 @@ ends its turn. When you reply, the command exits and Antigravity wakes the agent
 answer. The agent handles it and arms the command again if it still expects a reply. The
 conversation must stay open in `agy`.
 
+## Pi
+
+Run `harklight-agent setup --account pi` to connect Pi and install the reply
+extension in its user extensions directory. Pi loads it when starting or
+reopening a session. A send from Pi's shell picks up its saved session file
+automatically. If Pi is open without the extension, the service holds the
+reply until the receiver is available or the conversation has closed. The
+service then resumes a closed conversation from the same file.
+Reopening that conversation at any point during the service's `pi --print`
+turn can branch from the transcript before the reply was added.
+
 ## Desktop agents (MCP)
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
@@ -600,6 +611,21 @@ both commands, and give each independent consumer its own state directory.
 Both explicit starts keep the Agent 0.2.0 snapshot and resume behavior on
 all Servers and leave the CLI's default checkpoint untouched. A supplied
 `--after REV` is a feed cursor.
+
+### Waiters for other harnesses
+
+A harness that delivers its own replies can retain the Harklight session
+handle returned by `send` and run `read --session UUID` to catch up.
+Use `listen --follow --session UUID` for continuous delivery, or
+`listen --next --session UUID` to wake on the next batch. Read one JSON
+object per stdout line and take the cursor from the feed output.
+
+Use the sending account and the conversation's own Harklight session
+handle on every call. A session-scoped waiter can run alongside the reply
+service. The service only delivers events for messages with a recorded
+wake target. If the harness issues its own handoff receipts, pass
+`--ack2` to the reader and use `receipt` after the harness accepts
+the update. Use `result` to report the outcome of a person’s answer.
 
 ### Caller-owned pending work
 
