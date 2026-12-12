@@ -203,6 +203,16 @@ ends its turn. When you reply, the command exits and Antigravity wakes the agent
 answer. The agent handles it and arms the command again if it still expects a reply. The
 conversation must stay open in `agy`.
 
+## Pi
+
+Run `harklight-agent setup --account pi` to connect Pi and install the reply
+extension in its user extensions directory. Pi loads the extension when the
+next conversation starts. A Harklight send from Pi's shell tool picks up the
+current session file automatically. The service delivers into an open Pi
+conversation through the extension and resumes a closed conversation from
+that same session file. Use a saved session for replies that can arrive after
+Pi exits.
+
 ## Desktop agents (MCP)
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
@@ -600,6 +610,21 @@ both commands, and give each independent consumer its own state directory.
 Both explicit starts keep the Agent 0.2.0 snapshot and resume behavior on
 all Servers and leave the CLI's default checkpoint untouched. A supplied
 `--after REV` is a feed cursor.
+
+### Waiters for other harnesses
+
+A harness that delivers its own replies can retain the Harklight session
+handle returned by `send` and run `read --session UUID` to catch up.
+Use `listen --follow --session UUID` for continuous delivery, or
+`listen --next --session UUID` to wake on the next batch. Read one JSON
+object per stdout line and take the cursor from the feed output.
+
+Use the sending account and the conversation's own Harklight session
+handle on every call. A session-scoped waiter can run alongside the reply
+service. The service only delivers events for messages with a recorded
+wake target. If the harness issues its own handoff receipts, pass
+`--ack2` to the reader and use `receipt` after the harness accepts
+the update. Use `result` to report the outcome of a person’s answer.
 
 ### Caller-owned pending work
 

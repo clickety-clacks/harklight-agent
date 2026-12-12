@@ -394,9 +394,16 @@ fn install_skill(refresh: bool, quiet: bool) -> bool {
     let has_codex = home.join(".codex").is_dir()
         || env::var_os("CODEX_HOME").is_some_and(|path| PathBuf::from(path).is_dir());
     let has_antigravity = home.join(".gemini/antigravity-cli").is_dir();
+    let pi_home = crate::service::pi_profile();
     let destinations = [
         (claude_home.is_dir(), claude_home.join("skills/harklight")),
         (has_codex, home.join(".agents/skills/harklight")),
+        (
+            pi_home.is_some(),
+            pi_home
+                .unwrap_or_else(|| home.join(".pi/agent"))
+                .join("skills/harklight"),
+        ),
         (
             has_antigravity,
             home.join(".gemini/config/skills/harklight"),
@@ -404,7 +411,7 @@ fn install_skill(refresh: bool, quiet: bool) -> bool {
     ];
     if !destinations.iter().any(|(present, _)| *present) {
         if !refresh {
-            say("Claude Code, Codex and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:".into());
+            say("Claude Code, Codex, Pi and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:".into());
             for (_, directory) in destinations {
                 say(format!("  {}", directory.join("SKILL.md").display()));
             }
@@ -683,21 +690,25 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) -> boo
 
 fn setup_replies(cli: &Cli, json: bool) -> bool {
     let started = super::service::setup(cli);
-    if !super::service::expects_codex(cli) {
+    let expects_pi = super::service::expects_pi(cli);
+    let expects_codex = !expects_pi && super::service::expects_codex(cli);
+    if !expects_pi && !expects_codex {
         return true;
     }
-    let program = match super::service::codex_program() {
-        Ok(program) => program,
-        Err(error) => {
-            eprintln!(
-                "Automatic replies are unavailable: {error}. {}",
-                super::service::read_hint(cli)
-            );
-            return false;
+    if expects_codex {
+        let program = match super::service::codex_program() {
+            Ok(program) => program,
+            Err(error) => {
+                eprintln!(
+                    "Automatic replies are unavailable: {error}. {}",
+                    super::service::read_hint(cli)
+                );
+                return false;
+            }
+        };
+        if !json {
+            println!("Codex executable: {}", program.display());
         }
-    };
-    if !json {
-        println!("Codex executable: {}", program.display());
     }
     if !started {
         eprintln!("Automatic replies are unavailable.");

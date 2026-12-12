@@ -13,6 +13,8 @@ pub struct WakeTarget {
     pub conversation: String,
     pub executable: PathBuf,
     pub home: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<PathBuf>,
 }
 
 pub struct WakeDelivery {

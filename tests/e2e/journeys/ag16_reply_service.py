@@ -1,13 +1,21 @@
 """AG-16 Agent setup, automatic Codex routing, and connection cleanup."""
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import fcntl
 import hashlib
 import json
 import os
+import pty
+import shlex
 from pathlib import Path
+from threading import Thread
+from threading import Thread
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
+import termios
 from uuid import uuid4
 
 from harness import wait_until
@@ -42,8 +50,10 @@ def run(j):
     log = Path(j.path("service.log"))
     commands = Path(j.path("service-manager.log"))
     env = j.client().environ()
-    env.update(PATH=f"{bin_dir}:{env['PATH']}", XDG_CONFIG_HOME=str(config))
-    agent = j.client(name="service-client", env={**env, "CODEX_THREAD_ID": ""})
+    pi = os.environ.get("HARKLIGHT_E2E_PI")
+    path = [str(bin_dir), *([str(Path(pi).parent)] if pi else []), env["PATH"]]
+    env.update(PATH=os.pathsep.join(path), XDG_CONFIG_HOME=str(config), PI_OFFLINE="1")
+    agent = j.client(name="service-client", env={**env, "CODEX_THREAD_ID": "", "PI_SESSION_ID": ""})
 
     def script(name, contents):
         path = bin_dir / name
@@ -57,6 +67,8 @@ def run(j):
     broken = str(uuid4())
     script("codex", f'''#!/usr/bin/env python3
 from pathlib import Path
+from threading import Thread
+from threading import Thread
 import sys
 import time
 if sys.argv[1:] == ["app-server", "daemon", "start"]:
@@ -156,7 +168,8 @@ sys.exit(int(thread == "{broken}"))
     first = j.send(first_sender, "--reply", sender=sender)
     second = j.send(nested_codex, "--account", "codex", "--reply", sender=sender)
     third = j.send(third_sender, "--reply", sender=sender)
-    unrouted = j.send(nested_claude, "--account", "claude-code", "--reply", sender=sender)
+    claude_unrouted = j.send(nested_claude, "--account", "claude-code", "--reply", sender=sender)
+    unrouted = j.send(codex, "--reply", sender=sender)
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
@@ -165,6 +178,7 @@ sys.exit(int(thread == "{broken}"))
             wait_until(lambda: "Could not deliver Harklight update" in log.read_text(), "failed queue is logged")
 
             phone.ok("person-reply", "--item-id", unrouted.item, "--text", "unrouted Chat")
+            phone.ok("person-reply", "--item-id", claude_unrouted.item, "--text", "Claude Chat")
             phone.ok("person-reply", "--item-id", second.item, "--text", "nested Codex Chat")
             phone.ok("person-reply", "--item-id", third.item, "--text", "third Chat")
             delivered(second_thread, second.session, "nested Codex Chat")
@@ -173,6 +187,33 @@ sys.exit(int(thread == "{broken}"))
             handed_chat(phone, third.item, "third Chat")
             j.equal(j.item(phone, unrouted.item)["availability"]["state"], "not_listening",
                     "the observation stream does not mark an unrouted conversation as listening")
+
+            entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
+            entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
+            j.equal(entry["delivery"]["delivered"], False, "unrouted Chat remains available to its owner")
+
+            catchup = codex.run("read", "--session", unrouted.session, "--ack2")
+            j.equal(catchup.code, 0, "a session-scoped harness reader can run alongside the service")
+            j.check("unrouted Chat" in catchup.out and "nested Codex Chat" not in catchup.out,
+                    "catch-up sees its session without taking the Codex conversation's Chat")
+            waiter = codex.stream("listen", "--follow", "--session", unrouted.session, "--ack2")
+            try:
+                phone.ok("person-reply", "--item-id", second.item, "--text", "still routed to Codex")
+                phone.ok("person-reply", "--item-id", unrouted.item, "--text", "waiter follow-up")
+                waiter.event(lambda update: update.get("data", {}).get("text") == "waiter follow-up",
+                             "a live reply in the waiter's session")
+                j.check(not any("still routed to Codex" in row for row in waiter.seen),
+                        "the existing listener only receives its Harklight session")
+                delivered(second_thread, second.session, "still routed to Codex")
+            finally:
+                waiter.stop()
+
+            identity_scope = hashlib.sha256(device_id(main).encode()).hexdigest()
+            journal = home / ".local/state/harklight-agent" / identity_scope / "journal.sqlite3"
+            if pi:
+                pi_scope = hashlib.sha256(device_id(other).encode()).hexdigest()
+                pi_journal = base.parent / pi_scope / "journal.sqlite3"
+                exercise_pi(j, third_sender, phone, pi, sender, pi_journal, handed_chat)
 
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.
@@ -191,9 +232,6 @@ sys.exit(int(thread == "{broken}"))
             (request,) = found()
             phone.ok("answer", "--item-id", request["item_id"], "--request-revision", "1",
                      "--comment", "reply before send recovery")
-            identity_scope = hashlib.sha256(device_id(main).encode()).hexdigest()
-            journal = home / ".local/state/harklight-agent" / identity_scope / "journal.sqlite3"
-
             def captured():
                 with closing(sqlite3.connect(journal)) as db:
                     return db.execute("SELECT 1 FROM wake_updates WHERE item = ?", (request["item_id"],)).fetchone()
@@ -208,8 +246,8 @@ sys.exit(int(thread == "{broken}"))
                 return message["terminal"].get("delivery", {}).get("outcome") == "handed"
 
             wait_until(handed_answer, "an answer is confirmed after reaching the Codex queue")
-            entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
-            entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
+            entries = phone.ok("item-get", "--item-id", claude_unrouted.item, "--entries")["entries"]["entries"]
+            entry = next(entry for entry in entries if entry.get("text") == "Claude Chat")
             j.equal(entry["delivery"]["delivered"], False,
                     "Claude Code's Chat remains available to its own listener even with an inherited Codex thread")
             j.fixture("owner", "revoke-device", "--device", device_id(claude_identity))
@@ -234,6 +272,9 @@ sys.exit(int(thread == "{broken}"))
             delivered(third_thread, third.session, "after first revocation")
             j.fixture("owner", "revoke-device", "--device", device_id(other))
             wait_until(lambda: not unit.exists() and not base.exists(), "last revocation uninstalls the service")
+            if pi:
+                j.check(not (home / ".pi/agent/extensions/harklight-replies.js").exists(),
+                        "last disconnect removes the Pi reply extension")
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -317,6 +358,112 @@ sys.exit(int(thread == "{broken}"))
                         "setup reports an older Server and tells the person to upgrade")
             finally:
                 j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
+
+
+def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
+    """A real Pi session uses a fixture model to issue a built-in shell call."""
+    home = Path(j.home)
+    profile = home / ".pi/agent"
+    extension = profile / "extensions/harklight-replies.js"
+    j.check(extension.is_file(), "setup installs the Pi reply extension")
+    send_file = home / "pi-harklight-send.json"
+    title = j.unique("Pi shell send")
+    args = [agent.binary, "send", "--session", "new",
+            "--sender-id", sender, "--type", "request", "--title", title, "--reply"]
+    shell = f"{shlex.join(args)} > {shlex.quote(str(send_file))}"
+
+    def confirm_reply(item, text):
+        reply = phone.ok("person-reply", "--item-id", item, "--text", text)
+        event = "entry:" + reply["response"]["entry"]["entry_id"]
+
+        def handed_off():
+            with closing(sqlite3.connect(journal)) as db:
+                row = db.execute("SELECT delivered FROM wake_updates WHERE event = ?", (event,)).fetchone()
+            return row == (1,)
+
+        wait_until(handed_off, f"{text} is durably handed off by the reply service")
+        handed_chat(phone, item, text)
+
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            messages = request["messages"]
+            if "Send the Harklight fixture request" in json.dumps(messages[-1].get("content")):
+                delta = {"role": "assistant", "tool_calls": [{
+                    "index": 0, "id": "call_send", "type": "function",
+                    "function": {"name": "bash", "arguments": json.dumps({"command": shell})},
+                }]}
+                reason = "tool_calls"
+            else:
+                delta = {"role": "assistant", "content": "Fixture turn complete"}
+                reason = "stop"
+            chunks = [
+                {"id": "fixture", "object": "chat.completion.chunk", "model": "fixture",
+                 "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+                {"id": "fixture", "object": "chat.completion.chunk", "model": "fixture",
+                 "choices": [{"index": 0, "delta": {}, "finish_reason": reason}],
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for chunk in chunks:
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
+        thread = Thread(target=model.serve_forever, daemon=True)
+        thread.start()
+        try:
+            (profile / "models.json").write_text(json.dumps({"providers": {"fixture": {
+                "baseUrl": f"http://127.0.0.1:{model.server_port}/v1",
+                "api": "openai-completions", "apiKey": "local-fixture",
+                "models": [{"id": "fixture"}],
+            }}}))
+            file = home / "pi-conversation.jsonl"
+            argv = [pi, "--session", str(file), "--provider", "fixture",
+                    "--model", "fixture", "Send the Harklight fixture request"]
+            env = {**agent.environ(), "TERM": "xterm-256color"}
+            master, terminal = pty.openpty()
+            fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 108, 0, 0))
+            proc = subprocess.Popen(argv, cwd=home, env=env, stdin=terminal,
+                                    stdout=terminal, stderr=terminal)
+            os.close(terminal)
+
+            def drain():
+                try:
+                    while os.read(master, 8192):
+                        pass
+                except OSError:
+                    pass  # The terminal closes with Pi.
+
+            terminal_reader = Thread(target=drain, daemon=True)
+            terminal_reader.start()
+            try:
+                wait_until(lambda: send_file.exists() and send_file.stat().st_size > 0,
+                           "Pi's built-in shell sends a Harklight request")
+                sent = json.loads(send_file.read_text())
+                confirm_reply(sent["item_id"], "open Pi Chat")
+                wait_until(lambda: file.exists() and "open Pi Chat" in file.read_text(),
+                           "live Pi Chat is recorded")
+                j.check(proc.poll() is None, "Pi's open terminal accepts the reply in place")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.wait(timeout=15)
+                terminal_reader.join(timeout=5)
+                os.close(master)
+
+            confirm_reply(sent["item_id"], "closed Pi Chat")
+            wait_until(lambda: "closed Pi Chat" in file.read_text(), "closed Pi session resumes")
+            j.check("closed Pi Chat" in file.read_text(), "closed Pi records the reply in the same transcript")
+        finally:
+            model.shutdown()
+            thread.join()
+
 
 
 JOURNEYS = [Journey("AG-16 Agent reply service", ["feed"], run)]

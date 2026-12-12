@@ -1,3 +1,7 @@
+mod pi;
+
+pub(crate) use pi::available_profile as pi_profile;
+
 mod platform;
 
 use std::{
@@ -58,6 +62,22 @@ fn eligible(cli: &Cli) -> bool {
     !cli.embedded
 }
 
+fn inside_claude() -> bool {
+    env::var("CLAUDECODE").is_ok_and(|value| value == "1")
+        || env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok())
+}
+
+pub(crate) fn expects_pi(cli: &Cli) -> bool {
+    if !eligible(cli) {
+        return false;
+    }
+    match cli.account.as_deref() {
+        Some("pi") => true,
+        Some("claude-code" | "codex" | "antigravity") => false,
+        _ => !inside_claude() && env::var_os("PI_SESSION_ID").is_some_and(|id| !id.is_empty()),
+    }
+}
+
 pub(crate) fn expects_codex(cli: &Cli) -> bool {
     if !eligible(cli) {
         return false;
@@ -66,9 +86,7 @@ pub(crate) fn expects_codex(cli: &Cli) -> bool {
         Some("codex") => true,
         Some("claude-code" | "pi" | "antigravity") => false,
         _ => {
-            let inside_claude = env::var("CLAUDECODE").is_ok_and(|value| value == "1")
-                || env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok());
-            !inside_claude
+            !inside_claude()
                 && env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok())
         }
     }
@@ -101,14 +119,29 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    if !expects_codex(cli) {
-        return None;
-    }
-    let conversation = env::var("CODEX_THREAD_ID")
-        .ok()?
-        .parse::<Uuid>()
-        .ok()?
-        .to_string();
+    // With a custom account name, a Pi tool command can inherit a Codex thread ID.
+    let target = if expects_pi(cli) {
+        pi::send_target()?
+    } else {
+        if !expects_codex(cli) {
+            return None;
+        }
+        WakeTarget {
+            kind: "codex".into(),
+            conversation: env::var("CODEX_THREAD_ID")
+                .ok()?
+                .parse::<Uuid>()
+                .ok()?
+                .to_string(),
+            executable: codex_program()
+                .inspect_err(|error| {
+                    eprintln!("Automatic Harklight replies are unavailable: {error}.");
+                })
+                .ok()?,
+            home: env::var_os("CODEX_HOME").map(PathBuf::from),
+            working_directory: None,
+        }
+    };
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
         eprintln!(
@@ -128,19 +161,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         eprintln!("Could not start the Harklight reply service: {error}");
         return None;
     }
-    let executable = match codex_program() {
-        Ok(program) => program,
-        Err(error) => {
-            eprintln!("Automatic Harklight replies are unavailable: {error}.");
-            return None;
-        }
-    };
-    Some(WakeTarget {
-        kind: "codex".into(),
-        conversation,
-        executable,
-        home: env::var_os("CODEX_HOME").map(PathBuf::from),
-    })
+    Some(target)
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -219,6 +240,9 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
                 return Err("The reply service manages personal Harklight accounts.".into());
             }
             register(cli, &base)?;
+            if let Err(error) = pi::install(&base) {
+                eprintln!("Could not install the Harklight extension for Pi: {error}");
+            }
             platform::install(&base)
         }
         Action::Run => run(&base),
@@ -277,6 +301,9 @@ fn uninstall(base: &Path) -> Result<()> {
         for connection in connections.values() {
             journal(connection)?.clear_wakes()?;
         }
+    }
+    if let Err(error) = pi::uninstall(base) {
+        eprintln!("Could not remove the Harklight extension for Pi: {error}");
     }
     platform::uninstall(base)
 }
@@ -356,6 +383,7 @@ impl Listener {
 }
 
 fn deliver_and_confirm(
+    base: &Path,
     client: AgentClient,
     connection: &Connection,
     delivery: &WakeDelivery,
@@ -364,7 +392,7 @@ fn deliver_and_confirm(
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            deliver(delivery)?;
+            deliver(base, &connection.device_id, delivery)?;
             let Some(op_id) = journal.finish_wake(&delivery.event)? else {
                 return Ok(());
             };
@@ -399,7 +427,7 @@ fn deliver_and_confirm(
     Ok(())
 }
 
-fn deliver(delivery: &WakeDelivery) -> Result<()> {
+fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<()> {
     match delivery.target.kind.as_str() {
         "codex" => {
             let target = &delivery.target;
@@ -436,6 +464,7 @@ fn deliver(delivery: &WakeDelivery) -> Result<()> {
             )?;
             Ok(())
         }
+        "pi" => pi::deliver(base, connection, delivery),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
     }
 }
@@ -571,8 +600,9 @@ fn run(base: &Path) -> Result<()> {
                 let done = done.clone();
                 let client = listener.client.clone();
                 let config = listener.config.clone();
+                let base = base.to_path_buf();
                 thread::spawn(move || {
-                    let result = deliver_and_confirm(client, &config, &delivery)
+                    let result = deliver_and_confirm(&base, client, &config, &delivery)
                         .map_err(|error| error.to_string());
                     let _ = done.send((target, config.device_id, delivery.event, result));
                 });

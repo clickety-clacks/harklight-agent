@@ -311,8 +311,14 @@ enum Command {
     ///
     /// A live-update kind this version does not know is skipped with one
     /// stderr line advising an upgrade.
+    #[command(
+        after_help = "For a harness waiter, keep the session handle returned by send. Use --session UUID on the sending account and read one JSON object per stdout line. A session-scoped waiter can run alongside the reply service."
+    )]
     Listen(ListenArgs),
     /// Catch up once on the change feed for --session UUID or --all-sessions.
+    #[command(
+        after_help = "For a harness waiter, use --session UUID on the sending account. Catch up with read, then use listen with the same session scope. Output is newline-delimited JSON."
+    )]
     Read(ReadArgs),
     /// Read an authoritative sent message and its file references.
     #[command(group(ArgGroup::new("message-ref").required(true).args(["item_id", "message_id"])))]
