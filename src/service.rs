@@ -59,14 +59,19 @@ fn eligible(cli: &Cli) -> bool {
 }
 
 pub(crate) fn expects_codex(cli: &Cli) -> bool {
-    let named_codex = cli.account.as_deref() == Some("codex");
-    let inside_claude = cli.account.as_deref() == Some("claude-code")
-        || env::var("CLAUDECODE").is_ok_and(|value| value == "1")
-        || (!named_codex
-            && env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()));
-    eligible(cli)
-        && !inside_claude
-        && (named_codex || env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()))
+    if !eligible(cli) {
+        return false;
+    }
+    match cli.account.as_deref() {
+        Some("codex") => true,
+        Some("claude-code" | "pi" | "antigravity") => false,
+        _ => {
+            let inside_claude = env::var("CLAUDECODE").is_ok_and(|value| value == "1")
+                || env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok());
+            !inside_claude
+                && env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok())
+        }
+    }
 }
 
 pub(crate) fn codex_program() -> Result<PathBuf> {

@@ -31,6 +31,7 @@ def run(j):
         raise DoesNotApply("Server predates connection-scoped observation")
     j.equal(status, 200, "the Server offers connection-scoped observation")
     other = j.agent("other")
+    claude_identity = j.agent("claude")
     phone = j.device()
     home = Path(j.home)
     bin_dir = home / "bin"
@@ -136,6 +137,7 @@ sys.exit(int(thread == "{broken}"))
     j.check((base / "connections" / "codex").is_file(),
             "the first command after upgrading an enrolled account installs the service")
     secondary = enroll_as("local", other)
+    claude = enroll_as("claude-code", claude_identity)
     service_status = codex.run("service", "status")
     j.equal(service_status.code, 0, "status confirms the service and the selected Server")
     j.check("codex: Server supports automatic replies." in service_status.out,
@@ -149,12 +151,12 @@ sys.exit(int(thread == "{broken}"))
     first_sender = codex.with_env(CODEX_THREAD_ID=broken)
     second_sender = codex.with_env(CODEX_THREAD_ID=second_thread)
     third_sender = secondary.with_env(CODEX_THREAD_ID=third_thread)
+    nested_codex = second_sender.with_env(CLAUDE_CODE_SESSION_ID=str(uuid4()), CLAUDECODE="1")
+    nested_claude = claude.with_env(CODEX_THREAD_ID=second_thread)
     first = j.send(first_sender, "--reply", sender=sender)
-    second = j.send(second_sender, "--reply", sender=sender)
+    second = j.send(nested_codex, "--account", "codex", "--reply", sender=sender)
     third = j.send(third_sender, "--reply", sender=sender)
-    nested_claude = codex.with_env(CODEX_THREAD_ID=second_thread,
-                                  CLAUDE_CODE_SESSION_ID=str(uuid4()), CLAUDECODE="1")
-    unrouted = j.send(nested_claude, "--reply", sender=sender)
+    unrouted = j.send(nested_claude, "--account", "claude-code", "--reply", sender=sender)
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
@@ -163,11 +165,11 @@ sys.exit(int(thread == "{broken}"))
             wait_until(lambda: "Could not deliver Harklight update" in log.read_text(), "failed queue is logged")
 
             phone.ok("person-reply", "--item-id", unrouted.item, "--text", "unrouted Chat")
-            phone.ok("person-reply", "--item-id", second.item, "--text", "second Chat")
+            phone.ok("person-reply", "--item-id", second.item, "--text", "nested Codex Chat")
             phone.ok("person-reply", "--item-id", third.item, "--text", "third Chat")
-            delivered(second_thread, second.session, "second Chat")
+            delivered(second_thread, second.session, "nested Codex Chat")
             delivered(third_thread, third.session, "third Chat")
-            handed_chat(phone, second.item, "second Chat")
+            handed_chat(phone, second.item, "nested Codex Chat")
             handed_chat(phone, third.item, "third Chat")
             j.equal(j.item(phone, unrouted.item)["availability"]["state"], "not_listening",
                     "the observation stream does not mark an unrouted conversation as listening")
@@ -210,6 +212,9 @@ sys.exit(int(thread == "{broken}"))
             entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
             j.equal(entry["delivery"]["delivered"], False,
                     "Claude Code's Chat remains available to its own listener even with an inherited Codex thread")
+            j.fixture("owner", "revoke-device", "--device", device_id(claude_identity))
+            wait_until(lambda: not (base / "connections/claude-code").exists(),
+                       "revoked Claude Code connection leaves the shared service")
 
             replacement = j.send(second_sender, "--reply", sender=sender, session=first.session)
             phone.ok("person-reply", "--item-id", replacement.item, "--text", "replacement Chat")
