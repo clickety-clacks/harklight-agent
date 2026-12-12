@@ -243,13 +243,13 @@ pub fn start(
     device_port: Option<u16>,
 ) -> Result<(), EnrollmentError> {
     let context = make_context(identity_dir, ca_file, connect, tls_name, port)?;
-    let label = &crate::connection_name::choose(label, true);
     let device_port = device_port
         .filter(|port| *port != 0)
         .ok_or_else(|| EnrollmentError::local("provide --device-port for the enrolled API"))?;
 
     resolve_before_mutation(&context.endpoint)?;
     let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
+    let label = &crate::connection_name::choose(label, true);
     initialize_identity(&context, device_port, None)?;
     let pending = submit_existing(&context.identity_dir, label, &transport, &context.endpoint)?;
     write_json_private(&context.identity_dir, "pending.json", &pending)?;
@@ -296,13 +296,12 @@ pub fn retry(
     verify_existing_server(&context)?;
     resolve_before_mutation(&context.endpoint)?;
     let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
-    let label = &crate::connection_name::choose(label, true);
     retry_with(&context.identity_dir, label, &transport, &context.endpoint)
 }
 
 fn retry_with(
     identity_dir: &Path,
-    label: &str,
+    label: Option<&str>,
     transport: &impl EnrollmentTransport,
     endpoint: &Endpoint,
 ) -> Result<(), EnrollmentError> {
@@ -324,7 +323,8 @@ fn retry_with(
             "pending.json exists but could not be read as a pending enrollment",
         ));
     }
-    let pending = submit_existing(identity_dir, label, transport, endpoint)?;
+    let label = crate::connection_name::choose(label, true);
+    let pending = submit_existing(identity_dir, &label, transport, endpoint)?;
     write_json_private(identity_dir, "pending.json", &pending)?;
     print_pending(&pending)
 }
@@ -1251,7 +1251,7 @@ mod tests {
 
         retry_with(
             directory.path(),
-            "Work laptop",
+            Some("Work laptop"),
             &FakeTransportRef(&fake),
             &endpoint(),
         )
@@ -1279,13 +1279,25 @@ mod tests {
         ]));
         let transport = FakeTransportRef(&fake);
 
-        retry_with(directory.path(), "Work laptop", &transport, &endpoint()).unwrap();
+        retry_with(
+            directory.path(),
+            Some("Work laptop"),
+            &transport,
+            &endpoint(),
+        )
+        .unwrap();
         assert_eq!(
             saved_pending(directory.path())["status_secret"],
             "b".repeat(64)
         );
 
-        retry_with(directory.path(), "Work laptop", &transport, &endpoint()).unwrap();
+        retry_with(
+            directory.path(),
+            Some("Work laptop"),
+            &transport,
+            &endpoint(),
+        )
+        .unwrap();
         assert_eq!(
             saved_pending(directory.path()),
             json!({"approval_code":"ABCDEFG234","status_secret":"c".repeat(64)})
@@ -1308,7 +1320,7 @@ mod tests {
 
         retry_with(
             directory.path(),
-            "Work laptop",
+            Some("Work laptop"),
             &FakeTransportRef(&fake),
             &endpoint(),
         )
@@ -1342,7 +1354,7 @@ mod tests {
 
         retry_with(
             directory.path(),
-            "Work laptop",
+            Some("Work laptop"),
             &FakeTransportRef(&fake),
             &endpoint(),
         )

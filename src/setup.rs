@@ -175,8 +175,7 @@ fn enroll(
         Some(state) => state,
         None => {
             let invitation = invitation?;
-            let label = harklight_agent::connection_name::choose(label, false);
-            enrollment_value(enrollment::start_setup(directory, invitation, Some(&label)))
+            enrollment_value(enrollment::start_setup(directory, invitation, label, false))
         }
     };
     while state["state"] == "pending" {
