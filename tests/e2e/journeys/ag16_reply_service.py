@@ -1,7 +1,10 @@
 """AG-16 Agent setup, automatic Codex routing, and connection cleanup."""
+from contextlib import closing
+import hashlib
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 from uuid import uuid4
@@ -131,6 +134,16 @@ sys.exit(int(thread == "{broken}"))
             (request,) = found()
             phone.ok("answer", "--item-id", request["item_id"], "--request-revision", "1",
                      "--comment", "reply before send recovery")
+            identity_scope = hashlib.sha256(device_id(main).encode()).hexdigest()
+            journal = home / ".local/state/harklight-agent" / identity_scope / "journal.sqlite3"
+
+            def captured():
+                with closing(sqlite3.connect(journal)) as db:
+                    return db.execute("SELECT 1 FROM wake_updates WHERE item = ?", (request["item_id"],)).fetchone()
+
+            wait_until(captured, "the reply is durably captured before the send outcome is known")
+            j.check("reply before send recovery" not in (home / second_thread).read_text(),
+                    "an unsettled send does not register a wake target")
             recovered = retry_client.ok(*override, "retry", "--op-id", op)
             delivered(second_thread, recovered["session_handle"], "reply before send recovery")
             entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]

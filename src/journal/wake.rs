@@ -53,6 +53,10 @@ pub(super) fn bind_send(
 
 pub(super) fn end_session(tx: &Transaction<'_>, session: Uuid) -> Result<(), JournalError> {
     let session = session.to_string();
+    tx.execute(
+        "DELETE FROM wake_updates WHERE item IN (SELECT item FROM wake_items WHERE session = ?1)",
+        [&session],
+    )?;
     tx.execute("DELETE FROM wake_routes WHERE session = ?1", [&session])?;
     tx.execute("DELETE FROM wake_items WHERE session = ?1", [&session])?;
     Ok(())
@@ -87,7 +91,14 @@ impl JournalStore {
         };
         self.with_transaction(|tx| {
             tx.execute(
-                "INSERT OR IGNORE INTO wake_updates (event, item, payload) VALUES (?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO wake_updates (event, item, payload)
+                 SELECT ?1, ?2, ?3
+                 WHERE EXISTS (SELECT 1 FROM wake_items WHERE item = ?2)
+                    OR EXISTS (
+                        SELECT 1 FROM operations
+                        WHERE state IN ('prepared', 'unknown')
+                          AND json_type(payload, '$.prepared_send.wake_target') = 'object'
+                    )",
                 params![event, item, serde_json::to_string(update)?],
             )?;
             Ok(())
