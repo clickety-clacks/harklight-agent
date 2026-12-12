@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.2.31
+
+- Route Harklight replies to Tightbeam sessions. When a send is made from a
+  Tightbeam session, the reply service records that session and hands each
+  reply, Chat or answer to Tightbeam's capture command, including for a Codex
+  or Pi account. Failed handoffs retry through the existing queue, and handoff
+  is recorded on the Server only after Tightbeam accepts the reply. Sends made
+  outside Tightbeam keep their native Codex or Pi routing, and `read` and
+  `listen` still work.
+- Pi conversations, added in 0.2.30, receive replies through the Agent's Pi
+  extension, including a closed saved session that Pi reopens.
+- Needs Harklight Server 0.2.58 or later for reply observation.
+
 ## 0.2.30
 
 - Replies reach Codex automatically. `harklight-agent setup` installs a
