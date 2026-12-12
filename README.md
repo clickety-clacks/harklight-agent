@@ -133,6 +133,24 @@ server.
 
 Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
 
+### Channel development interface
+
+The draft [Harklight Channel plugin](https://github.com/clickety-clacks/harklight-claude-plugin)
+uses an explicitly opted-in launch. The launcher sets
+`HARKLIGHT_CLAUDE_CHANNEL_SESSION` and passes the same UUID as Claude Code's
+`--session-id`. Sends on the `claude-code` account opt in only when Claude Code's
+`CLAUDE_CODE_SESSION_ID` matches that UUID. The plugin owns a private Unix socket at
+`/tmp/harklight-claude-<uuid>/channel.sock`. The service offers one newline-delimited
+JSON envelope per connection with `id`, `session` and `update` fields. The ID is
+qualified by the Harklight connection. The plugin forwards the envelope into the
+open session over MCP stdio.
+
+Claude Code does not acknowledge Channel notifications. The service records the
+offer durably before writing it, skips repeat offers and leaves the reply pending
+on the Server for `read --session <handle>`. An absent socket leaves the reply
+eligible for delivery when that session connects. The interface runs only in
+an opted-in session and has no closed-session resume behavior.
+
 ### Optional waiting notices
 
 To have Claude Code send an FYI notice (Acknowledge only) when you appear to be away, add this
