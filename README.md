@@ -166,37 +166,27 @@ Setup installs the Harklight skill at `~/.agents/skills/harklight/SKILL.md` when
 `~/.codex` or the directory in `CODEX_HOME` exists. In Codex, ask “Ask me through
 Harklight whether to proceed, then wait for my answer.” Codex sends as `Codex`. Codex has no matching event for the waiting-notice recipe.
 
-**Waking on a reply: supported, with a wake loop.** Codex can't wake itself, so run this
-loop in another terminal while you wait. That terminal is outside Codex, so the loop names
-the account. Get the Codex session ID from `/status` (or ask the
-agent for `$CODEX_THREAD_ID`) and the Harklight session handle from the agent's send:
+**Waking on a reply.** Harklight Agent setup starts the background reply
+service. When Codex sends from a thread with `--session new` or an existing
+Harklight session handle, the Agent records the originating Codex thread.
+Replies and Chat are queued in that thread, even if Codex is closed. Approve
+`harklight-agent` when Codex asks for sandbox permission during setup or a send.
 
-```sh
-THREAD=<codex session id>
-HARKLIGHT_SESSION=<session handle>
-while out=$(harklight-agent --account codex listen --next --session "$HARKLIGHT_SESSION"); do
-  codex queue --thread "$THREAD" --resume --message "Harklight update for session $HARKLIGHT_SESSION:
-$out"
-done
-```
+Run `harklight-agent --account codex service status` to check that the service
+started and the Server supports automatic replies. On an older self-hosted Server, upgrade
+the Server to enable delivery. If automatic replies are unavailable, Codex can
+catch up with `harklight-agent --account codex read --session <session>` when
+work resumes.
 
-Each reply becomes a message in the original thread. If the session is idle, it starts a
-turn at once. If it is busy, it runs when the current turn ends. If it isn't open,
-`--resume` loads it on Codex's shared background server; reattach with
-`codex resume <id>`.
-- Codex uses that shared server by default, so don't start the session with `--no-daemon`.
-- A turn you cancelled isn't restarted by a queued message.
-- Codex's default sandbox blocks network access, so approve `harklight-agent` when asked
-  or enable network access for the session.
+On macOS, the service starts at sign-in after a restart and picks up waiting
+replies. On Linux with systemd lingering it starts at boot and stays running
+after logout. Without lingering it starts with the user session.
 
-Stop the loop with Ctrl+C when the conversation is done. Without the loop, the agent catches
-up with `harklight-agent --account codex read --session <session>` when its work resumes. For a headless
-run, or a thread that isn't open anywhere, the loop can call
-`codex exec resume "$THREAD" "<prompt with $out>"` instead of `codex queue`.
-
-Verified with Codex 0.160.1 on Linux with Hosted (Server 0.2.36, Agent 0.2.10) and on macOS with self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, delayed answers and Chat in the original thread through explicit CLI resume.
-
-Hosted Web composer Chat passed on Linux. On self-hosted macOS, Chat passed through the signed-in browser API; the bundled Web composer timed out. Real-iPhone Hosted confirmation has not been run.
+When the Harklight conversation is done, Codex can run
+`harklight-agent --account codex session end --session <session>`. To remove
+the background service, use `harklight-agent service uninstall`. The service
+also removes itself when the last connection goes away. Use `codex resume
+<thread-id>` to return to the original Codex conversation.
 
 ## Antigravity
 

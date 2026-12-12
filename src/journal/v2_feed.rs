@@ -14,6 +14,8 @@ pub(crate) struct DeliveryAttempt {
     pub rev: u64,
     pub first_page: String,
     pub ack2: bool,
+    #[serde(default)]
+    pub continuation: Option<String>,
     pub expired: bool,
     #[serde(default)]
     pub renew: bool,

@@ -107,6 +107,11 @@ impl AgentClient {
         self
     }
 
+    pub fn with_observation(mut self) -> Self {
+        self.observe = true;
+        self
+    }
+
     fn without_shared(mut self) -> Self {
         self.shared = false;
         self.groups = false;
@@ -196,6 +201,9 @@ impl AgentClient {
             .request(method, self.url(&path)?)
             .header(ACCEPT, "application/json")
             .header("Idempotency-Key", write.key.to_string());
+        if self.observe {
+            request = request.header("Harklight-Ack2", "observe");
+        }
         if let Some(tag) = write.if_match {
             request = request.header(IF_MATCH, tag);
         }

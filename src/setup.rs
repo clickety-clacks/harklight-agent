@@ -130,8 +130,9 @@ pub(super) fn run(
     if let Err(error) = record_skill_version() {
         eprintln!("Could not record the installed Harklight skill version: {error}");
     }
-    super::service::setup(cli);
+    let replies_started = super::service::setup(cli);
     print_usage(cli, &directory);
+    print_codex_service(cli, replies_started);
     list_accounts(cli);
     if new_enrollment {
         let mut journal = device_journal(cli, &identity.device_id);
@@ -484,12 +485,21 @@ fn release(version: &str) -> Option<Vec<u64>> {
 /// `harklight-agent setup` does, and record that version. An older copy on the
 /// same computer leaves the skill and the record alone. A failure is reported
 /// on stderr and the command continues; the next run tries again.
-pub(super) fn refresh_after_upgrade() {
+pub(super) fn refresh_after_upgrade(cli: &Cli) {
     let recorded = skill_version_file()
         .ok()
         .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|version| release(&version));
     if recorded.is_some_and(|recorded| release(VERSION).is_some_and(|this| this <= recorded)) {
+        return;
+    }
+    if account::is_enrolled(&identity_dir(cli)) {
+        super::service::setup(cli);
+    } else if account::names().iter().any(|name| {
+        account::identity_dir(name).is_ok_and(|directory| account::is_enrolled(&directory))
+    }) {
+        // A command such as "accounts" can run with no selected connection.
+        // Defer the refresh until a command uses an enrolled account.
         return;
     }
     if install_skill(true, true)
@@ -655,7 +665,7 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
             eprintln!("Could not record the installed Harklight skill version: {error}");
         }
     }
-    super::service::setup(cli);
+    let replies_started = super::service::setup(cli);
     if !json {
         if let Some(name) = &cli.account {
             println!("Account name: {name}");
@@ -665,5 +675,14 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
             );
             list_accounts(cli);
         }
+        print_codex_service(cli, replies_started);
+    }
+}
+
+fn print_codex_service(cli: &Cli, started: bool) {
+    if started && cli.account.as_deref() == Some("codex") {
+        println!(
+            "Codex reply service started. Check Server support with harklight-agent --account codex service status."
+        );
     }
 }

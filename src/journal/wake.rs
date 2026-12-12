@@ -20,6 +20,8 @@ pub struct WakeDelivery {
     pub session: String,
     pub target: WakeTarget,
     pub update: Value,
+    pub handoff: Option<Uuid>,
+    pub group: bool,
 }
 
 pub(super) fn bind_send(
@@ -54,6 +56,13 @@ pub(super) fn bind_send(
 pub(super) fn end_session(tx: &Transaction<'_>, session: Uuid) -> Result<(), JournalError> {
     let session = session.to_string();
     tx.execute(
+        "DELETE FROM wake_handoffs WHERE event IN (
+            SELECT u.event FROM wake_updates u JOIN wake_items i ON i.item = u.item
+            WHERE i.session = ?1
+         )",
+        [&session],
+    )?;
+    tx.execute(
         "DELETE FROM wake_updates WHERE item IN (SELECT item FROM wake_items WHERE session = ?1)",
         [&session],
     )?;
@@ -71,6 +80,13 @@ impl JournalStore {
             return Ok(());
         }
         let data = &update["data"];
+        let delivery = match update["kind"].as_str() {
+            Some("entry") => &data["delivery"],
+            _ => &data["terminal"]["delivery"],
+        };
+        if !delivery["outcome"].is_null() || delivery["acted"] == true {
+            return Ok(());
+        }
         let Some(item) = data["item_id"].as_str() else {
             return Ok(());
         };
@@ -81,11 +97,19 @@ impl JournalStore {
                 };
                 format!("entry:{id}")
             }
-            Some("message") if data["terminal"]["state"] == "answered" => {
+            Some("message")
+                if data["terminal"]["state"] == "answered" && data.get("shared").is_none() =>
+            {
                 let Some(at) = data["terminal"]["at_ms"].as_u64() else {
                     return Ok(());
                 };
                 format!("answer:{item}:{at}")
+            }
+            Some("answer") if data["terminal"]["state"] == "answered" => {
+                let Some(id) = data["answer_id"].as_str() else {
+                    return Ok(());
+                };
+                format!("shared-answer:{id}")
             }
             _ => return Ok(()),
         };
@@ -108,11 +132,14 @@ impl JournalStore {
     pub fn pending_wakes(&self) -> Result<Vec<WakeDelivery>, JournalError> {
         self.with_read(|db| {
             let mut statement = db.prepare(
-                "SELECT u.event, i.session, r.target, u.payload
+                "SELECT u.event, i.session, r.target, u.payload, h.op_id,
+                        COALESCE(json_extract(o.payload, '$.prepared_send.request.recipients.kind') = 'group', 0)
                  FROM wake_updates u
                  JOIN wake_items i ON i.item = u.item
                  JOIN wake_routes r ON r.session = i.session
-                 WHERE u.delivered = 0
+                 LEFT JOIN operations o ON o.op_id = i.op_id
+                 LEFT JOIN wake_handoffs h ON h.event = u.event
+                 WHERE u.delivered = 0 OR h.op_id IS NOT NULL
                  ORDER BY u.rowid",
             )?;
             let rows = statement.query_map([], |row| {
@@ -121,27 +148,48 @@ impl JournalStore {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
                 ))
             })?;
             rows.map(|row| {
-                let (event, session, target, update) = row?;
+                let (event, session, target, update, handoff, group) = row?;
                 Ok(WakeDelivery {
                     event,
                     session,
                     target: serde_json::from_str(&target)?,
                     update: serde_json::from_str(&update)?,
+                    handoff: handoff
+                        .map(|id| Uuid::parse_str(&id).map_err(std::io::Error::other))
+                        .transpose()?,
+                    group,
                 })
             })
             .collect()
         })
     }
 
-    pub fn finish_wake(&self, event: &str) -> Result<(), JournalError> {
+    pub fn finish_wake(&self, event: &str) -> Result<Option<Uuid>, JournalError> {
         self.with_transaction(|tx| {
-            tx.execute(
+            let op_id = Uuid::new_v4();
+            let changed = tx.execute(
                 "UPDATE wake_updates SET delivered = 1 WHERE event = ?1",
                 [event],
             )?;
+            if changed == 0 {
+                return Ok(None);
+            }
+            tx.execute(
+                "INSERT INTO wake_handoffs (event, op_id) VALUES (?1, ?2)",
+                params![event, op_id.to_string()],
+            )?;
+            Ok(Some(op_id))
+        })
+    }
+
+    pub fn finish_handoff(&self, event: &str) -> Result<(), JournalError> {
+        self.with_transaction(|tx| {
+            tx.execute("DELETE FROM wake_handoffs WHERE event = ?1", [event])?;
             Ok(())
         })
     }
@@ -149,7 +197,8 @@ impl JournalStore {
     pub fn clear_wakes(&self) -> Result<(), JournalError> {
         self.with_transaction(|tx| {
             tx.execute_batch(
-                "DELETE FROM wake_routes; DELETE FROM wake_items; DELETE FROM wake_updates;",
+                "DELETE FROM wake_routes; DELETE FROM wake_items; DELETE FROM wake_updates;
+                 DELETE FROM wake_handoffs;",
             )?;
             Ok(())
         })

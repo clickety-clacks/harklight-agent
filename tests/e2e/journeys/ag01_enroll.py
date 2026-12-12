@@ -1,7 +1,9 @@
 """AG-01 Set up and enrol: setup, enrol, owner approval, named accounts, capabilities."""
 import os
+from pathlib import Path
 import re
 import socket
+import sys
 
 from harness import wait_until
 
@@ -217,7 +219,19 @@ def refresh_after_upgrade(j):
     previous_version = read_bytes(version_file)
     # Obtain the exact candidate text through its ordinary setup path, then
     # restore the prior installation before exercising automatic refresh.
-    new = j.client(name="new computer")
+    env = {}
+    if sys.platform == "linux":
+        # Exercise upgrade setup without connecting to the host's user manager.
+        bin_dir = Path(j.home) / "bin"
+        bin_dir.mkdir()
+        for name, body in (("systemctl", "exit 0"), ("loginctl", "printf 'yes\\n'")):
+            script = bin_dir / name
+            script.write_text(f"#!/bin/sh\n{body}\n")
+            script.chmod(0o700)
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
+               "XDG_CONFIG_HOME": str(Path(j.home) / "config")}
+        j.stands_in.append("systemd and logind")
+    new = j.client(name="new computer", env=env)
     j.equal(new.run("setup").code, 0, "candidate setup supplies the expected owned skill")
     expected = read_bytes(claude_skill)
     candidate_version = read_bytes(version_file)

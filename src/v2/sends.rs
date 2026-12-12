@@ -166,7 +166,6 @@ pub fn send(
     }
 
     let session = match input.session {
-        None if input.wake_target.is_some() => Uuid::new_v4(),
         None => Uuid::nil(),
         Some("new") => Uuid::new_v4(),
         Some(id) => Uuid::parse_str(id)

@@ -1016,7 +1016,7 @@ fn main() {
         return;
     }
     if !cli.embedded && !matches!(cli.command, Command::Setup { .. }) {
-        setup::refresh_after_upgrade();
+        setup::refresh_after_upgrade(&cli);
     }
     if let Command::Setup {
         target,
@@ -1896,7 +1896,7 @@ fn run_device_write(cli: &Cli) {
                 &client,
                 &mut journal,
                 &sends::SendInput {
-                    wake_target: service::send_target(cli),
+                    wake_target: session.as_ref().and_then(|_| service::send_target(cli)),
                     session: session.as_deref(),
                     sender,
                     title,

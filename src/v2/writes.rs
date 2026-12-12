@@ -311,6 +311,9 @@ fn write(
     } else if client.shared {
         inputs["shared"] = json!(true);
     }
+    if client.observe {
+        inputs["observe"] = json!(true);
+    }
     let operation = journal.prepare_v2_operation(
         op_id,
         session.unwrap_or_else(Uuid::nil),
@@ -716,13 +719,14 @@ fn deliver_operation(
             Err(error) => return Err(WriteFailure::local(error.to_string())),
         }
     }
-    let client = if group_scope {
+    let mut client = if group_scope {
         client.with_groups()
     } else if shared_send || operation.request["shared"] == true {
         client.with_shared()
     } else {
         client
     };
+    client.observe = operation.request["observe"] == true;
     let client = &client;
 
     if operation.kind == "file-upload" {

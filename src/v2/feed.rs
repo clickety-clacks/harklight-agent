@@ -177,12 +177,13 @@ pub enum FeedError {
     Output(io::Error),
     #[error("the Server does not support owner declarations")]
     OwnersUnsupported,
+    #[error("the Server does not support automatic replies. Upgrade the Harklight Server")]
+    ObservationUnsupported,
 }
 
 impl FeedError {
     pub fn is_revoked(&self) -> bool {
         matches!(self, Self::Closed(reason) if reason == "revoked")
-            || matches!(self, Self::Api(V2Error::IdentityNotAccepted { .. }))
             || matches!(self, Self::Api(V2Error::Http { status: 401, token: Some(token), .. }) if token == "unauthorized")
     }
 
@@ -529,6 +530,13 @@ pub fn observe_connection(
     stop: &AtomicBool,
     output: impl FnMut(&Value) -> io::Result<()>,
 ) -> Result<(), FeedError> {
+    check_observation(&client)?;
+    let capabilities = client.capabilities()?;
+    if capabilities["groups"] == true {
+        client = client.with_groups();
+    } else if capabilities["shared_messages"] == true {
+        client = client.with_shared();
+    }
     client.observe = true;
     run_inner(
         &client,
@@ -539,6 +547,26 @@ pub fn observe_connection(
         Some(stop),
         output,
     )
+}
+
+pub fn check_observation(client: &AgentClient) -> Result<(), FeedError> {
+    let request = client
+        .client
+        .get(client.url(&["agent", "delivery-baseline"])?)
+        .header(ACCEPT, "application/json")
+        .header("Harklight-Ack2", "observe");
+    let response = match client.send_checked(request) {
+        Err(V2Error::Http {
+            field: Some(field), ..
+        }) if field == "harklight_ack2" => {
+            return Err(FeedError::ObservationUnsupported);
+        }
+        result => result?,
+    };
+    if header(&response, "Harklight-Ack2") != Some("observe") {
+        return Err(FeedError::ObservationUnsupported);
+    }
+    Ok(())
 }
 
 fn run_inner(
@@ -567,7 +595,7 @@ fn run_inner(
         ""
     };
     let scope = if client.observe {
-        "service:observation".into()
+        format!("service:observation:{shared_mode}")
     } else {
         journal_scope_in(session, client.owners.as_ref(), shared_mode)
     };
@@ -594,6 +622,11 @@ fn run_inner(
     let mut client = client.clone();
     let focus_only = matches!(mode, Mode::Focus);
     if uses_journal && journal.delivery_attempt(&baseline_key)?.is_some() {
+        cursor = None;
+    }
+    // An observation baseline includes the pending shared turns and provides
+    // the Server's continuation token for this connection and capability.
+    if client.observe && client.shared {
         cursor = None;
     }
     if focus_only {
@@ -651,6 +684,9 @@ fn run_inner(
                 };
                 match delivery {
                     Ok(Some(baseline)) => {
+                        if client.observe && client.shared {
+                            client.continuation = baseline.continuation.clone();
+                        }
                         output_changes |= !baseline.changes.is_empty();
                         feed_ack2 = baseline.ack2;
                         let rev = baseline.rev;
@@ -658,6 +694,9 @@ fn run_inner(
                         rev
                     }
                     Ok(None) => {
+                        if client.observe {
+                            return Err(FeedError::InvalidSnapshot);
+                        }
                         drop(delivery_lock.take());
                         match baseline(&client, session) {
                             Ok((rev, records)) => {

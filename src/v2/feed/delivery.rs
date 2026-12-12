@@ -14,6 +14,7 @@ use super::{Change, FeedError, change_value, emit_change, emit_value};
 pub(super) struct DeliveredBaseline {
     pub rev: u64,
     pub ack2: bool,
+    pub continuation: Option<String>,
     pub changes: Vec<Change>,
 }
 
@@ -59,6 +60,7 @@ pub(super) fn delivery_baseline(
                     .ok_or(FeedError::InvalidSnapshot)?
                     .to_owned(),
                 ack2,
+                continuation: start["continuation"].as_str().map(str::to_owned),
                 expired: continued || reason == "cursor_expired",
                 renew: false,
                 prior,
@@ -127,6 +129,7 @@ pub(super) fn delivery_baseline(
     Ok(Some(DeliveredBaseline {
         rev,
         ack2: attempt.ack2,
+        continuation: attempt.continuation,
         changes,
     }))
 }

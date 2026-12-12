@@ -59,12 +59,19 @@ fn ignored(command: &mut Command) {
 pub(super) fn install(base: &Path) -> Result<()> {
     let version = base.join("agent-version");
     let current = env!("CARGO_PKG_VERSION");
-    let updated = fs::read_to_string(&version).ok().as_deref() != Some(current);
+    let updated = !current_version(base);
     install_unit(base, updated)?;
     if updated {
         fs::write(version, current)?;
     }
     Ok(())
+}
+
+pub(super) fn current_version(base: &Path) -> bool {
+    fs::read_to_string(base.join("agent-version"))
+        .ok()
+        .as_deref()
+        == Some(env!("CARGO_PKG_VERSION"))
 }
 
 fn install_unit(base: &Path, updated: bool) -> Result<()> {
@@ -108,11 +115,9 @@ fn install_unit(base: &Path, updated: bool) -> Result<()> {
             "Linux could not enable lingering. The Harklight reply service can start at sign-in."
         );
     }
-    if changed {
+    if changed || updated {
         run_command(systemctl().arg("daemon-reload"))?;
         run_command(systemctl().arg("enable").arg(&unit))?;
-        run_command(systemctl().args(["restart", UNIT]))
-    } else if updated {
         run_command(systemctl().args(["restart", UNIT]))
     } else {
         run_command(systemctl().args(["start", UNIT]))

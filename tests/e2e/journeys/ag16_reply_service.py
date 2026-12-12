@@ -10,9 +10,11 @@ import sys
 from uuid import uuid4
 
 from harness import wait_until
+from proxy import DROP_REQUESTS, PASS
 
 from . import DoesNotApply, Journey
 from .ag06_feed import lose_response
+from .ag09_shared_groups import make_group, start, theirs
 from .ag12_owners import device_id
 from .in01_install import command
 
@@ -39,7 +41,7 @@ def run(j):
     commands = Path(j.path("service-manager.log"))
     env = j.client().environ()
     env.update(PATH=f"{bin_dir}:{env['PATH']}", XDG_CONFIG_HOME=str(config))
-    agent = j.client(name="service-client", env=env)
+    agent = j.client(name="service-client", env={**env, "CODEX_THREAD_ID": ""})
 
     def script(name, contents):
         path = bin_dir / name
@@ -53,12 +55,16 @@ def run(j):
     script("codex", f'''#!/usr/bin/env python3
 from pathlib import Path
 import sys
+import time
 if sys.argv[1:] == ["app-server", "daemon", "start"]:
     sys.exit(0)
 _, operation, target, thread, resume, message, text = sys.argv
 assert (operation, target, resume, message) == ("queue", "--thread", "--resume", "--message")
 with (Path.home() / thread).open("a") as stream:
     stream.write(text + "\\n")
+if "group Chat" in text:
+    while not (Path.home() / "release-codex-queue").exists():
+        time.sleep(0.1)
 sys.exit(int(thread == "{broken}"))
 ''')
     j.stands_in.extend(["systemd and logind", "Codex CLI"])
@@ -87,12 +93,30 @@ sys.exit(int(thread == "{broken}"))
         wait_until(received, f"{text} queued for {thread}")
         j.check(True, f"{text} arrived in the originating Codex thread")
 
+    def handed_chat(person, item, text, *flags):
+        def handed():
+            entries = person.ok("item-get", "--item-id", item, "--entries", *flags)["entries"]["entries"]
+            return any(entry.get("text") == text and entry["delivery"].get("outcome") == "handed"
+                       and entry["delivery"]["delivered"] for entry in entries)
+
+        wait_until(handed, f"{text} has a precise handoff receipt")
+
     def start_service(log_file):
         return subprocess.Popen([agent.binary, "service", "run"], env=agent.environ(),
                                 stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file)
 
     codex = enroll_as("codex", main)
+    # Simulate an existing setup upgraded from the release before the service.
+    j.equal(codex.run("service", "uninstall").code, 0, "remove the service without removing the account")
+    (base.parent / "skill-version").write_text("0.0.1")
+    codex.ok("journal-id")
+    j.check((base / "connections" / "codex").is_file(),
+            "the first command after upgrading an enrolled account installs the service")
     secondary = enroll_as("local", other)
+    service_status = codex.run("service", "status")
+    j.equal(service_status.code, 0, "status confirms the service and the selected Server")
+    j.check("codex: Server supports automatic replies." in service_status.out,
+            "status reports the selected account")
     j.check(unit.is_file() and f"restart {unit.name}" in commands.read_text(),
             "setup installs the user unit and starts the service")
     sender = j.sender()
@@ -116,6 +140,10 @@ sys.exit(int(thread == "{broken}"))
             phone.ok("person-reply", "--item-id", third.item, "--text", "third Chat")
             delivered(second_thread, second.session, "second Chat")
             delivered(third_thread, third.session, "third Chat")
+            handed_chat(phone, second.item, "second Chat")
+            handed_chat(phone, third.item, "third Chat")
+            j.equal(j.item(phone, unrouted.item)["availability"]["state"], "not_listening",
+                    "the observation stream does not mark an unrouted conversation as listening")
 
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.
@@ -146,6 +174,11 @@ sys.exit(int(thread == "{broken}"))
                     "an unsettled send does not register a wake target")
             recovered = retry_client.ok(*override, "retry", "--op-id", op)
             delivered(second_thread, recovered["session_handle"], "reply before send recovery")
+            def handed_answer():
+                message = codex.ok("message-get", "--item-id", request["item_id"])["message"]
+                return message["terminal"].get("delivery", {}).get("outcome") == "handed"
+
+            wait_until(handed_answer, "an answer is confirmed after reaching the Codex queue")
             entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
             entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
             j.equal(entry["delivery"]["delivered"], False, "unrouted Chat remains available to its owner")
@@ -174,6 +207,67 @@ sys.exit(int(thread == "{broken}"))
                 process.wait(timeout=10)
             if unit.exists():
                 command(j, [agent.binary, "service", "uninstall"], env)
+
+    name, shared, people, devices = start(j, "reply-service-groups")
+    group = make_group(j, name, people, devices, j.unique("Reply service group"))
+    status, invite = j.device_request(
+        devices["alice"], "POST", f"/v2/groups/{group}/invitations",
+        {"person_id": people["owner"]}, {"harklight-features": "shared_messages,groups"}, server=name,
+    )
+    j.equal(status, 200, "invite the sending connection's owner to the group")
+    status, _ = j.device_request(
+        devices["owner"], "POST", f"/v2/group-invitations/{invite['invitation']['id']}/accept",
+        {}, {"harklight-features": "shared_messages,groups"}, server=name,
+    )
+    j.equal(status, 200, "the sending connection's owner joins the group")
+    through, faulty = j.through_proxy(shared, server=name)
+    grouped = enroll_as("grouped", through)
+    group_thread = str(uuid4())
+    grouped_sender = grouped.with_env(CODEX_THREAD_ID=group_thread)
+    sent = j.send(grouped_sender, "--group-id", group, "--choice", "Yes", "--choice", "No")
+    alice = devices["alice"]
+    recipient_item = theirs(alice, sent.item, "--groups")
+    alice.ok("person-reply", "--item-id", recipient_item, "--groups", "--text", "group Chat")
+    with log.open("a") as log_file:
+        process = start_service(log_file)
+        try:
+            delivered(group_thread, sent.session, "group Chat")
+            faulty.set(DROP_REQUESTS)
+            (home / "release-codex-queue").touch()
+            group_scope = hashlib.sha256(device_id(shared).encode()).hexdigest()
+            group_journal = base.parent / group_scope / "journal.sqlite3"
+
+            def unsettled_receipt():
+                with closing(sqlite3.connect(group_journal)) as db:
+                    return db.execute("""SELECT h.op_id FROM wake_handoffs h
+                        JOIN operations o ON h.op_id = o.op_id
+                        WHERE o.state IN ('prepared', 'unknown')""").fetchone()
+
+            wait_until(unsettled_receipt, "queue acceptance is durable while the receipt is unresolved")
+            process.terminate()
+            process.wait(timeout=10)
+            faulty.set(PASS)
+            process = start_service(log_file)
+            handed_chat(alice, recipient_item, "group Chat", "--groups")
+            alice.ok("answer", "--item-id", recipient_item, "--groups",
+                     "--request-revision", "1", "--choice", "choice-1", "--comment", "group answer")
+            delivered(group_thread, sent.session, "group answer")
+            def group_answer_handed():
+                message = grouped.ok("message-get", "--item-id", sent.item, "--groups")["message"]
+                return any(answer["person_id"] == people["alice"]
+                           and answer["terminal"]["delivery"].get("outcome") == "handed"
+                           for answer in message["shared"]["answers"])
+
+            wait_until(group_answer_handed, "the group answer has a handoff receipt")
+            j.equal((home / group_thread).read_text().count("group Chat"), 1,
+                    "retrying the receipt after restart never queues the Chat twice")
+        finally:
+            (home / "release-codex-queue").touch()
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+            j.log(log.read_text())
+            j.equal(grouped.run("service", "uninstall").code, 0, "uninstall the service")
 
 
 JOURNEYS = [Journey("AG-16 Agent reply service", ["feed"], run)]

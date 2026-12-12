@@ -11,7 +11,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use clap::Subcommand;
@@ -20,7 +20,7 @@ use harklight_agent::{
     account,
     config::{EnrolledIdentity, default_state_root},
     journal::{JournalStore, WakeDelivery, WakeTarget},
-    v2::{AgentClient, feed},
+    v2::{AgentClient, feed, writes},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::{Cli, identity_dir};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const RETRY_DELAY: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Action {
@@ -54,7 +55,7 @@ fn root() -> Result<PathBuf> {
 }
 
 fn eligible(cli: &Cli) -> bool {
-    !cli.embedded && cli.account.as_deref() != Some("tightbeam")
+    !cli.embedded
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
@@ -68,6 +69,9 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         .to_string();
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
+        eprintln!(
+            "Automatic Harklight replies are unavailable. Run harklight-agent setup to start the reply service."
+        );
         return None;
     }
     if !base.join("connections").join(account_name(cli)).is_file()
@@ -76,7 +80,16 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         eprintln!("Could not register the Harklight connection for replies: {error}");
         return None;
     }
-    let executable = find_program("codex")?;
+    if !platform::current_version(&base)
+        && let Err(error) = platform::install(&base)
+    {
+        eprintln!("Could not start the Harklight reply service: {error}");
+        return None;
+    }
+    let Some(executable) = find_program("codex") else {
+        eprintln!("Automatic Harklight replies are unavailable because codex is not on PATH.");
+        return None;
+    };
     Some(WakeTarget {
         kind: "codex".into(),
         conversation,
@@ -137,11 +150,16 @@ fn register(cli: &Cli, base: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn setup(cli: &Cli) {
-    if eligible(cli)
-        && let Err(error) = command(cli, &Action::Install)
-    {
-        eprintln!("Could not start the Harklight reply service: {error}");
+pub(crate) fn setup(cli: &Cli) -> bool {
+    if !eligible(cli) {
+        return false;
+    }
+    match command(cli, &Action::Install) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("Could not start the Harklight reply service: {error}");
+            false
+        }
     }
 }
 
@@ -156,9 +174,34 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
             platform::install(&base)
         }
         Action::Run => run(&base),
-        Action::Status => platform::status(),
+        Action::Status => status(&base, cli.account.as_deref()),
         Action::Uninstall => uninstall(&base),
     }
+}
+
+fn status(base: &Path, account: Option<&str>) -> Result<()> {
+    platform::status()?;
+    let mut connections = list_connections(base)?;
+    if let Some(account) = account {
+        connections.retain(|name, _| name == account);
+    }
+    if connections.is_empty() {
+        return Err("No Harklight connection is registered for automatic replies. Run harklight-agent setup.".into());
+    }
+    let mut all_ready = true;
+    for (name, connection) in connections {
+        match client(&connection).and_then(|client| Ok(feed::check_observation(&client)?)) {
+            Ok(()) => println!("{name}: Server supports automatic replies."),
+            Err(error) => {
+                all_ready = false;
+                eprintln!("{name}: cannot check automatic replies on this Server: {error}");
+            }
+        }
+    }
+    if !all_ready {
+        return Err("Check the connection and Server version. Replies can still be read with harklight-agent read --session.".into());
+    }
+    Ok(())
 }
 
 fn uninstall(base: &Path) -> Result<()> {
@@ -201,28 +244,34 @@ fn journal(connection: &Connection) -> Result<JournalStore> {
 
 struct Listener {
     config: Connection,
+    client: AgentClient,
     journal: Arc<JournalStore>,
     stop: Arc<AtomicBool>,
     feed: thread::JoinHandle<std::result::Result<(), feed::FeedError>>,
 }
 
+fn client(config: &Connection) -> Result<AgentClient> {
+    let identity = EnrolledIdentity::load_with_device_port(
+        &config.identity_dir,
+        &config.ca_file,
+        config.device_port,
+    )?;
+    if identity.device_id != config.device_id {
+        return Err("The Harklight connection changed. Refresh it with setup.".into());
+    }
+    Ok(AgentClient::new(identity)?)
+}
+
 impl Listener {
     fn start(config: Connection) -> Result<Self> {
-        let identity = EnrolledIdentity::load_with_device_port(
-            &config.identity_dir,
-            &config.ca_file,
-            config.device_port,
-        )?;
-        if identity.device_id != config.device_id {
-            return Err("The Harklight connection changed. Refresh it with setup.".into());
-        }
-        let client = AgentClient::new(identity)?;
+        let client = client(&config)?;
+        let feed_client = client.clone();
         let journal = Arc::new(journal(&config)?);
         let stop = Arc::new(AtomicBool::new(false));
         let feed_journal = Arc::clone(&journal);
         let feed_stop = Arc::clone(&stop);
         let feed = thread::spawn(move || {
-            feed::observe_connection(client, &feed_journal, &feed_stop, |update| {
+            feed::observe_connection(feed_client, &feed_journal, &feed_stop, |update| {
                 feed_journal
                     .capture_wake_update(update)
                     .map_err(io::Error::other)
@@ -230,11 +279,56 @@ impl Listener {
         });
         Ok(Self {
             config,
+            client,
             journal,
             stop,
             feed,
         })
     }
+}
+
+fn deliver_and_confirm(
+    client: AgentClient,
+    connection: &Connection,
+    delivery: &WakeDelivery,
+) -> Result<()> {
+    let mut journal = journal(connection)?;
+    let op_id = match delivery.handoff {
+        Some(op_id) => op_id,
+        None => {
+            deliver(delivery)?;
+            let Some(op_id) = journal.finish_wake(&delivery.event)? else {
+                return Ok(());
+            };
+            op_id
+        }
+    };
+    let data = &delivery.update["data"];
+    let item_id = data["item_id"]
+        .as_str()
+        .ok_or("Missing Harklight item ID")?;
+    let client = if delivery.group {
+        client.with_groups().with_observation()
+    } else if data["answer_id"].is_string() || data["shared_entry_id"].is_string() {
+        client.with_shared().with_observation()
+    } else {
+        client
+    };
+    writes::control(
+        &client,
+        &mut journal,
+        Some(op_id),
+        writes::ControlWrite::Receipt {
+            item_id,
+            entry_id: data["entry_id"].as_str(),
+            answer_id: data["answer_id"].as_str(),
+            not_handed: None,
+            agent: None,
+            rerouted: false,
+        },
+    )?;
+    journal.finish_handoff(&delivery.event)?;
+    Ok(())
 }
 
 fn deliver(delivery: &WakeDelivery) -> Result<()> {
@@ -290,7 +384,6 @@ fn run_command(command: &mut Command) -> Result<()> {
 type Conversation = (String, PathBuf, Option<PathBuf>, String);
 type DeliveryResult = (
     Conversation,
-    Arc<JournalStore>,
     String,
     String,
     std::result::Result<(), String>,
@@ -312,9 +405,12 @@ fn run(base: &Path) -> Result<()> {
     let mut listeners: HashMap<String, Listener> = HashMap::new();
     let mut refused = HashMap::new();
     let mut working = HashSet::new();
-    let mut failed = HashSet::new();
+    let mut failed = HashMap::new();
     let (done, outcomes) = mpsc::channel::<DeliveryResult>();
     loop {
+        let now = Instant::now();
+        refused.retain(|_, (_, retry_at)| *retry_at > now);
+        failed.retain(|_, retry_at| *retry_at > now);
         let mut connections = list_connections(base)?;
         for name in listeners.keys().cloned().collect::<Vec<_>>() {
             let listener = &listeners[&name];
@@ -340,7 +436,7 @@ fn run(base: &Path) -> Result<()> {
                 connections.remove(&name);
             } else if configured == Some(&listener.config) {
                 eprintln!("Harklight observation feed for {name}: {result:?}");
-                refused.insert(name, listener.config);
+                refused.insert(name, (listener.config, now + RETRY_DELAY));
             } else if configured.is_some_and(|config| config.device_id != listener.config.device_id)
             {
                 listener.journal.clear_wakes()?;
@@ -350,7 +446,11 @@ fn run(base: &Path) -> Result<()> {
             return uninstall(base);
         }
         for (name, config) in connections {
-            if listeners.contains_key(&name) || refused.get(&name) == Some(&config) {
+            if listeners.contains_key(&name)
+                || refused
+                    .get(&name)
+                    .is_some_and(|(previous, _)| previous == &config)
+            {
                 continue;
             }
             if !account::is_enrolled(&config.identity_dir) {
@@ -364,19 +464,15 @@ fn run(base: &Path) -> Result<()> {
                 }
                 Err(error) => {
                     eprintln!("Could not open Harklight connection {name}: {error}");
-                    refused.insert(name, config);
+                    refused.insert(name, (config, now + RETRY_DELAY));
                 }
             }
         }
-        while let Ok((target, journal, device, event, result)) = outcomes.try_recv() {
+        while let Ok((target, device, event, result)) = outcomes.try_recv() {
             working.remove(&target);
-            if let Err(error) = result.and_then(|()| {
-                journal
-                    .finish_wake(&event)
-                    .map_err(|error| error.to_string())
-            }) {
+            if let Err(error) = result {
                 eprintln!("Could not deliver Harklight update {event}: {error}");
-                failed.insert((device, event));
+                failed.insert((device, event), now + RETRY_DELAY);
             }
         }
         for listener in listeners.values() {
@@ -399,17 +495,18 @@ fn run(base: &Path) -> Result<()> {
                     route.home.clone(),
                     route.conversation.clone(),
                 );
-                if failed.contains(&(device.clone(), delivery.event.clone()))
+                if failed.contains_key(&(device.clone(), delivery.event.clone()))
                     || !working.insert(target.clone())
                 {
                     continue;
                 }
                 let done = done.clone();
-                let journal = Arc::clone(&listener.journal);
-                let device = device.clone();
+                let client = listener.client.clone();
+                let config = listener.config.clone();
                 thread::spawn(move || {
-                    let result = deliver(&delivery).map_err(|error| error.to_string());
-                    let _ = done.send((target, journal, device, delivery.event, result));
+                    let result = deliver_and_confirm(client, &config, &delivery)
+                        .map_err(|error| error.to_string());
+                    let _ = done.send((target, config.device_id, delivery.event, result));
                 });
             }
         }
