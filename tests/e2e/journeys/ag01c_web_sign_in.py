@@ -4,7 +4,7 @@ import os
 import ssl
 import urllib.parse
 
-from harness import Failed, wait_until
+from harness import Failed
 
 from . import DoesNotApply, Journey
 
@@ -45,8 +45,8 @@ def connect_as_person(j, server, url):
     status, _ = post(server, url,
                      {"origin": origin, "cookie": cookie.split(";")[0],
                       "content-type": "application/x-www-form-urlencoded"},
-                     "decision=approve&confirm=connect")
-    j.check(status in (200, 303), f"choosing Connect on the sign-in page is accepted ({status})")
+                     "decision=approve")
+    j.equal(status, 200, "choosing Connect on the sign-in page is accepted")
 
 
 def setup_args(server, account, *extra):
@@ -107,8 +107,13 @@ def web_sign_in(j):
 def older_server(j):
     server = j.server()
     computer = j.client(name="computer")
-    done = computer.run(*setup_args(server, "claude-code", "--label", j.unique("Agent")))
-    if done.code == 0 or "approval_required" in done.out:
+    running = computer.stream(*setup_args(server, "claude-code", "--label", j.unique("Agent")))
+    try:
+        running.event(lambda e: e["event"] == "approval_required", "the sign-in link")
+    except Failed:
+        done = running.wait()
+    else:
+        running.stop()
         raise DoesNotApply(f"Server {server['version']} serves web sign-in for agents")
     j.equal(done.code, 5, "setup on a Server without web sign-in stops as unsupported")
     j.check(UNSUPPORTED in done.err and "Update the Server" in done.err,
