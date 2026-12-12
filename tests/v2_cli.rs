@@ -1550,9 +1550,12 @@ fn setup_resumes_approval_and_records_the_test_answer() {
 
     let installed = fs::read_to_string(&claude_skill).unwrap();
     assert_installed_skill(&installed);
+    assert!(installed.contains("\n## Claude Code replies\n"));
+    let installed_codex = fs::read_to_string(&codex_skill).unwrap();
+    assert_installed_skill(&installed_codex);
+    assert!(installed_codex.contains("\n## Codex replies\n"));
     for skill in [&claude_skill, &codex_skill] {
         assert!(stdout.contains(skill.to_str().unwrap()), "{stdout}");
-        assert_eq!(fs::read_to_string(skill).unwrap(), installed);
     }
     // Skills an earlier setup installed: one marked, and one from before setup
     // marked its skills.
@@ -1564,9 +1567,8 @@ fn setup_resumes_approval_and_records_the_test_answer() {
     fs::write(&codex_skill, include_str!("fixtures/unmarked-skill.md")).unwrap();
     let refresh = setup().output().unwrap();
     assert!(refresh.status.success(), "{refresh:?}");
-    for skill in [&claude_skill, &codex_skill] {
-        assert_eq!(fs::read_to_string(skill).unwrap(), installed);
-    }
+    assert_eq!(fs::read_to_string(&claude_skill).unwrap(), installed);
+    assert_eq!(fs::read_to_string(&codex_skill).unwrap(), installed_codex);
     let stdout = String::from_utf8(refresh.stdout).unwrap();
     assert!(stdout.contains("Account: person"), "{stdout}");
     assert!(!stdout.contains("Sent a test question"), "{stdout}");
@@ -1724,20 +1726,20 @@ fn setup_installs_the_antigravity_skill_only_where_it_may() {
     assert!(server.requests().is_empty());
 }
 
-/// The skill setup installs: the vendored skill, setup's marker, and how to
+/// The skill setup installs includes the vendored core, setup's marker and how to
 /// list and choose accounts.
 fn assert_installed_skill(installed: &str) {
-    let vendored = include_str!("../vendor/harklight/SKILL.md");
-    let (frontmatter, body) = vendored
+    let (frontmatter, body) = installed
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
         .unwrap();
     assert!(
-        installed.starts_with(&format!(
-            "---\n{frontmatter}\ninstalled-by: harklight-agent setup\n---\n{body}"
-        )),
-        "{installed}"
+        frontmatter
+            .lines()
+            .any(|line| line == "installed-by: harklight-agent setup")
     );
+    assert!(frontmatter.lines().any(|line| line == "name: harklight"));
+    assert!(body.ends_with(include_str!("../vendor/harklight/core.md")));
     assert!(
         installed.contains("`harklight-agent accounts`"),
         "{installed}"

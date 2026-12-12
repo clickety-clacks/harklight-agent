@@ -1,5 +1,12 @@
 # Release notes
 
+## Unreleased
+
+- Ship separate standard Harklight guides for Codex, Claude Code, Pi,
+  Antigravity and Tightbeam. Setup and upgrade refresh select the matching
+  installed guide. Use `harklight-agent skill --harness tightbeam` to export
+  the complete Tightbeam guide.
+
 ## 0.2.31
 
 - Route Harklight replies to Tightbeam sessions. When a send is made from a

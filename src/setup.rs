@@ -25,7 +25,9 @@ use uuid::Uuid;
 
 use crate::{
     Cli, device_identity, device_journal, fail, first_connection_args, first_identity_dir,
-    identity_dir, invoked_path, selection, write_failure,
+    identity_dir, invoked_path, selection,
+    skill::{self, Harness, INSTALLED_BY},
+    write_failure,
 };
 
 /// The friendly sender label on setup's test question. The Server accepts any
@@ -272,9 +274,6 @@ fn list_accounts(cli: &Cli) {
     }
 }
 
-/// The frontmatter line that marks a skill as installed by setup.
-const SKILL_MARKER: &str = "installed-by: harklight-agent setup";
-
 fn enrollment_value<T>(result: Result<T, EnrollmentError>) -> T {
     result.unwrap_or_else(|error| fail(error.message, error.exit_code))
 }
@@ -306,39 +305,6 @@ fn granted_sender(client: &AgentClient, refusal: Option<&Value>) -> Option<Strin
     })
 }
 
-/// How agents find and choose an account. The same on every computer.
-const ACCOUNTS_SECTION: &str = "
-## Accounts
-
-This computer may be connected to more than one Harklight account. Run
-`harklight-agent accounts` to list them. Each has a name and a line saying what
-it is for; the computer's first connection is named `default`. Choose the
-account that fits the person and the work, and name it on every command with
-`--account <name>`, for example `harklight-agent --account hosted send ...`.
-Keep using the same account for every command about the same message or
-session. A command without `--account` uses the account listed with
-`\"default\": true`. With the MCP tools, pass the account's name as the
-`account` argument.
-
-When Tightbeam supplies `TIGHTBEAM_HARKLIGHT_SESSION`, the reply service
-delivers Chat and terminal updates to the originating Tightbeam session.
-Keep the same Agent account throughout the conversation. The existing
-`read --session <handle>` and `listen --follow --session <handle>` JSON
-interfaces are available using that account.
-";
-
-/// The skill setup installs: the vendored skill, setup's marker and how to
-/// choose an account.
-fn skill_text() -> String {
-    const SKILL: &str = include_str!("../vendor/harklight/SKILL.md");
-
-    let (frontmatter, body) = SKILL
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .expect("the vendored skill starts with frontmatter");
-    format!("---\n{frontmatter}\n{SKILL_MARKER}\n---\n{body}{ACCOUNTS_SECTION}")
-}
-
 /// Whether setup may write this skill file: it's missing, or setup installed it.
 /// SHA-256 of each Harklight skill that setup installed before it marked its
 /// skills. Setup replaces these with the current skill.
@@ -368,7 +334,7 @@ fn owns_skill(path: &std::path::Path) -> bool {
         || existing
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
-            .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == SKILL_MARKER))
+            .is_some_and(|(frontmatter, _)| frontmatter.lines().any(|line| line == INSTALLED_BY))
 }
 
 /// Install the skill where it is missing or setup installed it (`setup`), or
@@ -402,31 +368,40 @@ fn install_skill(refresh: bool, quiet: bool) -> bool {
     let has_antigravity = home.join(".gemini/antigravity-cli").is_dir();
     let pi_home = crate::service::pi_profile();
     let destinations = [
-        (claude_home.is_dir(), claude_home.join("skills/harklight")),
-        (has_codex, home.join(".agents/skills/harklight")),
         (
+            Harness::ClaudeCode,
+            claude_home.is_dir(),
+            claude_home.join("skills/harklight"),
+        ),
+        (
+            Harness::Codex,
+            has_codex,
+            home.join(".agents/skills/harklight"),
+        ),
+        (
+            Harness::Pi,
             pi_home.is_some(),
             pi_home
                 .unwrap_or_else(|| home.join(".pi/agent"))
                 .join("skills/harklight"),
         ),
         (
+            Harness::Antigravity,
             has_antigravity,
             home.join(".gemini/config/skills/harklight"),
         ),
     ];
-    if !destinations.iter().any(|(present, _)| *present) {
+    if !destinations.iter().any(|(_, present, _)| *present) {
         if !refresh {
             say("Claude Code, Codex, Pi and Antigravity directories were not found. Run setup again after installing one of them. Skill paths:".into());
-            for (_, directory) in destinations {
+            for (_, _, directory) in destinations {
                 say(format!("  {}", directory.join("SKILL.md").display()));
             }
         }
         return true;
     }
-    let text = skill_text();
     let mut refreshed = true;
-    for (present, directory) in destinations {
+    for (harness, present, directory) in destinations {
         if present {
             let path = directory.join("SKILL.md");
             if refresh && !path.exists() {
@@ -441,6 +416,7 @@ fn install_skill(refresh: bool, quiet: bool) -> bool {
                 }
                 continue;
             }
+            let text = skill::text(harness, true);
             if refresh && fs::read_to_string(&path).is_ok_and(|existing| existing == text) {
                 continue;
             }

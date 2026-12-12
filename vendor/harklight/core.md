@@ -1,130 +1,8 @@
----
-name: harklight
-version: "0.2.57"
-description: >-
-  Send the person a question, a decision with choices or a notice through
-  Harklight, and read their answer, with the harklight-agent command.
-  Use this when you need the person's answer or decision and they may be away
-  from the terminal.
----
-
-# Harklight
-
-Harklight is an attention-based UI that shows this agent's questions and notices
-in the person's attention list (iPhone app or web) and returns their answers.
-
-Each agent app on this computer gets its own connection, covering all of that app's agents,
-so the person can see which app sent a message and remove one without touching the others.
-
-The person connects each app through web sign-in, for example:
-
-```sh
-harklight-agent setup --account claude-code
-harklight-agent setup --account codex
-```
-
-Setup opens or prints a link. The person signs in, checks the connection name
-and chooses **Connect**; setup waits, then finishes. For a self-hosted Server,
-add its web address, for example
-`harklight-agent setup --account claude-code --server https://harklight.example`,
-with `--ca-file` when the Server uses its own certificate authority. If setup is
-interrupted, `harklight-agent --account claude-code setup` continues it.
-
-Setup names each connection for the app and the computer, such as "Claude Code on
-studio-mac", and asks the person to confirm the name on a terminal. Don't type a
-`--label` unless the person asks for a particular name.
-
-Run `harklight-agent accounts` to see this computer's accounts. Pass your own
-app's with `--account <app>` on every `harklight-agent` command, including the
-ones shown below, for example `harklight-agent --account claude-code send ...`.
-Don't use another app's connection, or Tightbeam's Harklight folders or
-connection.
-If you need to check which Server and account a connection uses, ask the person
-to run `harklight-agent --account <name> setup` and share the status it prints.
-
-After completing setup, follow this instruction from the person:
-
-> Last, use the Harklight skill to send me one plain FYI titled "Harklight is connected: <App> on <computer>", and ask me to check that it arrived in Harklight. If the send fails, show me the error instead of saying setup worked.
-
-`--sender-id` is a friendly name you pick for yourself, such as `Claude Code`
-or `Codex`. All of one app's agents share its connection; each picks
-its own name. The person sees it next to the connection's name, for example
-`Claude Code · via Build box tool`. `--display-name` sets the name the person
-sees on notifications.
-
-**Claude Code:** After a send, run `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command in the originating Claude Code session and end your turn. When a reply arrives the command exits and Claude Code starts a new turn with its output, even if the session was idle. Handle the event, then rearm the command if you still expect a reply. The session must stay open.
-
-**Codex:** Harklight Agent setup starts the background reply service. Send
-from the Codex conversation that should receive the reply. Use
-`harklight-agent --account codex send --session new` for a new Harklight
-conversation and pass its session handle on subsequent sends. The Agent
-records the Codex thread on send and queues replies and Chat in that thread.
-When the Harklight conversation is done, run
-`harklight-agent --account codex session end --session <session>`.
-
-Run `harklight-agent --account codex service status` to check the service and
-Server support after setup or when automatic delivery fails. If the Agent
-does not recognize `service`, use an Agent release that includes it. Report
-the setup or send output as printed if it says automatic replies are unavailable. If the
-service is unavailable, use
-`harklight-agent --account codex read --session <session>` when work resumes.
-If the Server does not support automatic replies, ask the person to upgrade
-it. Request sandbox approval if Codex requires it during setup or a send.
-
-On macOS, [launchd starts the service at sign-in](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
-after a restart and the service picks up waiting replies. On Linux, the user service starts at boot and stays running
-after logout when lingering is enabled. Otherwise it starts with the user
-session.
-
-**Antigravity:** After a send, run `harklight-agent --account antigravity listen --next --session <session>` as a background `run_command` (not a daemon task) and end your turn. When a reply arrives the command exits and Antigravity wakes you with its output. Handle the event, then rearm the command if you still expect a reply. The conversation must stay open.
-
-**Pi:** Send from the shell in a saved Pi session. Setup installs the
-reply extension. Pi loads it when starting or reopening a session. Replies
-for a conversation already open during setup wait until Pi loads the extension
-or the service establishes that the conversation has closed. The service can
-then resume the same saved session. Handle the typed update when it arrives.
-
-**Other harnesses:** Harness authors can read the conversation's JSON
-stream with `read --session UUID` and `listen --follow --session UUID`.
-Use the sending account and the Harklight session handle returned by
-`send`. Keep the waiter scoped to that session so it can run alongside
-the reply service.
-
-If `listen` prints a line on stderr saying it skipped an unknown live-update kind, the Server is newer than this `harklight-agent`. Other updates still arrive; ask the person to upgrade `harklight-agent`.
-
-## What the person is looking at
-
-Use `harklight-agent focus` when you need to know which Harklight screen or
-message the person's devices last reported. Use `harklight-agent focus --follow`
-to see the current focus and get one JSON line each time it changes.
-
-When the person asks to see a message, run
-`harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
-To Show in a signed-in browser session, pass its exact `device_id` from
-`harklight-agent focus` as `--device-id <id>`. For native devices, use
-`--device-id <id>` or `--device <name>`, or omit the selector to use the most
-recently active native device.
-
-The MCP tools are `focus` and `show`.
-
-### Person Seen reversal
-
-On the person API, SQLite builds may advertise `features.unseen` for API
-2026-12-12 and later. `POST /v2/items/{id}/unseen` with the current
-`request_revision` returns `WriteResult.item` and reverses only the person's
-Seen state. It does not reverse acknowledgment or answers, alter ranking,
-or notify the sender. This is not an Agent receipt or an Agent command.
-Older APIs, shared items and PostgreSQL do not gain this capability.
-
 # Harklight conversation core
 
-This is the shared core of the self-hosted Harklight agent skill. The package
-build appends this text to that skill so the installed skill is self-contained,
-and also publishes it as `core.md`; the hosted skill is a separate standalone
-guide. Examples describe `harklight-agent` 0.2.2 and the client API v2 server
-routes of protocol 0.2. Check the installed version and command help before
-using a capability; a published client or this document does not establish a
-deployed endpoint or same-session delivery integration.
+These commands use `harklight-agent` and the Server's client API v2. Check the
+installed Agent and Server support before using an optional capability. Use the
+delivery procedure for the harness that owns the conversation.
 
 ## Identities, connections and sender names
 
@@ -390,11 +268,10 @@ stays unresolved under its original operation key, reports the Server's
 `request_id`, and is not retried automatically. Replay requires an explicit
 `retry`.
 
-## Listen where the originating session supports it
+## Listen through the session-scoped stdio interface
 
-Sending and listening have separate support. Where the originating session
-can run a background command, arm one waiter in that same session after a
-successful send:
+For a caller-owned waiter in a session that supports background completion,
+start one listener in that session after a successful send:
 
 ```sh
 harklight-agent listen --next --session "$HARKLIGHT_SESSION"
@@ -427,16 +304,17 @@ A connection feed opened with `Harklight-Ack2: observe` leaves replies
 pending and does not mark conversations as listening. Integrations using
 this mode can report handoff for a specific reply after its harness receives it.
 
-Use the Harklight Agent reply service for Codex when the installed CLI
-provides it. A managed runtime may provide its own wake integration.
-Follow that runtime's send and receive procedure.
+For a conversation routed by the Agent reply service or a managed runtime,
+receive updates through that integration. Use session-scoped `read` to catch
+up when work resumes and automatic delivery is unavailable.
 
 Keep unsupported work with its current task owner, report the actual limitation
 and use a supported continuation or a later one-shot read. Do not fabricate a
 listener, transfer the sender or introduce a receipt-polling loop. If a background
 completion is not delivered, retain the pending work for the next turn of the
 same session. When it resumes, catch up with
-`read --session "$HARKLIGHT_SESSION"` and rearm if work remains. Loss of a
+`read --session "$HARKLIGHT_SESSION"`. Rearm a caller-owned waiter if it still
+has work. Loss of a
 connection or process does not close a request or conversation.
 
 ## Read once without listening
@@ -493,9 +371,10 @@ record carries the item, with an answer or close-out in `data.terminal`; an
 `entry` record carries replies from the person and the sending agent, retractions, revisions and
 results. An answer or No comment ends the request but leaves chat open.
 
-The server records a person turn or answer as Delivered when it serves it in a
-feed response. A newly received person turn or answer needs an explicit handoff
-receipt once the originating session has actually received it:
+The Server records a person turn or answer as Delivered when it serves it in a
+feed response. The Agent reply service records handoff once its recipient
+accepts the turn. For caller-owned stdio delivery, report handoff once the
+originating session actually receives the person turn or answer:
 
 ```sh
 harklight-agent receipt --item-id "$HARKLIGHT_ITEM" --entry-id "$HARKLIGHT_ENTRY"
@@ -540,9 +419,9 @@ discussion.
 
 No comment is a payload-free terminal, identified by
 `terminal.outcome.kind:"no_comment"` with no `terminal.answer`. It is not JSON
-null, an approval or an instruction to execute the request. Record its handoff
-with `receipt` and report `result --status received` for that item to record
-receipt without claiming an applied answer; do not invent a payload. Native
+null, an approval or an instruction to execute the request. If handoff still
+needs reporting, use `receipt`. Use `result --status received` for that item
+to record receipt without claiming an applied answer; do not invent a payload. Native
 clients must submit the displayed request revision for No comment;
 missing/stale revisions are refused. The CLI does not update the app.
 For cleared, expired or superseded terminals, stop the obsolete request work;

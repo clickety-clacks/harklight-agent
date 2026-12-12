@@ -201,8 +201,12 @@ def refresh_after_upgrade(j):
     old = j.client(name="old computer", binary=old_agent)
     os.makedirs(f"{j.home}/.claude")
     os.makedirs(f"{j.home}/.codex")
+    os.makedirs(f"{j.home}/.pi/agent")
+    os.makedirs(f"{j.home}/.gemini/antigravity-cli")
     claude_skill = f"{j.home}/.claude/skills/harklight/SKILL.md"
     codex_skill = f"{j.home}/.agents/skills/harklight/SKILL.md"
+    pi_skill = f"{j.home}/.pi/agent/skills/harklight/SKILL.md"
+    agy_skill = f"{j.home}/.gemini/config/skills/harklight/SKILL.md"
     other_skill = f"{j.home}/.claude/skills/mine/SKILL.md"
     os.makedirs(os.path.dirname(other_skill))
     with open(other_skill, "w") as f:
@@ -210,11 +214,6 @@ def refresh_after_upgrade(j):
 
     setup_and_answer(j, old, phone, ["setup", invitation(j, "older"), "--label", j.unique("Computer")])
     before = read_bytes(claude_skill)
-    # The person replaces the Codex Harklight skill with their own.
-    with open(codex_skill, "w") as f:
-        f.write("---\nname: harklight\n---\nMy own Harklight notes.\n")
-    custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
-
     version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
     previous_version = read_bytes(version_file)
     # Obtain the exact candidate text through its ordinary setup path, then
@@ -233,8 +232,43 @@ def refresh_after_upgrade(j):
         j.stands_in.append("systemd and logind")
     new = j.client(name="new computer", env=env)
     j.equal(new.run("setup").code, 0, "candidate setup supplies the expected owned skill")
+    harness_skills = {
+        "claude-code": (claude_skill, "Claude Code replies"),
+        "codex": (codex_skill, "Codex replies"),
+        "pi": (pi_skill, "Pi replies"),
+        "antigravity": (agy_skill, "Antigravity replies"),
+    }
+    for harness, (path, heading) in harness_skills.items():
+        export = new.run("skill", "--harness", harness)
+        j.equal(export.code, 0, f"the {harness} skill can be exported")
+        j.check(f"\n## {heading}\n" in export.out, f"the {harness} guide describes its delivery")
+        j.check("read --session" in export.out and "listen --follow" in export.out,
+                f"the {harness} guide documents the stdio interfaces")
+        installed = read_bytes(path)
+        j.equal(installed.replace(b"installed-by: harklight-agent setup\n", b"", 1),
+                export.out.encode(), f"setup installs the {harness} variant in its own location")
+    unused_identity = Path(j.home) / "skill-export-identity"
+    unused_state = Path(j.home) / "skill-export-state"
+    tightbeam = new.run("--identity-dir", unused_identity, "--state-dir", unused_state,
+                       "skill", "--harness", "tightbeam")
+    j.equal((tightbeam.code, tightbeam.err), (0, ""), "the Tightbeam skill exports offline")
+    j.check("TIGHTBEAM_HARKLIGHT_SESSION" in tightbeam.out and "tightbeam harklight-capture" in tightbeam.out
+            and "read --session" in tightbeam.out and "listen --follow" in tightbeam.out,
+            "the Tightbeam guide covers capture and the existing stdio interfaces")
+    j.check(not unused_identity.exists() and not unused_state.exists(),
+            "export leaves the identity and state directories alone")
+
     expected = read_bytes(claude_skill)
+    expected_pi = read_bytes(pi_skill)
+    expected_agy = read_bytes(agy_skill)
     candidate_version = read_bytes(version_file)
+    # A real earlier unmarked skill is recognized by its released hash.
+    legacy = Path(__file__).resolve().parents[2] / "fixtures/unmarked-skill.md"
+    Path(pi_skill).write_bytes(legacy.read_bytes())
+    Path(agy_skill).write_bytes(before)
+    # The person replaces the Codex Harklight skill with their own.
+    Path(codex_skill).write_text("---\nname: harklight\n---\nMy own Harklight notes.\n")
+    custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
     with open(claude_skill, "wb") as f:
         f.write(before)
     with open(version_file, "wb") as f:
@@ -247,6 +281,8 @@ def refresh_after_upgrade(j):
     j.equal(ran.err, "", "a refresh that succeeds prints nothing")
     after = read_bytes(claude_skill)
     j.equal(after, expected, "the upgraded skill exactly matches candidate setup, even when unchanged")
+    j.equal(read_bytes(pi_skill), expected_pi, "automatic refresh replaces the earlier unmarked skill")
+    j.equal(read_bytes(agy_skill), expected_agy, "automatic refresh gives Antigravity its matching guide")
     j.check(b"installed-by: harklight-agent setup" in after, "the skill remains Agent-owned")
     j.equal(read_bytes(version_file), candidate_version, "automatic refresh records the candidate version")
     j.check(candidate_version != previous_version, "the fixture upgrades distinct Agent versions")
