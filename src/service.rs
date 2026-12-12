@@ -7,6 +7,7 @@ mod platform;
 use std::{
     collections::{HashMap, HashSet},
     env, fs, io,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -27,6 +28,7 @@ use harklight_agent::{
     v2::{AgentClient, feed, writes},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{Cli, identity_dir};
@@ -39,6 +41,8 @@ pub(crate) enum Action {
     /// Install or refresh the background reply service.
     Install,
     /// Run the reply service in the foreground.
+    ///
+    /// Tightbeam delivery calls tightbeam harklight-capture on the service's PATH.
     Run,
     /// Show the reply service status.
     Status,
@@ -68,7 +72,7 @@ fn inside_claude() -> bool {
 }
 
 pub(crate) fn expects_pi(cli: &Cli) -> bool {
-    if !eligible(cli) {
+    if !eligible(cli) || tightbeam_session().is_some() {
         return false;
     }
     match cli.account.as_deref() {
@@ -79,7 +83,7 @@ pub(crate) fn expects_pi(cli: &Cli) -> bool {
 }
 
 pub(crate) fn expects_codex(cli: &Cli) -> bool {
-    if !eligible(cli) {
+    if !eligible(cli) || tightbeam_session().is_some() {
         return false;
     }
     match cli.account.as_deref() {
@@ -119,8 +123,18 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    // With a custom account name, a Pi tool command can inherit a Codex thread ID.
-    let target = if expects_pi(cli) {
+    if !eligible(cli) {
+        return None;
+    }
+    let target = if let Some(conversation) = tightbeam_session() {
+        WakeTarget {
+            kind: "tightbeam".into(),
+            conversation,
+            executable: PathBuf::from("tightbeam"),
+            home: None,
+            cwd: None,
+        }
+    } else if expects_pi(cli) {
         pi::send_target()?
     } else {
         if !expects_codex(cli) {
@@ -162,6 +176,12 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         return None;
     }
     Some(target)
+}
+
+fn tightbeam_session() -> Option<String> {
+    env::var("TIGHTBEAM_HARKLIGHT_SESSION")
+        .ok()
+        .filter(|session| !session.trim().is_empty())
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -386,16 +406,17 @@ fn deliver_and_confirm(
     base: &Path,
     client: AgentClient,
     connection: &Connection,
+    account: &str,
     delivery: &WakeDelivery,
 ) -> Result<bool> {
     let mut journal = journal(connection)?;
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            if !deliver(base, &connection.device_id, delivery)? {
+            if !deliver(base, connection, account, delivery)? {
                 return Ok(false);
             }
-            let Some(op_id) = journal.finish_wake(&delivery.event)? else {
+            let Some(op_id) = journal.finish_wake(&delivery.event, delivery.has_receipt())? else {
                 return Ok(true);
             };
             op_id
@@ -429,8 +450,14 @@ fn deliver_and_confirm(
     Ok(true)
 }
 
-fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<bool> {
+fn deliver(
+    base: &Path,
+    connection: &Connection,
+    account: &str,
+    delivery: &WakeDelivery,
+) -> Result<bool> {
     match delivery.target.kind.as_str() {
+        "tightbeam" => deliver_tightbeam(connection, account, delivery).map(|()| true),
         "codex" => {
             let target = &delivery.target;
             let mut start = if cfg!(target_os = "linux") {
@@ -466,9 +493,67 @@ fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<boo
             )?;
             Ok(true)
         }
-        "pi" => pi::deliver(base, connection, delivery),
+        "pi" => pi::deliver(base, &connection.device_id, delivery),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
     }
+}
+
+fn deliver_tightbeam(
+    connection: &Connection,
+    account: &str,
+    delivery: &WakeDelivery,
+) -> Result<()> {
+    let data = &delivery.update["data"];
+    let sender = data["sender"]
+        .as_str()
+        .or(delivery.sender.as_deref())
+        .ok_or("Missing Harklight sender ID")?;
+    let position = delivery.update["rev"]
+        .as_u64()
+        .ok_or("Missing Harklight feed position")?;
+    let revision = data["request_revision"]
+        .as_u64()
+        .or_else(|| data["revision"].as_u64())
+        .filter(|revision| *revision > 0);
+    let mut envelope = json!({
+        "version": 1,
+        "connectionId": connection.device_id,
+        "account": (account != account::DEFAULT).then_some(account),
+        "sessionHandle": delivery.session,
+        "opId": delivery.send_op,
+        "senderId": sender,
+        "itemId": data["item_id"],
+        "requestRevision": revision,
+        "eventId": delivery.event,
+        "feedPosition": position.to_string(),
+    });
+    if delivery.update["kind"] == "entry" {
+        envelope["entry"] = data.clone();
+    } else if data["terminal"].is_object() {
+        envelope["terminal"] = data["terminal"].clone();
+    } else {
+        envelope["terminal"] = data.clone();
+    }
+    let bytes = serde_json::to_vec(&envelope)?;
+    let mut child = Command::new(&delivery.target.executable)
+        .args([
+            "harklight-capture",
+            "--session",
+            &delivery.target.conversation,
+        ])
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let written = child
+        .stdin
+        .take()
+        .expect("piped capture stdin")
+        .write_all(&bytes);
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(format!("Tightbeam capture exited with {status}").into());
+    }
+    written?;
+    Ok(())
 }
 
 fn run_command(command: &mut Command) -> Result<()> {
@@ -580,7 +665,7 @@ fn run(base: &Path) -> Result<()> {
                 }
             }
         }
-        for listener in listeners.values() {
+        for (account, listener) in &listeners {
             if listener.stop.load(Ordering::Relaxed) {
                 continue;
             }
@@ -616,8 +701,9 @@ fn run(base: &Path) -> Result<()> {
                 let client = listener.client.clone();
                 let config = listener.config.clone();
                 let base = base.to_path_buf();
+                let account = account.clone();
                 thread::spawn(move || {
-                    let result = deliver_and_confirm(&base, client, &config, &delivery)
+                    let result = deliver_and_confirm(&base, client, &config, &account, &delivery)
                         .map_err(|error| error.to_string());
                     let _ = done.send((target, config.device_id, delivery.event, result));
                 });

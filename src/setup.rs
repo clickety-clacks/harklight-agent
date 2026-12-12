@@ -319,6 +319,12 @@ Keep using the same account for every command about the same message or
 session. A command without `--account` uses the account listed with
 `\"default\": true`. With the MCP tools, pass the account's name as the
 `account` argument.
+
+When Tightbeam supplies `TIGHTBEAM_HARKLIGHT_SESSION`, the reply service
+delivers Chat and terminal updates to the originating Tightbeam session.
+Keep the same Agent account throughout the conversation. The existing
+`read --session <handle>` and `listen --follow --session <handle>` JSON
+interfaces are available using that account.
 ";
 
 /// The skill setup installs: the vendored skill, setup's marker and how to

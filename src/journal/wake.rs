@@ -24,10 +24,20 @@ pub struct WakeTarget {
 pub struct WakeDelivery {
     pub event: String,
     pub session: String,
+    pub send_op: String,
+    pub sender: Option<String>,
     pub target: WakeTarget,
     pub update: Value,
     pub handoff: Option<Uuid>,
     pub group: bool,
+}
+
+impl WakeDelivery {
+    /// The Server accepts handoff receipts for Chat and answers.
+    pub fn has_receipt(&self) -> bool {
+        matches!(self.update["kind"].as_str(), Some("entry" | "answer"))
+            || self.update["data"]["terminal"]["state"] == "answered"
+    }
 }
 
 pub(super) fn bind_send(
@@ -96,12 +106,12 @@ impl JournalStore {
         let Some(item) = data["item_id"].as_str() else {
             return Ok(());
         };
-        let event = match update["kind"].as_str() {
+        let (event, tightbeam_only) = match update["kind"].as_str() {
             Some("entry") if data["author"] == "person" && data["kind"] == "reply" => {
                 let Some(id) = data["entry_id"].as_str() else {
                     return Ok(());
                 };
-                format!("entry:{id}")
+                (format!("entry:{id}"), false)
             }
             Some("message")
                 if data["terminal"]["state"] == "answered" && data.get("shared").is_none() =>
@@ -109,13 +119,39 @@ impl JournalStore {
                 let Some(at) = data["terminal"]["at_ms"].as_u64() else {
                     return Ok(());
                 };
-                format!("answer:{item}:{at}")
+                (format!("answer:{item}:{at}"), false)
             }
             Some("answer") if data["terminal"]["state"] == "answered" => {
                 let Some(id) = data["answer_id"].as_str() else {
                     return Ok(());
                 };
-                format!("shared-answer:{id}")
+                (format!("shared-answer:{id}"), false)
+            }
+            Some("message") if data["terminal"].is_null() && data["acknowledged"] == true => {
+                // On a personal message the Server exposes Acknowledge on the item revision.
+                let Some(revision) = data["revision"].as_u64() else {
+                    return Ok(());
+                };
+                (format!("acknowledged:{item}:{revision}"), true)
+            }
+            Some("message") => {
+                let terminal = &data["terminal"];
+                let (Some(state), Some(at)) =
+                    (terminal["state"].as_str(), terminal["at_ms"].as_u64())
+                else {
+                    return Ok(());
+                };
+                // Shared answers are delivered through their individual answer records.
+                if state == "answered" {
+                    return Ok(());
+                }
+                (format!("terminal:{item}:{state}:{at}"), true)
+            }
+            Some("acknowledged" | "seen") => {
+                let Some(id) = data["event_id"].as_str() else {
+                    return Ok(());
+                };
+                (format!("acknowledged:{id}"), true)
             }
             _ => return Ok(()),
         };
@@ -123,13 +159,18 @@ impl JournalStore {
             tx.execute(
                 "INSERT OR IGNORE INTO wake_updates (event, item, payload)
                  SELECT ?1, ?2, ?3
-                 WHERE EXISTS (SELECT 1 FROM wake_items WHERE item = ?2)
+                 WHERE EXISTS (
+                        SELECT 1 FROM wake_items i JOIN wake_routes r ON r.session = i.session
+                        WHERE i.item = ?2
+                          AND (NOT ?4 OR json_extract(r.target, '$.kind') = 'tightbeam')
+                    )
                     OR EXISTS (
                         SELECT 1 FROM operations
                         WHERE state IN ('prepared', 'unknown')
                           AND json_type(payload, '$.prepared_send.wake_target') = 'object'
+                          AND (NOT ?4 OR json_extract(payload, '$.prepared_send.wake_target.kind') = 'tightbeam')
                     )",
-                params![event, item, serde_json::to_string(update)?],
+                params![event, item, serde_json::to_string(update)?, tightbeam_only],
             )?;
             Ok(())
         })
@@ -139,13 +180,16 @@ impl JournalStore {
         self.with_read(|db| {
             let mut statement = db.prepare(
                 "SELECT u.event, i.session, r.target, u.payload, h.op_id,
-                        COALESCE(json_extract(o.payload, '$.prepared_send.request.recipients.kind') = 'group', 0)
+                        COALESCE(json_extract(o.payload, '$.prepared_send.request.recipients.kind') = 'group', 0),
+                        i.op_id, json_extract(o.payload, '$.request.sender')
                  FROM wake_updates u
                  JOIN wake_items i ON i.item = u.item
                  JOIN wake_routes r ON r.session = i.session
                  LEFT JOIN operations o ON o.op_id = i.op_id
                  LEFT JOIN wake_handoffs h ON h.event = u.event
-                 WHERE u.delivered = 0 OR h.op_id IS NOT NULL
+                 WHERE (u.delivered = 0 OR h.op_id IS NOT NULL)
+                   AND (json_extract(r.target, '$.kind') = 'tightbeam'
+                        OR (u.event NOT LIKE 'terminal:%' AND u.event NOT LIKE 'acknowledged:%'))
                  ORDER BY u.rowid",
             )?;
             let rows = statement.query_map([], |row| {
@@ -156,15 +200,24 @@ impl JournalStore {
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, bool>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })?;
             rows.map(|row| {
-                let (event, session, target, update, handoff, group) = row?;
+                let (event, session, target, update, handoff, group, send_op, sender) = row?;
+                let target: WakeTarget = serde_json::from_str(&target)?;
+                let mut update: Value = serde_json::from_str(&update)?;
+                if target.kind != "tightbeam" && update["kind"] == "entry" {
+                    update["data"] = crate::v2::with_chat_notice(update["data"].take());
+                }
                 Ok(WakeDelivery {
                     event,
                     session,
-                    target: serde_json::from_str(&target)?,
-                    update: serde_json::from_str(&update)?,
+                    send_op,
+                    sender,
+                    target,
+                    update,
                     handoff: handoff
                         .map(|id| Uuid::parse_str(&id).map_err(std::io::Error::other))
                         .transpose()?,
@@ -175,16 +228,16 @@ impl JournalStore {
         })
     }
 
-    pub fn finish_wake(&self, event: &str) -> Result<Option<Uuid>, JournalError> {
+    pub fn finish_wake(&self, event: &str, receipt: bool) -> Result<Option<Uuid>, JournalError> {
         self.with_transaction(|tx| {
-            let op_id = Uuid::new_v4();
             let changed = tx.execute(
                 "UPDATE wake_updates SET delivered = 1 WHERE event = ?1",
                 [event],
             )?;
-            if changed == 0 {
+            if changed == 0 || !receipt {
                 return Ok(None);
             }
+            let op_id = Uuid::new_v4();
             tx.execute(
                 "INSERT INTO wake_handoffs (event, op_id) VALUES (?1, ?2)",
                 params![event, op_id.to_string()],

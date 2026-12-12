@@ -112,9 +112,9 @@ pub(super) fn delivery_baseline(
                     continue;
                 }
                 if previous.is_some() || not_pending(change) {
-                    emit_value(output, settled_value(change))?;
+                    emit_value(output, settled_value(change, !client.observe))?;
                 } else {
-                    emit_change(output, change)?;
+                    emit_change(output, change, !client.observe)?;
                 }
                 emitted_turns.insert(id, change.clone());
             }
@@ -179,8 +179,8 @@ pub(super) fn not_pending(change: &Change) -> bool {
     change.owned == Some(false) || settled_turn(change)
 }
 
-pub(super) fn settled_value(change: &Change) -> Value {
-    let mut value = change_value(change);
+pub(super) fn settled_value(change: &Change, chat_notice: bool) -> Value {
+    let mut value = change_value(change, chat_notice);
     value["pending"] = false.into();
     value
 }
