@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.2.33
+
+- When the Server closes a live feed or refuses a request with a message, such
+  as why an account is paused and where to fix it, the CLI prints that message
+  as sent.
+
 ## 0.2.32
 
 - `harklight-agent setup` installs the Harklight skill for Codex, Claude Code,
