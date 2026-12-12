@@ -216,15 +216,18 @@ stream, with the same account options as the send.
 Give Antigravity its own connection too, with `setup --account antigravity`.
 
 Setup installs the Harklight skill at `~/.gemini/config/skills/harklight/SKILL.md` when
-`~/.gemini/antigravity-cli` exists. In Antigravity, ask “Ask me through Harklight
-whether to proceed, then wait for my answer.”
+`~/.gemini/antigravity-cli` exists. Antigravity gives this path precedence over a
+same-named user-global skill in `~/.agents/skills`.
+[Antigravity CLI release notes](https://antigravity.google/docs/changelog/)
+
+In Antigravity, ask “Ask me through Harklight whether to proceed, then wait for my
+answer.”
 
 **Waking on a reply: supported.** After sending, the agent runs
 `harklight-agent --account antigravity listen --next --session <session>` as a background
-`run_command` and
-ends its turn. When you reply, the command exits and Antigravity wakes the agent with your
-answer. The agent handles it and arms the command again if it still expects a reply. The
-conversation must stay open in `agy`.
+`run_command` (not a daemon task) and ends its turn. When you reply, the command exits
+and Antigravity wakes the agent with your answer. The agent handles it and arms the
+command again if it still expects a reply. The conversation must stay open in `agy`.
 
 ## Pi
 
