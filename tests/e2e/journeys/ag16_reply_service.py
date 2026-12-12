@@ -190,7 +190,8 @@ sys.exit(int(failed))
     second_sender = codex.with_env(CODEX_THREAD_ID=second_thread)
     third_sender = secondary.with_env(CODEX_THREAD_ID=third_thread)
     nested_codex = second_sender.with_env(CLAUDE_CODE_SESSION_ID=str(uuid4()), CLAUDECODE="1")
-    nested_claude = claude.with_env(CODEX_THREAD_ID=second_thread)
+    nested_claude = claude.with_env(CODEX_THREAD_ID=second_thread,
+                                   CLAUDE_CODE_SESSION_ID=str(uuid4()))
     first = j.send(first_sender, "--reply", sender=sender)
     second = j.send(nested_codex, "--account", "codex", "--reply", sender=sender)
     third = j.send(third_sender, "--reply", sender=sender)
@@ -233,9 +234,7 @@ sys.exit(int(failed))
         process = start_service(log_file)
         try:
             channel_thread = str(uuid4())
-            channel = claude.with_env(CLAUDE_CODE_SESSION_ID=channel_thread,
-                                      HARKLIGHT_CLAUDE_CHANNEL_SESSION=channel_thread)
-            routed = j.send(channel, "--reply", sender=sender)
+            channel = claude.with_env(CLAUDE_CODE_SESSION_ID=channel_thread)
             directory = Path(f"/tmp/harklight-claude-{channel_thread}")
             directory.mkdir(mode=0o700)
             try:
@@ -243,6 +242,7 @@ sys.exit(int(failed))
                     listener.bind(str(directory / "channel.sock"))
                     listener.listen()
                     listener.settimeout(20)
+                    routed = j.send(channel, "--reply", sender=sender)
 
                     def channel_update(text):
                         phone.ok("person-reply", "--item-id", routed.item, "--text", text)

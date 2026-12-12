@@ -1,4 +1,9 @@
-use std::{env, io, io::Write, os::unix::net::UnixStream, path::PathBuf};
+use std::{
+    env, fs, io,
+    io::Write,
+    os::unix::{fs::FileTypeExt, net::UnixStream},
+    path::PathBuf,
+};
 
 use harklight_agent::journal::{JournalStore, WakeDelivery, WakeTarget};
 use serde_json::json;
@@ -7,12 +12,15 @@ use uuid::Uuid;
 use super::Result;
 
 pub(super) fn send_target() -> Option<WakeTarget> {
-    let opted_in = env::var("HARKLIGHT_CLAUDE_CHANNEL_SESSION").ok()?;
     let session = env::var("CLAUDE_CODE_SESSION_ID")
         .ok()?
         .parse::<Uuid>()
         .ok()?;
-    if opted_in.parse::<Uuid>().ok()? != session {
+    if !fs::metadata(socket_path(session))
+        .ok()?
+        .file_type()
+        .is_socket()
+    {
         return None;
     }
     Some(WakeTarget {
@@ -26,8 +34,7 @@ pub(super) fn send_target() -> Option<WakeTarget> {
 
 pub(super) fn offer(journal: &JournalStore, device: &str, delivery: &WakeDelivery) -> Result<bool> {
     let session: Uuid = delivery.target.conversation.parse()?;
-    let path = format!("/tmp/harklight-claude-{session}/channel.sock");
-    let mut socket = match UnixStream::connect(path) {
+    let mut socket = match UnixStream::connect(socket_path(session)) {
         Ok(socket) => socket,
         Err(error)
             if matches!(
@@ -51,4 +58,8 @@ pub(super) fn offer(journal: &JournalStore, device: &str, delivery: &WakeDeliver
         socket.write_all(&bytes)?;
     }
     Ok(true)
+}
+
+fn socket_path(session: Uuid) -> PathBuf {
+    PathBuf::from(format!("/tmp/harklight-claude-{session}/channel.sock"))
 }
