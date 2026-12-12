@@ -59,9 +59,14 @@ fn eligible(cli: &Cli) -> bool {
 }
 
 pub(crate) fn expects_codex(cli: &Cli) -> bool {
+    let named_codex = cli.account.as_deref() == Some("codex");
+    let inside_claude = cli.account.as_deref() == Some("claude-code")
+        || env::var("CLAUDECODE").is_ok_and(|value| value == "1")
+        || (!named_codex
+            && env::var("CLAUDE_CODE_SESSION_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()));
     eligible(cli)
-        && (cli.account.as_deref() == Some("codex")
-            || env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()))
+        && !inside_claude
+        && (named_codex || env::var("CODEX_THREAD_ID").is_ok_and(|id| Uuid::parse_str(&id).is_ok()))
 }
 
 pub(crate) fn codex_program() -> Result<PathBuf> {
@@ -91,7 +96,7 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    if !eligible(cli) {
+    if !expects_codex(cli) {
         return None;
     }
     let conversation = env::var("CODEX_THREAD_ID")

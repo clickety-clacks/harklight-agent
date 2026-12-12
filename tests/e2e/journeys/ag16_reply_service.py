@@ -152,7 +152,9 @@ sys.exit(int(thread == "{broken}"))
     first = j.send(first_sender, "--reply", sender=sender)
     second = j.send(second_sender, "--reply", sender=sender)
     third = j.send(third_sender, "--reply", sender=sender)
-    unrouted = j.send(codex, "--reply", sender=sender)
+    nested_claude = codex.with_env(CODEX_THREAD_ID=second_thread,
+                                  CLAUDE_CODE_SESSION_ID=str(uuid4()), CLAUDECODE="1")
+    unrouted = j.send(nested_claude, "--reply", sender=sender)
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
@@ -206,7 +208,8 @@ sys.exit(int(thread == "{broken}"))
             wait_until(handed_answer, "an answer is confirmed after reaching the Codex queue")
             entries = phone.ok("item-get", "--item-id", unrouted.item, "--entries")["entries"]["entries"]
             entry = next(entry for entry in entries if entry.get("text") == "unrouted Chat")
-            j.equal(entry["delivery"]["delivered"], False, "unrouted Chat remains available to its owner")
+            j.equal(entry["delivery"]["delivered"], False,
+                    "Claude Code's Chat remains available to its own listener even with an inherited Codex thread")
 
             replacement = j.send(second_sender, "--reply", sender=sender, session=first.session)
             phone.ok("person-reply", "--item-id", replacement.item, "--text", "replacement Chat")
