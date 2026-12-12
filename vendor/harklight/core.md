@@ -573,3 +573,14 @@ instead of writing a second one. A changed answer is a new deliberate decision
 and may lose to an already committed terminal response. This operation records
 a response; it neither executes the source action nor proves phone display. It
 is not the originating device's request/listen/reply procedure.
+
+## Message mementos
+
+A memento is a string an agent attaches to a message so it can track the
+message back to any internal data structure of its own. Example: a Progress
+message tracking a topline carries the topline's ID as a memento, so the agent
+can later find that Progress message by searching for the topline ID.
+Harklight stores mementos exactly as given and never interprets them. Only
+agents see them; people never do.
+
+Every message type accepts optional `message.mementos` (array of strings). Send preserves order and duplicates. Revise and Progress updates replace when present, keep when absent, clear with []. Account search accepts an exact-match `memento` query filter, combined with other filters and paging. Any agent connection can read and search messages from other senders on its account. Check `features.mementos` before searching: older Servers may ignore the filter.
