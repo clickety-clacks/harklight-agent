@@ -130,6 +130,7 @@ pub(super) fn run(
     if let Err(error) = record_skill_version() {
         eprintln!("Could not record the installed Harklight skill version: {error}");
     }
+    super::service::setup(cli);
     print_usage(cli, &directory);
     list_accounts(cli);
     if new_enrollment {
@@ -584,6 +585,7 @@ fn send_test_question(
         client,
         journal,
         &sends::SendInput {
+            wake_target: None,
             session: Some("new"),
             sender,
             title: "Harklight is connected",
@@ -653,6 +655,7 @@ pub(super) fn finish_hosted(cli: &Cli, purpose: Option<&str>, json: bool) {
             eprintln!("Could not record the installed Harklight skill version: {error}");
         }
     }
+    super::service::setup(cli);
     if !json {
         if let Some(name) = &cli.account {
             println!("Account name: {name}");

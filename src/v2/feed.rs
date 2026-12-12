@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error as _,
@@ -179,6 +180,12 @@ pub enum FeedError {
 }
 
 impl FeedError {
+    pub fn is_revoked(&self) -> bool {
+        matches!(self, Self::Closed(reason) if reason == "revoked")
+            || matches!(self, Self::Api(V2Error::IdentityNotAccepted { .. }))
+            || matches!(self, Self::Api(V2Error::Http { status: 401, token: Some(token), .. }) if token == "unauthorized")
+    }
+
     pub fn is_internal_error(&self) -> bool {
         match self {
             Self::InternalClosing { .. } => true,
@@ -252,10 +259,13 @@ impl AgentClient {
     }
 
     fn delivery_request(
+        &self,
         request: reqwest::blocking::RequestBuilder,
         ack2: bool,
     ) -> reqwest::blocking::RequestBuilder {
-        if ack2 {
+        if self.observe {
+            request.header("Harklight-Ack2", "observe")
+        } else if ack2 {
             request.header("Harklight-Ack2", "true")
         } else {
             request
@@ -289,7 +299,7 @@ impl AgentClient {
             .feed_request(&self.client, url)
             .header(ACCEPT, "application/json");
         let value = self.declared(
-            self.read_json(self.continuation_request(Self::delivery_request(request, ack2))),
+            self.read_json(self.continuation_request(self.delivery_request(request, ack2))),
         )?;
         let batch: Batch = serde_json::from_value(value).map_err(|_| FeedError::InvalidChange)?;
         let mut batch = batch;
@@ -344,7 +354,7 @@ impl AgentClient {
             .header(ACCEPT, "text/event-stream")
             .header("Last-Event-ID", after.to_string());
         let response = self.declared(
-            self.send_checked(self.continuation_request(Self::delivery_request(request, ack2))),
+            self.send_checked(self.continuation_request(self.delivery_request(request, ack2))),
         )?;
         let content_type = response
             .headers()
@@ -391,7 +401,7 @@ impl AgentClient {
             (_, None) => self.feed_request(&self.client, url),
         }
         .header(ACCEPT, "application/json");
-        self.declared(self.read_json(Self::delivery_request(request, ack2)))
+        self.declared(self.read_json(self.delivery_request(request, ack2)))
     }
 }
 
@@ -507,8 +517,40 @@ pub fn run(
     session: Option<Uuid>,
     start: Start,
     mode: Mode,
+    output: impl FnMut(&Value) -> io::Result<()>,
+) -> Result<(), FeedError> {
+    run_inner(client, journal, session, start, mode, None, output)
+}
+
+/// Follow one enrolled connection without marking any reply as served.
+pub fn observe_connection(
+    mut client: AgentClient,
+    journal: &JournalStore,
+    stop: &AtomicBool,
+    output: impl FnMut(&Value) -> io::Result<()>,
+) -> Result<(), FeedError> {
+    client.observe = true;
+    run_inner(
+        &client,
+        journal,
+        None,
+        Start::Journal,
+        Mode::Follow,
+        Some(stop),
+        output,
+    )
+}
+
+fn run_inner(
+    client: &AgentClient,
+    journal: &JournalStore,
+    session: Option<Uuid>,
+    start: Start,
+    mode: Mode,
+    stop: Option<&AtomicBool>,
     mut output: impl FnMut(&Value) -> io::Result<()>,
 ) -> Result<(), FeedError> {
+    let stopped = || stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
     // The blocking transport applies this timeout to each response read.
     // Healthy feeds carry a heartbeat well within it.
     let stream_timeout = Some(Duration::from_secs(60));
@@ -524,7 +566,11 @@ pub fn run(
     } else {
         ""
     };
-    let scope = journal_scope_in(session, client.owners.as_ref(), shared_mode);
+    let scope = if client.observe {
+        "service:observation".into()
+    } else {
+        journal_scope_in(session, client.owners.as_ref(), shared_mode)
+    };
     let uses_journal = matches!(start, Start::Journal) && !matches!(mode, Mode::Focus);
     let saved = if uses_journal {
         journal.v2_feed_cursor(&scope)?
@@ -544,6 +590,7 @@ pub fn run(
     );
     let mut checkpoint = saved;
     let mut retry = FeedRetry::new(mode);
+    retry.observe = client.observe;
     let mut client = client.clone();
     let focus_only = matches!(mode, Mode::Focus);
     if uses_journal && journal.delivery_attempt(&baseline_key)?.is_some() {
@@ -562,6 +609,9 @@ pub fn run(
     let mut feed_ack2 = client.ack2;
     let mut emitted_baseline = BTreeMap::new();
     'resume: loop {
+        if stopped() {
+            return Ok(());
+        }
         if retry.reconnecting() {
             // Discard both pools so a proxy response can't pin the listener to
             // an old connection after the configured address starts working.
@@ -746,6 +796,9 @@ pub fn run(
                 }
             };
         let stream_error = loop {
+            if stopped() {
+                return Ok(());
+            }
             let event = match stream.next() {
                 Ok(Some(event)) => event,
                 Ok(None) => break None,
@@ -857,6 +910,7 @@ struct FeedRetry {
     mode: Mode,
     backoff_secs: u64,
     conditions: BTreeSet<String>,
+    observe: bool,
 }
 
 impl FeedRetry {
@@ -865,6 +919,7 @@ impl FeedRetry {
             mode,
             backoff_secs: 1,
             conditions: BTreeSet::new(),
+            observe: false,
         }
     }
 
@@ -879,6 +934,9 @@ impl FeedRetry {
     fn wait(&mut self, error: Option<FeedError>) -> Result<(), FeedError> {
         let (retry_after, error) = match error {
             Some(error) => {
+                if self.observe && error.is_revoked() {
+                    return Err(error);
+                }
                 let Some(delay) = retry_delay(&self.mode, &error) else {
                     return Err(error);
                 };

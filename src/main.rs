@@ -18,6 +18,7 @@ use harklight_agent::{
 
 mod hosted_setup;
 mod selection;
+mod service;
 mod setup;
 
 #[derive(Debug, Parser)]
@@ -48,12 +49,19 @@ struct Cli {
     /// The computer's first connection, the account named `default`.
     #[arg(skip)]
     first: selection::First,
+    #[arg(skip)]
+    embedded: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Manage the computer's Harklight reply service.
+    Service {
+        #[command(subcommand)]
+        action: service::Action,
+    },
     /// Connect this computer to Harklight or refresh an existing setup.
     ///
     /// With no arguments on a connected computer, setup shows the connection
@@ -997,11 +1005,17 @@ fn main() {
     // A program that runs this Agent with its own identity or state directory
     // (Tightbeam, for example) brings its own copy; that copy must leave the
     // person's skills and their skill-version record alone.
-    let embedded = ["identity_dir", "state_dir"]
+    cli.embedded = ["identity_dir", "state_dir"]
         .iter()
         .any(|id| matches.value_source(id).is_some());
     selection::select(&mut cli, &matches);
-    if !embedded && !matches!(cli.command, Command::Setup { .. }) {
+    if let Command::Service { action } = &cli.command {
+        if let Err(error) = service::command(&cli, action) {
+            fail(error.to_string(), 1);
+        }
+        return;
+    }
+    if !cli.embedded && !matches!(cli.command, Command::Setup { .. }) {
         setup::refresh_after_upgrade();
     }
     if let Command::Setup {
@@ -1119,7 +1133,9 @@ fn main() {
 
     match &cli.command {
         Command::Mcp => std::process::exit(run_mcp(&cli)),
-        Command::Setup { .. } => unreachable!("setup runs before other commands"),
+        Command::Setup { .. } | Command::Service { .. } => {
+            unreachable!("setup and service run before other commands")
+        }
         Command::Accounts => run_accounts(&cli),
         Command::Read(args) if args.pending => run_pending_read(&cli, args),
         Command::Read(args) => run_device_feed(&cli, Some(&args.feed), feed::Mode::Read),
@@ -1880,6 +1896,7 @@ fn run_device_write(cli: &Cli) {
                 &client,
                 &mut journal,
                 &sends::SendInput {
+                    wake_target: service::send_target(cli),
                     session: session.as_deref(),
                     sender,
                     title,

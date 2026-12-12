@@ -136,10 +136,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           mv artifacts/*.tar.gz dist/
-          for platform in macos linux; do
-            cp scripts/harklight-codex-listener.sh "dist/harklight-codex-listener-$platform.sh"
-          done
-          (cd dist && sha256sum harklight-agent-*.tar.gz harklight-codex-listener-*.sh > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum harklight-agent-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
           sum() { sha256sum "dist/harklight-agent-$VERSION-$1.tar.gz" | awk '{print $1}'; }
           export SHA_AARCH64_APPLE_DARWIN=$(sum aarch64-apple-darwin)
           export SHA_X86_64_APPLE_DARWIN=$(sum x86_64-apple-darwin)
@@ -233,7 +230,6 @@ jobs:
           prerelease: ${{ contains(needs.validate.outputs.version, '-') }}
           files: |
             dist/harklight-agent-*.tar.gz
-            dist/harklight-codex-listener-*.sh
             dist/SHA256SUMS
             dist/compatibility.json
 

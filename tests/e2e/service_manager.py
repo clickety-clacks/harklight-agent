@@ -7,7 +7,6 @@ named by E2E_SERVICE_FAIL_START exists, the next `start` fails and removes it.
 """
 import os
 import signal
-import shlex
 import subprocess
 import sys
 import time
@@ -36,20 +35,8 @@ def start():
     if pid():
         return 0
     env = {k: v for k, v in os.environ.items() if not k.startswith(("E2E_", "HARKLIGHT_"))}
-    if unit := os.environ.get("E2E_SERVICE_UNIT"):
-        with open(unit) as f:
-            for line in f:
-                if line.startswith("ExecStart=:"):
-                    argv = shlex.split(line.split("=:", 1)[1])
-                elif line.startswith("Environment="):
-                    key, value = shlex.split(line.split("=", 1)[1])[0].split("=", 1)
-                    env[key] = value
-        # Preserve the test service manager's state for self-uninstall.
-        env.update(E2E_SERVICE_DIR=folder, E2E_SERVICE_UNIT=unit)
-    else:
-        argv = [os.environ["E2E_SERVICE_LAUNCHER"]]
     with open(f"{folder}/service.log", "a") as log:
-        child = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+        child = subprocess.Popen([os.environ["E2E_SERVICE_LAUNCHER"]], env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=log, start_new_session=True, close_fds=True)
     with open(pid_file, "w") as f:
         f.write(str(child.pid))
@@ -87,19 +74,9 @@ def main():
     verb = args[0]
     if verb == "start":
         return start()
-    if verb == "restart":
-        stop()
-        return start()
     if verb == "stop":
-        if "--no-block" in args:
-            running = pid()
-            if running:
-                os.killpg(running, signal.SIGTERM)
-            return 0
         return stop()
-    if verb in ("enable", "disable", "daemon-reload"):
-        return 0
-    if verb in ("is-active", "status"):
+    if verb == "is-active":
         return 0 if pid() else 3
     if verb == "show":
         return show(args[1:])

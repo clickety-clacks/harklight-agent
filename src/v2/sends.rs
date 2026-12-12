@@ -21,6 +21,7 @@ use super::{
 };
 
 pub struct SendInput<'a> {
+    pub wake_target: Option<crate::journal::WakeTarget>,
     pub session: Option<&'a str>,
     pub sender: &'a str,
     pub title: &'a str,
@@ -165,6 +166,7 @@ pub fn send(
     }
 
     let session = match input.session {
+        None if input.wake_target.is_some() => Uuid::new_v4(),
         None => Uuid::nil(),
         Some("new") => Uuid::new_v4(),
         Some(id) => Uuid::parse_str(id)
@@ -238,6 +240,7 @@ pub fn send(
         inputs,
         request: body,
         files: manifest,
+        wake_target: input.wake_target.clone(),
     };
     let saved = journal.prepare_v2_send(&lock, session, prepared, uploads)?;
     if prepare_only {
@@ -456,6 +459,7 @@ mod tests {
             let key = Uuid::new_v4();
             let people = vec!["person-a".to_owned()];
             let input = SendInput {
+                wake_target: None,
                 session: None,
                 sender: "app:sample",
                 title: "Update",
@@ -549,6 +553,7 @@ mod tests {
         let mut journal = JournalStore::open(&root.0, "fixture", Uuid::nil()).unwrap();
         let key = Uuid::new_v4();
         let input = SendInput {
+            wake_target: None,
             session: Some("new"),
             sender: "app:sample",
             title: "Update",
@@ -572,6 +577,7 @@ mod tests {
         use crate::test_tls::FixtureResponse;
         let session = Uuid::new_v4().to_string();
         let input = SendInput {
+            wake_target: None,
             session: Some(&session),
             ..input
         };
@@ -682,6 +688,7 @@ mod tests {
             ..MessageFieldOptions::default()
         };
         let input = SendInput {
+            wake_target: None,
             session: Some("new"),
             sender: "app:sample",
             title: "Prepare",
