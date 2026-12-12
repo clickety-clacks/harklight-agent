@@ -1,14 +1,25 @@
 # Release notes
 
-## Unreleased
+## 0.2.28
 
+- Edit a Progress plan and its current step in place. Send an ordered plan
+  with `--progress-plan-json '{"steps":["Import","Verify"],"current_step":"Verify"}'`,
+  then update just the plan or current step later without resending the
+  percentage or stage. A plan-only edit keeps the reported progress, notes,
+  blocked reason and existing update deadline. Omit a plan member to leave it
+  unchanged, or set it to `null` to clear it. The MCP interface and bundled
+  Harklight skill carry the same options.
 - Name connections for you. `setup`, `setup --hosted` and `enroll start|retry`
   no longer need `--label`: the default is "<app> on <computer>" (for example
-  "Claude Code on studio-mac") when the app is Claude Code or Codex, or when a
-  launcher sets `HARKLIGHT_HARNESS`; otherwise the computer's name (its macOS computer name where there is one), or
-  "Agent". On a terminal setup asks "Name this connection [default]:"; without
-  one it uses the default and says how to rename it. An explicit `--label` still
-  wins, and a resumed Hosted setup keeps its saved label.
+  "Claude Code on Studio Mac") when the app is Claude Code, Codex or Tightbeam,
+  or when a launcher sets `HARKLIGHT_HARNESS`; otherwise the computer's name,
+  or "Agent". On a terminal, setup asks "Name this connection [default]:";
+  without one it uses the default and says how to rename it. An explicit
+  `--label` still wins, and a resumed Hosted setup keeps its saved label.
+
+Compatibility: the Harklight API pin remains `2026-12-12`. Plan edits require
+a Server that advertises `features.progress_plan`; ordinary Progress remains
+available on compatible earlier Servers.
 
 ## 0.2.27
 
