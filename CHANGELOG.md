@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.2.30
+
+- Replies reach Codex automatically. `harklight-agent setup` installs a
+  per-user Harklight reply service (a launchd agent on macOS, a systemd user
+  service on Linux). When Codex sends with `--session new`, the service queues
+  each reply and Chat for that Harklight conversation in the originating Codex
+  thread, even when Codex is closed. `harklight-agent --account codex service
+  status` checks the service and Server support, and `session end` finishes a
+  conversation. This replaces running a listener loop in another terminal.
+- The service confirms a reply on the Server only after Codex has accepted it,
+  so an outage during handoff retries the same reply without sending it to
+  Codex twice. The first command after an Agent upgrade refreshes the service
+  and installed skill.
+- Needs Harklight Server 0.2.58 or later for reply observation; on an older
+  Server, `service status` says to upgrade it. The bundled Harklight skill
+  carries the Codex guidance.
+
 ## 0.2.29
 
 - Connect an agent through web sign-in by default. `harklight-agent setup
