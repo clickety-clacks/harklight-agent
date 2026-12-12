@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.2.29
+
+- Connect an agent through web sign-in by default. `harklight-agent setup
+  --account claude-code` (or `codex`) prints a sign-in link for Harklight
+  Hosted and opens it where it can; sign in, check the connection name and
+  choose Connect. Rerun the same command to resume. `--label` stays optional
+  and `--browser link` prints the link without opening it.
+- Connect to a self-hosted or local Server the same way with
+  `--server https://<address>[:port]`, the Server's web (dashboard) address,
+  including a local network address. Setup uses the computer's HTTPS trust, or
+  `--ca-file <ca.pem>` for a Server with its own certificate authority. This
+  needs Harklight Server 0.2.58 or later; an older Server gets a message asking
+  to update it. `--hosted` still works.
+- Setup, help, errors, the README and the bundled Harklight skill no longer
+  mention agent invitations.
+
 ## 0.2.28
 
 - Edit a Progress plan and its current step in place. Send an ordered plan
