@@ -165,8 +165,13 @@ def legacy_session_end(j, agent, session):
         j.equal((result.json["kind"], result.json["session_handle"]), ("committed", session),
                 "an earlier Server's legacy success is reported unchanged")
     else:
-        j.check("replies to your messages will still reach you" in result.text,
-                "the CLI reports the Server's legacy session-end refusal")
+        j.equal((result.json["kind"], result.json["status"], result.json["reason"]),
+                ("refused", 403, "session_end_disabled"),
+                "the CLI reports the Server's 403 legacy session-end refusal")
+        message = ("Harklight no longer ends conversations. Nothing was closed: replies to your messages "
+                   "will still reach you. To withdraw a message, retract or supersede it.")
+        j.equal(result.json["message"], message, "the structured refusal carries the Server's message")
+        j.check(message in result.err, "the CLI prints the Server's refusal message")
     return result
 
 

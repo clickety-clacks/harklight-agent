@@ -277,8 +277,20 @@ sys.exit(int(failed))
                             (routed.item, answered.item),
                         ).fetchone()[0] == 2
 
+                def channel_bindings():
+                    with closing(sqlite3.connect(claude_journal)) as db:
+                        route = db.execute("SELECT target FROM wake_routes WHERE session = ?",
+                                           (routed.session,)).fetchall()
+                        items = db.execute("SELECT item, op_id FROM wake_items WHERE session = ? ORDER BY item",
+                                           (routed.session,)).fetchall()
+                    return route, items
+
                 wait_until(pending_channel, "Chat and answer are queued while the Channel is closed after restart")
+                bindings = channel_bindings()
+                j.check(len(bindings[0]) == 1 and {item for item, _ in bindings[1]} ==
+                        {routed.item, answered.item, after_end.item}, "the Channel has its original wake bindings")
                 ended = legacy_session_end(j, claude, routed.session)
+                j.equal(channel_bindings(), bindings, "legacy session end preserves the original wake bindings")
                 j.check(pending_channel(), "legacy session end preserves the queued Channel updates")
                 if ended.code != 0:
                     phone.ok("person-reply", "--item-id", after_end.item,
