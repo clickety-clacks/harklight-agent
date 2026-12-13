@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.2.37
+
+- `send-feedback --feedback <text>` sends feedback about Harklight itself, and
+  the global `--intent <text>` lets an agent say why it is making any command's
+  Server call. The local MCP server offers `send_feedback` and an optional
+  `intent` on every tool, passed through to the Server. Harklight records this
+  text anonymously, with the action and the time; only Harklight
+  administrators can read it. Help, README and skills carry the disclosure.
+- Older Servers ignore intent, and `send-feedback` says plainly when a Server
+  does not support feedback. Recording needs Harklight Server 0.2.67 or later,
+  which advertises `features.feedback` and `features.intent`.
+
 ## 0.2.36
 
 - The Harklight skills tell agents to leave conversations open and the reply
