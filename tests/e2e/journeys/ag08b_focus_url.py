@@ -10,6 +10,7 @@ from harness import DEADLINE, Failed
 
 
 URL_SHOW_VERSION = "2026-12-13"
+URL_SHOW_FLAG = "ATTENTION_SERVER_FOCUS_URL_SHOW"
 URL = "https://example.com/path?q=one%20two#details"
 
 
@@ -35,20 +36,28 @@ def run(j):
         j.check("cannot be used with" in conflict.err and args[0] in conflict.err,
                 f"the CLI rejects --url with {args[0]} before connecting")
 
-    agent, phone = j.agent(), j.device()
+    phone = j.device()
     status, me = j.device_request(phone, "GET", "/v2/me")
     j.equal(status, 200, "the device can read the Server's API versions")
     if me.get("api", {}).get("newest", "") < URL_SHOW_VERSION:
-        refused = agent.refused("show", "--url", URL)
+        refused = j.agent().refused("show", "--url", URL)
         j.equal(refused.json["kind"], "refused", "an earlier Server refuses the URL show")
         j.check("This Server does not support URL shows." in refused.err,
                 "the CLI explains the earlier Server's refusal")
         return
 
+    server = "main"
+    if j.server()["settings"].get(URL_SHOW_FLAG) != "1":
+        # The API date is available on the default-off Server. Use a separate
+        # instance so this journey also works with that package as main.
+        server = j.extra_server("url-show", "--env", f"{URL_SHOW_FLAG}=1")
+        phone = j.device(server=server)
+    agent = j.agent(server=server)
+
     old = {"Harklight-Api-Version": "2026-12-12"}
     new = {"Harklight-Api-Version": URL_SHOW_VERSION}
     focus = {"screen": "inbox", "ttl_s": 120}
-    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, old)
+    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, old, server=server)
     j.equal(status, 200, "the older client can report focus")
     viewing = [client for client in agent.ok("focus")["clients"]
                if client["device_name"] == f"e2e {phone.identity_name}"]
@@ -62,7 +71,7 @@ def run(j):
     j.equal(refused.json["message"], message, "the CLI preserves the Server's message in JSON")
     j.check(message in refused.err, "the CLI displays the Server's message")
 
-    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, new)
+    status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, new, server=server)
     j.equal(status, 200, "the updated client can report focus")
     mcp = Session(j, agent, "show-url")
     mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -72,7 +81,7 @@ def run(j):
     show = next(tool for tool in tools if tool["name"] == "show")
     j.equal(show["inputSchema"]["properties"]["url"]["type"], "string",
             "local MCP advertises the vendored URL input")
-    with closing(j.device_connection(phone)) as connection:
+    with closing(j.device_connection(phone, server=server)) as connection:
         connection.request("GET", "/v2/changes", headers={**new, "Accept": "text/event-stream"})
         with connection.getresponse() as feed:
             j.equal(feed.status, 200, "the updated client's feed is connected")
@@ -99,4 +108,4 @@ def assert_show(j, feed, receipt, device, url):
     j.check("item_id" not in event, "the URL show references no item")
 
 
-JOURNEYS = [Journey("AG-08b Focus URL shows", ["focus-priority", "mcp"], run)]
+JOURNEYS = [Journey("AG-08b Focus URL shows", ["focus-priority", "feed", "mcp"], run)]
