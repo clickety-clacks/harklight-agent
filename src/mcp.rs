@@ -69,6 +69,7 @@ pub struct CliRunner {
     exe: PathBuf,
     global: Vec<OsString>,
     first: Vec<OsString>,
+    intent: Option<String>,
 }
 
 impl CliRunner {
@@ -77,7 +78,13 @@ impl CliRunner {
             exe,
             first: global.clone(),
             global,
+            intent: None,
         }
+    }
+
+    pub fn with_intent(mut self, intent: Option<String>) -> Self {
+        self.intent = intent;
+        self
     }
 
     /// The global options that select the computer's first connection, the
@@ -104,7 +111,13 @@ impl Runner for CliRunner {
             [flag, ..] if flag == "--account" => (&[][..], args),
             _ => (self.global.as_slice(), args),
         };
-        let mut child = match Command::new(&self.exe)
+        let mut command = Command::new(&self.exe);
+        if !args.iter().any(|arg| arg == "--intent") {
+            if let Some(intent) = &self.intent {
+                command.args(["--intent", intent]);
+            }
+        }
+        let mut child = match command
             .args(global)
             .args(args)
             .stdin(Stdio::null())

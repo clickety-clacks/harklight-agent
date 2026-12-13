@@ -22,6 +22,24 @@ person sees it next to the verified connection label. Use `--session new` to
 start a conversation and keep the returned `session_handle` for later sends
 and reads in that conversation.
 
+## Feedback and intent
+
+Use `harklight-agent send-feedback --feedback "The connection help was confusing"`
+to send free-text feedback about Harklight itself. It returns an acknowledgement;
+it creates no message, digest or notification. With MCP, use `send_feedback` with
+`feedback`.
+
+Every command that calls the Server accepts optional `--intent <text>` explaining
+why you are making the call. Every MCP tool accepts optional `intent`.
+Feedback and intents are recorded anonymously: only the text, the action and the
+approximate time (rounded down to the hour), not linked to your account. They are
+kept separate from messages and from each other, and read only by the Harklight
+team / Harklight administrators. On a self-hosted Server they stay on that Server
+and are read only by its administrators.
+
+Older Servers ignore intent. If a Server does not support feedback, `send-feedback`
+says so explicitly.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

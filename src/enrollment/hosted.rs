@@ -105,6 +105,7 @@ impl HostedAttempt {
             saved
         };
         let mut builder = Client::builder()
+            .default_headers(crate::request_context::headers())
             .tls_backend_rustls()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())

@@ -182,6 +182,7 @@ impl HttpsTransport {
             ))
         })?;
         let client = Client::builder()
+            .default_headers(crate::request_context::headers())
             .tls_backend_rustls()
             .tls_certs_only([certificate])
             .dns_resolver(Arc::new(ConnectAddressResolver::new(

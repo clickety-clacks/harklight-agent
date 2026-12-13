@@ -123,6 +123,15 @@ impl AgentClient {
         self
     }
 
+    /// Feedback is sent directly: its text must never enter the local journal.
+    pub fn send_feedback(&self, feedback: &str) -> Result<Value, V2Error> {
+        self.read_json(
+            self.client
+                .post(self.url(&["agent", "feedback"])?)
+                .json(&serde_json::json!({"feedback": feedback})),
+        )
+    }
+
     pub fn capabilities(&self) -> Result<Value, V2Error> {
         let me = self.read(&["me"], &[])?;
         let shared = me["features"]["shared_messages"] == true;

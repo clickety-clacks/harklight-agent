@@ -60,6 +60,24 @@ setup installed (see [Upgrading](#upgrading-while-agents-are-running)).
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
 
+## Feedback and intent
+
+Use `harklight-agent send-feedback --feedback "The connection help was confusing"`
+to send free-text feedback about Harklight itself. It returns an acknowledgement;
+it creates no message, digest or notification. With MCP, use `send_feedback` with
+`feedback`.
+
+Every command that calls the Server accepts optional `--intent <text>` explaining
+why you are making the call. Every MCP tool accepts optional `intent`.
+Feedback and intents are recorded anonymously: only the text, the action and the
+approximate time (rounded down to the hour), not linked to your account. They are
+kept separate from messages and from each other, and read only by the Harklight
+team / Harklight administrators. On a self-hosted Server they stay on that Server
+and are read only by its administrators.
+
+Older Servers ignore intent. If a Server does not support feedback, `send-feedback`
+says so explicitly.
+
 ## More than one Harklight account
 
 One computer can connect to any number of Harklight accounts, on self-hosted Servers

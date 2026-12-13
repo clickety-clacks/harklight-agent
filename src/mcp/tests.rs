@@ -201,7 +201,10 @@ fn send_maps_every_field_to_the_cli() {
     assert_eq!(result.get("isError"), None, "{result}");
     // Inline files upload first, keyed from the send's op_id, then attach by ID.
     let upload = server.runner.argv()[0].join(" ");
-    assert!(upload.starts_with("file-upload --file "), "{upload}");
+    assert!(
+        upload.starts_with("--tool send file-upload --file "),
+        "{upload}"
+    );
     assert!(
         upload.contains("/note.txt <content:hello> --content-type text/plain --op-id "),
         "{upload}"
@@ -502,7 +505,11 @@ fn writes_map_to_their_cli_commands() {
         );
         let result = call(&server, tool, arguments);
         assert_eq!(result.get("isError"), None, "{tool}: {result}");
-        assert_eq!(server.runner.argv()[0].join(" "), expected, "{tool}");
+        assert_eq!(
+            server.runner.argv()[0].join(" "),
+            format!("--tool {tool} {expected}"),
+            "{tool}"
+        );
     }
 }
 
@@ -542,7 +549,11 @@ fn reads_pass_the_cli_result_through() {
         let server = Server::new(Fake::with(vec![ok(vec![json!({"items":[]})])]), unnamed());
         let result = call(&server, tool, arguments);
         assert_eq!(result["structuredContent"], json!({"items":[]}), "{tool}");
-        assert_eq!(server.runner.argv()[0].join(" "), expected, "{tool}");
+        assert_eq!(
+            server.runner.argv()[0].join(" "),
+            format!("--tool {tool} {expected}"),
+            "{tool}"
+        );
     }
 }
 
@@ -585,7 +596,10 @@ fn read_returns_baseline_changes_and_position() {
         .collect();
     assert_eq!(
         argv,
-        ["read --session s", "read --all-sessions --ack2 --after 5"]
+        [
+            "--tool read read --session s",
+            "--tool read read --all-sessions --ack2 --after 5"
+        ]
     );
 }
 
@@ -621,9 +635,9 @@ fn shared_read_for_all_sessions_starts_from_an_unscoped_pending_baseline() {
     assert_eq!(
         argv,
         [
-            "read --pending --prepare --all-sessions --shared",
-            "read --pending --resume tok --all-sessions --shared",
-            "read --all-sessions --shared --after 7 --continuation c1",
+            "--tool read read --pending --prepare --all-sessions --shared",
+            "--tool read read --pending --resume tok --all-sessions --shared",
+            "--tool read read --all-sessions --shared --after 7 --continuation c1",
         ]
     );
 }
@@ -665,7 +679,10 @@ fn listen_waits_with_the_timeout_and_reports_whether_it_timed_out() {
     assert_eq!(result["structuredContent"]["error"], "agent_error");
 
     let calls = server.runner.calls.lock().unwrap();
-    assert_eq!(calls[0].0.join(" "), "listen --next --session s");
+    assert_eq!(
+        calls[0].0.join(" "),
+        "--tool listen listen --next --session s"
+    );
     assert!(
         calls[0].1.unwrap() <= Duration::from_secs(30)
             && calls[0].1.unwrap() > Duration::from_secs(29)

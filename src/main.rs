@@ -29,6 +29,12 @@ mod skill;
     about = "Send and receive messages through Harklight, an attention-based UI"
 )]
 struct Cli {
+    /// Why you are making this call. Recorded anonymously (text, action and approximate time only; not linked to your account), separate from messages, and read only by the Harklight team. On a self-hosted Server it stays there for its administrators.
+    #[arg(long, global = true, allow_hyphen_values = true)]
+    intent: Option<String>,
+    /// Original MCP tool name, supplied by the local MCP adapter.
+    #[arg(long, global = true, hide = true)]
+    tool: Option<String>,
     /// Directory holding this connection's identity. Not with --account; in the environment it wins over HARKLIGHT_ACCOUNT.
     #[arg(long, global = true, env = "HARKLIGHT_IDENTITY_DIR")]
     identity_dir: Option<PathBuf>,
@@ -58,6 +64,13 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Send feedback about Harklight itself; creates no message, digest or notification.
+    /// Recorded anonymously (text, action and approximate time only; not linked to your account), separate from messages, and read only by the Harklight team. On a self-hosted Server it stays there for its administrators.
+    SendFeedback {
+        /// Free-text feedback about Harklight.
+        #[arg(long, allow_hyphen_values = true)]
+        feedback: String,
+    },
     /// Print the complete Harklight skill for a harness without enrolment or setup.
     Skill {
         /// Choose which harness's Markdown skill to print.
@@ -1043,6 +1056,17 @@ impl From<ResultStatus> for &'static str {
 fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    let mut command_names = Vec::new();
+    let mut current = &matches;
+    while let Some((name, submatches)) = current.subcommand() {
+        command_names.push(name);
+        current = submatches;
+    }
+    harklight_agent::request_context::configure(
+        cli.tool.as_deref().unwrap_or(&command_names.join(" ")),
+        cli.intent.as_deref(),
+    )
+    .unwrap_or_else(|_| fail("Invalid tool header".into(), 2));
     if let Command::Skill { harness } = cli.command {
         print!("{}", skill::text(harness, false));
         return;
@@ -1177,6 +1201,21 @@ fn main() {
     }
 
     match &cli.command {
+        Command::SendFeedback { feedback } => {
+            let client = AgentClient::new(device_identity(&cli))
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            match client.send_feedback(feedback) {
+                Ok(output) => println!("{output}"),
+                Err(
+                    V2Error::Http { status: 404, .. }
+                    | V2Error::UnexpectedClientError { status: 404, .. },
+                ) => fail(
+                    "This Server does not support feedback.".into(),
+                    commands::EXIT_REFUSED,
+                ),
+                Err(error) => fail_read("send-feedback", error, false),
+            }
+        }
         Command::Mcp => std::process::exit(run_mcp(&cli)),
         Command::Setup { .. } | Command::Service { .. } => {
             unreachable!("setup and service run before other commands")
@@ -1368,7 +1407,9 @@ fn run_mcp(cli: &Cli) -> i32 {
             .join("; ")
     });
     harklight_agent::mcp::serve(
-        harklight_agent::mcp::CliRunner::new(exe, global).with_first(first_connection_args(cli)),
+        harklight_agent::mcp::CliRunner::new(exe, global)
+            .with_first(first_connection_args(cli))
+            .with_intent(cli.intent.clone()),
         connection_name,
         accounts,
     )
