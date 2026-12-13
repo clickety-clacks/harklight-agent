@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.2.35
+
+- A Claude Code session with the Harklight Channel enabled can receive Harklight
+  responses and Chat in that session. Existing accounts continue to work after
+  upgrade, and session-scoped `read` and `listen` remain available.
+
 ## 0.2.34
 
 - Agents can attach mementos to a message: strings that link it back to the
