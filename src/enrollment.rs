@@ -249,7 +249,7 @@ pub fn start(
     resolve_before_mutation(&context.endpoint)?;
     let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
     let label = &crate::connection_name::choose(label, true);
-    initialize_identity(&context, device_port, None)?;
+    initialize_identity(&context, device_port)?;
     let pending = submit_existing(&context.identity_dir, label, &transport, &context.endpoint)?;
     write_json_private(&context.identity_dir, "pending.json", &pending)?;
     print_pending(&pending)
@@ -258,7 +258,6 @@ pub fn start(
 fn initialize_identity(
     context: &EnrollmentContext,
     device_port: u16,
-    device_url: Option<String>,
 ) -> Result<(), EnrollmentError> {
     create_identity_directory(&context.identity_dir)?;
     let server = ServerFile {
@@ -267,7 +266,7 @@ fn initialize_identity(
         port: context.endpoint.port,
         ca_sha256: context.ca_sha256.clone(),
         device_port: Some(device_port),
-        device_url,
+        device_url: None,
     };
     write_json_private(&context.identity_dir, "server.json", &server)?;
 

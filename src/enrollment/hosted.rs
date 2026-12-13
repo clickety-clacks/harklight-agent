@@ -221,7 +221,7 @@ impl HostedAttempt {
         let ca = nonempty_string(body, "ca_pem")?;
         server_tls::verify_ca_pin(ca.as_bytes(), nonempty_string(body, "ca_sha256")?)?;
         let device_url = nonempty_string(body, "device_url")?;
-        let endpoint = server_tls::device_endpoint(Some(device_url), "device_url", "/")?;
+        let endpoint = server_tls::device_endpoint(Some(device_url))?;
         let server = ServerFile {
             address: endpoint.address,
             name: endpoint.tls_name,

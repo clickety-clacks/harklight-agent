@@ -10,7 +10,7 @@ use harklight_agent::{
     config::{EnrolledIdentity, default_identity_dir, default_state_root},
     enrollment::{
         self,
-        hosted::{HOSTED_ORIGIN, HostedAttempt},
+        hosted::{HOSTED_ORIGIN, HostedAttempt, web_origin},
     },
     journal::JournalStore,
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
@@ -89,13 +89,21 @@ enum Command {
     /// and Antigravity. After an upgrade, normal commands refresh them the
     /// same way. Use `skill --harness` to export a bundled variant.
     Setup {
+        /// The Server's web address.
+        #[arg(value_name = "SERVER", hide = true)]
+        target: Option<std::ffi::OsString>,
         /// The Server's web address, such as https://harklight.example or
         /// https://192.168.1.20:8443. Without it, setup connects to Harklight
         /// Hosted. Add --ca-file when the Server uses its own certificate authority.
-        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with = "hosted")]
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with_all = ["target", "hosted"])]
         server: Option<String>,
         /// The earlier name for --server.
-        #[arg(long, value_name = "HTTPS_ORIGIN", hide = true)]
+        #[arg(
+            long,
+            value_name = "HTTPS_ORIGIN",
+            conflicts_with = "target",
+            hide = true
+        )]
         hosted: Option<String>,
         /// Open a local browser for the sign-in link, or only print the link.
         #[arg(long, value_enum)]
@@ -1079,6 +1087,7 @@ fn main() {
         setup::refresh_after_upgrade(&cli);
     }
     if let Command::Setup {
+        target,
         server,
         label,
         purpose,
@@ -1087,14 +1096,21 @@ fn main() {
         json,
     } = &cli.command
     {
-        let (label, purpose, hosted, browser, json) = (
+        let (target, label, purpose, hosted, browser, json) = (
+            target.clone(),
             label.clone(),
             purpose.clone(),
             hosted.clone().or_else(|| server.clone()),
             browser.unwrap_or(hosted_setup::Browser::Auto),
             *json,
         );
-        if let Some(origin) = hosted {
+        let origin = hosted.or_else(|| {
+            target
+                .as_ref()
+                .and_then(|target| target.to_str())
+                .and_then(web_origin)
+        });
+        if let Some(origin) = origin {
             if !selection::select_web(&mut cli, &matches) {
                 fail(selection::WEB_NEEDS_ACCOUNT.into(), 2);
             }
@@ -1108,7 +1124,7 @@ fn main() {
             );
             return;
         }
-        {
+        if target.is_none() {
             // Plain setup on an account that isn't connected yet signs in on
             // the web: it continues a saved attempt, or starts one on Hosted.
             let directory = identity_dir(&cli);

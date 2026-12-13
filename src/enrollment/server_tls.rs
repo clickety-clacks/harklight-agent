@@ -1,30 +1,17 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-pub(super) fn device_endpoint(
-    value: Option<&str>,
-    field: &str,
-    path: &str,
-) -> Result<Endpoint, EnrollmentError> {
+pub(super) fn device_endpoint(value: Option<&str>) -> Result<Endpoint, EnrollmentError> {
     let invalid = || {
-        let target = if path == "/" {
-            "an HTTPS origin"
-        } else {
-            "an HTTPS /enroll URL"
-        };
-        EnrollmentError::local(format!(
-            "the Server's {field} must be {target} with an explicit port"
-        ))
+        EnrollmentError::local(
+            "the Server's device_url must be an HTTPS origin with an explicit port",
+        )
     };
     let value = value.ok_or_else(invalid)?;
     // Url normalizes an explicit default port away. Read the port from the
     // supplied authority, then validate the full URL separately.
     let authority = value.strip_prefix("https://").ok_or_else(invalid)?;
-    let authority = if path == "/" {
-        authority.strip_suffix('/').unwrap_or(authority)
-    } else {
-        authority.strip_suffix(path).ok_or_else(invalid)?
-    };
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
     let (_, port) = authority.rsplit_once(':').ok_or_else(invalid)?;
     let port = port
         .parse::<u16>()
@@ -38,7 +25,7 @@ pub(super) fn device_endpoint(
         .ok_or_else(invalid)?;
     if authority.contains(['/', '\\', '@', '?', '#'])
         || value.chars().any(char::is_whitespace)
-        || url.path() != path
+        || url.path() != "/"
         || url.port_or_known_default() != Some(port)
     {
         return Err(invalid());
