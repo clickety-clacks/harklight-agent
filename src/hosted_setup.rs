@@ -24,9 +24,16 @@ fn emit(value: Value) {
         .unwrap_or_else(|error| fail(error.to_string(), 1));
 }
 
-fn approval(url: &str, browser: Browser, json_output: bool) {
+fn approval(url: &str, browser: Browser, new_account: bool, json_output: bool) {
     if json_output {
         emit(json!({"event":"approval_required","url":url}));
+    } else if new_account {
+        println!(
+            "Open this link to create your Harklight account. Your agent connects when signup finishes, and you land in your inbox:\n{url}\nWaiting for signup… (if interrupted, run the same setup command to continue)"
+        );
+        io::stdout()
+            .flush()
+            .unwrap_or_else(|error| fail(error.to_string(), 1));
     } else {
         println!(
             "Open this link, sign in, check the connection name and choose Connect:\n{url}\nWaiting for Connect… (if interrupted, run the same setup command to continue)"
@@ -83,6 +90,7 @@ pub(crate) fn run(
     label: Option<&str>,
     purpose: Option<&str>,
     browser: Browser,
+    new_account: bool,
     json_output: bool,
 ) {
     let directory = identity_dir(cli);
@@ -125,7 +133,11 @@ pub(crate) fn run(
     }
     if attempt.state() == "pending" {
         if let Some(url) = attempt.approval_url() {
-            approval(url, browser, json_output);
+            let mut url = reqwest::Url::parse(url).expect("validated approval URL");
+            if new_account {
+                url.query_pairs_mut().append_pair("signup", "1");
+            }
+            approval(url.as_str(), browser, new_account, json_output);
         }
     }
     loop {
