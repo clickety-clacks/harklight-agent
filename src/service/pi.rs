@@ -129,34 +129,64 @@ pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) ->
     let directory = socket_directory(base);
     let address = directory.join(&hash[..20]);
     let receiver = PathWatch::socket(address.clone());
-    let mut socket = match UnixStream::connect(&address) {
+    let socket = match UnixStream::connect(&address) {
         Ok(socket) => socket,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
+        Err(error) if receiver_unavailable(&error) => {
             return resume_if_closed(&directory, &address, receiver, delivery, &id);
         }
         Err(error) => return Err(error.into()),
     };
-    serde_json::to_writer(
-        &mut socket,
-        &serde_json::json!({
-            "id": id,
-            "session": delivery.session,
-            "update": delivery.update,
-        }),
-    )?;
-    socket.write_all(b"\n")?;
-    let mut response = String::new();
-    BufReader::new(socket).read_line(&mut response)?;
-    if response.trim_end() == id {
-        Ok(Delivery::Done)
-    } else {
-        Err("Pi closed before accepting the Harklight update.".into())
+    let mut bytes = serde_json::to_vec(&serde_json::json!({
+        "id": id,
+        "session": delivery.session,
+        "update": delivery.update,
+    }))?;
+    bytes.push(b'\n');
+    match offer(socket, &bytes, &id) {
+        Ok(()) => Ok(Delivery::Done),
+        Err(error) => {
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+            ) {
+                // A connection can close even when the extension still listens.
+                // Recheck the endpoint before deciding the receiver is unavailable.
+                let receiver = PathWatch::socket(address.clone());
+                if UnixStream::connect(&address).is_err_and(|error| receiver_unavailable(&error)) {
+                    return resume_if_closed(&directory, &address, receiver, delivery, &id);
+                }
+            }
+            Err(error.into())
+        }
     }
+}
+
+fn receiver_unavailable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    )
+}
+
+fn offer(mut socket: UnixStream, bytes: &[u8], id: &str) -> io::Result<()> {
+    socket.write_all(bytes)?;
+    let mut response = String::new();
+    if BufReader::new(socket).read_line(&mut response)? == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Pi closed before accepting the Harklight update.",
+        ));
+    }
+    if response.trim_end() != id {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Pi closed before accepting the Harklight update.",
+        ));
+    }
+    Ok(())
 }
 
 // Pi's default CLI replaces its process name with "pi". A process without
@@ -222,9 +252,17 @@ fn resume_if_closed(
     id: &str,
 ) -> Result<Delivery> {
     let target = &delivery.target;
+    let file = Path::new(&target.conversation);
     let header = format!("Harklight update {id} for session {}:", delivery.session);
-    if recorded(Path::new(&target.conversation), id, &header)? {
-        return Ok(Delivery::Done);
+    match saved_delivery(file, id, &header)? {
+        SavedDelivery::Recorded => return Ok(Delivery::Done),
+        SavedDelivery::Missing => {
+            return Ok(Delivery::Waiting(WaitFor::PiSessionFile {
+                receiver,
+                file: file.into(),
+            }));
+        }
+        SavedDelivery::Pending => {}
     }
     if let Some(process) = blocking_pi(directory, address)? {
         return Ok(Delivery::Waiting(WaitFor::Pi { receiver, process }));
@@ -243,17 +281,34 @@ fn resume_if_closed(
             .arg(format!("{header}\n{}", delivery.update))
             .stdout(Stdio::null()),
     );
-    if recorded(Path::new(&target.conversation), id, &header)? {
-        return Ok(Delivery::Done);
+    match saved_delivery(file, id, &header)? {
+        SavedDelivery::Recorded => Ok(Delivery::Done),
+        SavedDelivery::Missing => Ok(Delivery::Waiting(WaitFor::PiSessionFile {
+            receiver,
+            file: file.into(),
+        })),
+        SavedDelivery::Pending => {
+            result?;
+            Err("Pi exited before recording the Harklight update.".into())
+        }
     }
-    result?;
-    Err("Pi exited before recording the Harklight update.".into())
 }
 
-fn recorded(path: &Path, id: &str, header: &str) -> Result<bool> {
+enum SavedDelivery {
+    Recorded,
+    Pending,
+    Missing,
+}
+
+fn saved_delivery(path: &Path, id: &str, header: &str) -> io::Result<SavedDelivery> {
     // Opening the exact JSONL also prevents Pi from creating a new session
     // when the original file has disappeared.
-    for line in BufReader::new(fs::File::open(path)?).lines() {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(SavedDelivery::Missing),
+        Err(error) => return Err(error),
+    };
+    for line in BufReader::new(file).lines() {
         let Ok(entry) = serde_json::from_str::<Value>(&line?) else {
             // A concurrently appended record can have an incomplete last line.
             continue;
@@ -262,16 +317,16 @@ fn recorded(path: &Path, id: &str, header: &str) -> Result<bool> {
             && entry["customType"] == "harklight"
             && entry["details"]["id"] == id
         {
-            return Ok(true);
+            return Ok(SavedDelivery::Recorded);
         }
         let message = &entry["message"];
         if entry["type"] == "message" && message["role"] == "user" {
             let content = &message["content"];
             let text = content.as_str().or_else(|| content[0]["text"].as_str());
             if text.and_then(|text| text.lines().next()) == Some(header) {
-                return Ok(true);
+                return Ok(SavedDelivery::Recorded);
             }
         }
     }
-    Ok(false)
+    Ok(SavedDelivery::Pending)
 }

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import termios
 from threading import Event, Thread
+import time
 from uuid import uuid4
 
 from harness import json_lines, wait_until
@@ -706,17 +707,47 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat, stop_service,
                 wait_until(lambda: file.exists() and "Pi without Harklight extension" in file.read_text(),
                            "the same conversation is open without the extension")
                 checks_before = process_checks.stat().st_size if process_checks.exists() else 0
-                text = "held Pi Chat"
-                held = send_reply(item, text)
+                base = journal.parent.parent / "reply-service"
+                directory = Path("/tmp") / f"harklight-pi-{hashlib.sha256(os.fsencode(base)).hexdigest()[:24]}"
+                address = directory / hashlib.sha256(os.fsencode(file)).hexdigest()[:20]
+                address.unlink(missing_ok=True)
+                text = "Pi Chat with a disappearing extension"
+                with closing(socket.socket(socket.AF_UNIX)) as listener:
+                    listener.bind(str(address))
+                    listener.listen()
+                    listener.settimeout(8)
+                    held = send_reply(item, text)
+                    connection, _ = listener.accept()
+                    with connection, connection.makefile() as stream:
+                        offered = json.loads(stream.readline())
+                        j.equal(offered["update"]["data"]["text"], text,
+                                "the extension disconnects after receiving the intended update")
+                        address.unlink()
+                        listener.close()
                 wait_until(lambda: process_checks.exists() and process_checks.stat().st_size > checks_before,
-                           "the service checks for Pi processes before a closed-session resume")
+                           "the service checks for a blocker after the extension disappears", deadline=8)
                 j.equal(delivery_state(held), (0,), "the service keeps the reply pending while Pi is open")
                 j.check(proc.poll() is None and text not in file.read_text(),
                         "an open Pi without the extension keeps its transcript free of concurrent writes")
 
-            confirm_reply(item, "held Pi Chat", held, deadline=8)
-            j.check("held Pi Chat" in file.read_text(),
+            confirm_reply(item, text, held, deadline=8)
+            j.check(text in file.read_text(),
                     "the service resumes the exact saved conversation after the terminal exits")
+
+            backup = file.with_suffix(".pending")
+            file.rename(backup)
+            try:
+                text = "Pi Chat with a missing session file"
+                missing = send_reply(item, text)
+                wait_until(lambda: delivery_state(missing) == (0,), "the service queues Chat for the missing file")
+                # Give the worker time to observe the missing file before restoring it.
+                time.sleep(2)
+                j.check(not file.exists() and delivery_state(missing) == (0,),
+                        "a missing saved file leaves the reply pending without creating a replacement")
+            finally:
+                backup.rename(file)
+            confirm_reply(item, text, missing, deadline=8)
+            j.check(text in file.read_text(), "restoring the saved file delivers the pending Chat promptly")
 
             stop_service()
             offline = send_reply(item, "Pi Chat while closed during service restart")

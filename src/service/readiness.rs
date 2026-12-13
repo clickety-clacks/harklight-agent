@@ -74,6 +74,10 @@ pub(super) enum WaitFor {
         receiver: PathWatch,
         process: PiProcess,
     },
+    PiSessionFile {
+        receiver: PathWatch,
+        file: PathBuf,
+    },
 }
 
 impl WaitFor {
@@ -81,6 +85,7 @@ impl WaitFor {
         match self {
             Self::Channel(socket) => socket.appeared(),
             Self::Pi { receiver, process } => receiver.changed() || process.changed(),
+            Self::PiSessionFile { receiver, file } => receiver.appeared() || file.is_file(),
         }
     }
 }
