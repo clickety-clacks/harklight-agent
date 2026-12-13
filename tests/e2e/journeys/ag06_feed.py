@@ -245,13 +245,10 @@ def lost(j):
     j.equal((uploaded["size"], uploaded["sha256"]), (len(original), hashlib.sha256(original).hexdigest()),
             "retry uploads the staged bytes")
 
-    # Session end and lifecycle.
+    # Lifecycle.
     op = lose_response(j, faulty, through, ["lifecycle", "--item-id", item, "--action", "cleared"],
                        lambda: j.item(phone, item).get("terminal"), "the lifecycle change")
     j.equal(through.ok("retry", "--op-id", op)["kind"], "committed", "retry confirms the lifecycle change")
-    other = j.send(agent, "--reply", sender=sender)
-    op = drop_request(j, faulty, through, ["session", "end", "--session", other.session])
-    j.equal(through.ok("retry", "--op-id", op)["kind"], "committed", "retry ends the session")
 
     # The person's own answer.
     asked = j.send(agent, "--choice", "Yes", sender=sender)

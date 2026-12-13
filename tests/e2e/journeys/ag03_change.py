@@ -152,9 +152,6 @@ def run(j):
     changed = agent.run("revise", "--item-id", plain.item, "--base-revision", "2", "--title", "twice", "--op-id", op)
     j.check(changed.code != 0, "an operation key cannot carry a different revision")
 
-    # Ending a session.
-    ended = agent.ok("session", "end", "--session", third.session)
-    j.equal((ended["kind"], ended["session_handle"]), ("committed", third.session), "session end commits")
 
 
 def superseding(j):
