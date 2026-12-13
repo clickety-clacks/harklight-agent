@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.2.36
+
+- The Harklight skills tell agents to leave conversations open and the reply
+  service running after replies and completed tasks. The Server closes Chat
+  automatically. Use `session end` only to report that the originating agent
+  conversation is permanently gone.
+
 ## 0.2.35
 
 - A Claude Code session with the Harklight Channel enabled can receive Harklight
