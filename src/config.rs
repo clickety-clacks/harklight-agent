@@ -202,6 +202,7 @@ impl EnrolledIdentity {
         let identity = Identity::from_pem(&identity_pem)?;
         let ca = Certificate::from_pem(&self.ca_pem)?;
         Ok(Client::builder()
+            .default_headers(crate::request_context::headers())
             .tls_backend_rustls()
             .tls_certs_only([ca])
             .identity(identity)

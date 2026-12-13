@@ -1,4 +1,4 @@
-"""AG-10 One MCP session that calls all 32 tools."""
+"""AG-10 One MCP session that calls all tools."""
 import base64
 import hashlib
 import json
@@ -79,7 +79,7 @@ def run(j):
             "initialize negotiates the version")
     mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     tools = [t["name"] for t in mcp.request("tools/list")["result"]["tools"]]
-    j.equal(len(tools), 32, "tools/list offers 32 tools")
+    j.equal(len(tools), 33, "tools/list offers 33 tools")
     j.equal(mcp.request("no/such")["error"]["code"], -32601, "an unknown method is a JSON-RPC error")
 
     # The person using the same tools, as their own connection.
@@ -274,6 +274,11 @@ def run(j):
                    continuation=began["continuation"])
     j.check("shared later" in json.dumps(later["changes"]), "and the continuation reads on")
     mcp.ok("chat_close", item_id=shared["item_id"])
+
+    if capabilities.get("features", {}).get("feedback"):
+        mcp.ok("send_feedback", feedback="The tool list is clear", intent="Report on Harklight")
+    else:
+        mcp.error("send_feedback", feedback="The tool list is clear")
 
     unused = sorted(set(tools) - mcp.calls - phone.calls)
     j.equal(unused, [], "every tool was called")

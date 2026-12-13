@@ -22,6 +22,20 @@ person sees it next to the verified connection label. Use `--session new` to
 start a conversation and keep the returned `session_handle` for later sends
 and reads in that conversation.
 
+## Feedback and intent
+
+Use `harklight-agent send-feedback --feedback "The connection help was confusing"`
+to send free-text feedback about Harklight itself. It returns an acknowledgement;
+it creates no message, digest or notification. With MCP, use `send_feedback` with
+`feedback`.
+
+Every command that calls the Server accepts optional `--intent <text>` explaining
+why you are making the call. Every MCP tool accepts optional `intent`.
+If an agent you connect sends Harklight feedback, or says why it is making a request (its 'intent'), Harklight records that text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.
+
+Older Servers ignore intent. If a Server does not support feedback, `send-feedback`
+says so explicitly.
+
 After handling a reply or finishing the task, leave the Harklight conversation
 open and keep the background reply service running. Do not run `session end`
 or `service uninstall`, disconnect the account, or stop the service as cleanup.

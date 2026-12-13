@@ -525,6 +525,7 @@ fn feed(run: &Run) -> Feed {
 
 struct Call<'a, 'c> {
     context: &'a Context<'c>,
+    name: &'a str,
     args: Args<'a>,
     scratch: Scratch,
 }
@@ -542,6 +543,10 @@ impl Call<'_, '_> {
             .filter(|_| self.args.given("account"))
         {
             args.extend(["--account".into(), account.into()]);
+        }
+        args.extend(["--tool".into(), self.name.into()]);
+        if let Some(intent) = self.args.str("intent") {
+            args.extend(["--intent".into(), intent.into()]);
         }
         args.extend(argv.0.iter().cloned());
         self.context.runner.run(
@@ -571,17 +576,29 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .find(|field| !args.given(field))
+        .find(|field| {
+            if name == "send_feedback" && *field == "feedback" {
+                !args.present(field)
+            } else {
+                !args.given(field)
+            }
+        })
     {
         return Err(refuse(format!("{missing} is required"), missing));
     }
     let mut call = Call {
         context,
+        name,
         args,
         scratch: Scratch(None),
     };
     let call = &mut call;
     Ok(match name {
+        "send_feedback" => {
+            let mut argv = Argv::new(&["send-feedback"]);
+            argv.field(&call.args, "feedback", "--feedback");
+            call.read(&argv)?.into()
+        }
         "send" => send(call)?.into(),
         "progress" => {
             let a = &call.args;
