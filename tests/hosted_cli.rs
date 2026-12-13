@@ -260,7 +260,7 @@ fn events(bytes: &[u8]) -> Vec<Value> {
 
 #[test]
 fn hosted_cli_activates_only_after_private_approval_and_ignores_inherited_port() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         let mut f = Fixture::new("approved");
         f.connect_flag = connect_flag;
         let output = f.command("link").output().unwrap();
@@ -326,7 +326,7 @@ fn hosted_cli_activates_only_after_private_approval_and_ignores_inherited_port()
 
 #[test]
 fn hosted_cli_flushes_link_and_resumes_the_same_pending_key_and_intent() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         let mut f = Fixture::new("pending");
         f.connect_flag = connect_flag;
         let mut child = f
@@ -373,7 +373,7 @@ fn hosted_cli_flushes_link_and_resumes_the_same_pending_key_and_intent() {
 
 #[test]
 fn hosted_cli_terminal_states_and_wrong_approval_never_activate_an_identity() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         for outcome in ["declined", "cancelled", "expired"] {
             let mut f = Fixture::new(outcome);
             f.connect_flag = connect_flag;
@@ -416,7 +416,7 @@ fn hosted_cli_changed_intent_is_refused_without_replacing_pending_files() {
 
 #[test]
 fn hosted_cli_auto_opener_failure_keeps_the_same_flushed_usable_link() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         let mut f = Fixture::new("approved");
         f.connect_flag = connect_flag;
         f.state.lock().unwrap().first_pending = true;
@@ -529,12 +529,7 @@ fn hosted_cli_named_account_preserves_the_default_and_other_connections() {
 fn personal_browser_setup_installs_the_codex_reply_service() {
     use std::os::unix::fs::PermissionsExt;
 
-    for (connect_flag, resume) in [
-        ("--hosted", false),
-        ("--server", false),
-        ("", false),
-        ("--server", true),
-    ] {
+    for (connect_flag, resume) in [("--hosted", false), ("--server", false), ("--server", true)] {
         let f = Fixture::new(if resume { "unavailable" } else { "approved" });
         #[cfg(target_os = "linux")]
         let (data, state) = (
@@ -696,7 +691,7 @@ fn hosted_cli_human_link_finishes_at_connect_without_an_invitation_or_second_que
 
 #[test]
 fn hosted_cli_uses_approved_native_tls_material_instead_of_start_overrides() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         let mut f = Fixture::new("approved");
         f.connect_flag = connect_flag;
         let native = Fixture::new("approved");
@@ -751,7 +746,7 @@ fn hosted_cli_revoked_status_never_replays_a_cached_approved_event() {
 
 #[test]
 fn hosted_cli_saved_approval_status_errors_never_report_success_in_human_or_json() {
-    for connect_flag in ["--hosted", "--server", ""] {
+    for connect_flag in ["--hosted", "--server"] {
         for activated in [false, true] {
             for json_output in [false, true] {
                 for failure in ["not_found", "unavailable"] {

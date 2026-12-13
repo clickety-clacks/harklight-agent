@@ -65,27 +65,6 @@ pub fn names() -> Vec<String> {
     names
 }
 
-/// The name for a new account: `base`, then `base-2`, `base-3`, ..., skipping
-/// names already in use. A name whose enrollment is still waiting for approval
-/// is reused when `resumable` accepts its identity directory, so running setup
-/// again with the same invitation resumes it.
-pub fn free_name(base: &str, resumable: impl Fn(&Path) -> bool) -> Result<String, ConfigError> {
-    let root = accounts_dir()?;
-    Ok((1..)
-        .map(|n| {
-            if n == 1 {
-                base.to_owned()
-            } else {
-                format!("{base}-{n}")
-            }
-        })
-        .find(|name| {
-            let path = root.join(name).join("identity");
-            name != DEFAULT && (!path.exists() || (!is_enrolled(&path) && resumable(&path)))
-        })
-        .expect("an unused name exists"))
-}
-
 /// A word for a shell command line: the text itself when it needs no
 /// quoting, otherwise single-quoted.
 pub fn shell_word(text: &str) -> String {
@@ -103,33 +82,6 @@ pub fn shell_word(text: &str) -> String {
 fn is_hosted(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "harklight.net" || host.ends_with(".harklight.net")
-}
-
-/// The automatic name for an account on the Server at `host`: `hosted` for
-/// Harklight Hosted, otherwise the host's first label.
-pub fn automatic_name(host: &str) -> String {
-    if is_hosted(host) {
-        return "hosted".into();
-    }
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let label = if host.parse::<std::net::IpAddr>().is_ok() {
-        host.as_str()
-    } else {
-        host.split('.').next().unwrap_or_default()
-    };
-    let mut name = String::new();
-    for c in label.chars() {
-        let c = if c.is_ascii_alphanumeric() { c } else { '-' };
-        if !(c == '-' && (name.is_empty() || name.ends_with('-'))) {
-            name.push(c);
-        }
-    }
-    let name = name.trim_end_matches('-').to_owned();
-    if name.is_empty() {
-        "harklight".into()
-    } else {
-        name
-    }
 }
 
 /// The Server host a saved identity connects to.

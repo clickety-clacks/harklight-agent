@@ -43,7 +43,7 @@ has every command the journey ran and what it printed.
 
 | Journey | Covers |
 |---|---|
-| AG-01 | setup, enrolment, owner approval and decline, named accounts, capabilities |
+| AG-01 | web sign-in setup, enrolment, owner approval, named accounts, capabilities |
 | AG-01b | setup installs the right harness guides, Tightbeam exports its complete guide offline, and an upgrade (set `HARKLIGHT_E2E_PREVIOUS_AGENT`) refreshes earlier setup-owned skills including a known unmarked copy. User-owned skills stay intact, a failed refresh can retry, and an older Agent leaves a newer copy's skill in place |
 | AG-18 | anonymous feedback and intent through CLI/MCP, exact Unicode and multiline text, empty text, owner-only logs with text/action/time, no message or feed effect, older-Server behavior |
 | AG-17 | CLI and MCP mementos: exact readback, revise and Progress replace/keep/clear, search match/no match and cross-connection reads; on older Servers, clear refusals for send and search |

@@ -10,7 +10,7 @@ use harklight_agent::{
     config::{EnrolledIdentity, default_identity_dir, default_state_root},
     enrollment::{
         self,
-        hosted::{HOSTED_ORIGIN, HostedAttempt, web_origin},
+        hosted::{HOSTED_ORIGIN, HostedAttempt},
     },
     journal::JournalStore,
     v2::{AgentClient, V2Error, feed, mutations, person, sends, writes},
@@ -89,21 +89,13 @@ enum Command {
     /// and Antigravity. After an upgrade, normal commands refresh them the
     /// same way. Use `skill --harness` to export a bundled variant.
     Setup {
-        /// A Server web address, or a join link or invitation file for older Servers.
-        #[arg(value_name = "SERVER", hide = true)]
-        target: Option<std::ffi::OsString>,
         /// The Server's web address, such as https://harklight.example or
         /// https://192.168.1.20:8443. Without it, setup connects to Harklight
         /// Hosted. Add --ca-file when the Server uses its own certificate authority.
-        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with_all = ["target", "hosted"])]
+        #[arg(long, value_name = "HTTPS_ORIGIN", conflicts_with = "hosted")]
         server: Option<String>,
         /// The earlier name for --server.
-        #[arg(
-            long,
-            value_name = "HTTPS_ORIGIN",
-            conflicts_with = "target",
-            hide = true
-        )]
+        #[arg(long, value_name = "HTTPS_ORIGIN", hide = true)]
         hosted: Option<String>,
         /// Open a local browser for the sign-in link, or only print the link.
         #[arg(long, value_enum)]
@@ -893,9 +885,6 @@ enum EnrollCommand {
     Start {
         #[command(flatten)]
         manual: EnrollStartArgs,
-        /// Private file holding a join link, for older Servers.
-        #[arg(long, conflicts_with_all = ["connect", "name", "port"], hide = true)]
-        invitation: Option<PathBuf>,
     },
     Retry(EnrollStartArgs),
     Status(EnrollStatusArgs),
@@ -1090,7 +1079,6 @@ fn main() {
         setup::refresh_after_upgrade(&cli);
     }
     if let Command::Setup {
-        target,
         server,
         label,
         purpose,
@@ -1099,23 +1087,14 @@ fn main() {
         json,
     } = &cli.command
     {
-        let (target, label, purpose, hosted, browser, json) = (
-            target.clone(),
+        let (label, purpose, hosted, browser, json) = (
             label.clone(),
             purpose.clone(),
             hosted.clone().or_else(|| server.clone()),
             browser.unwrap_or(hosted_setup::Browser::Auto),
             *json,
         );
-        // A Server web address means web sign-in; any other argument is a
-        // join link or invitation file, kept for older Servers and Tightbeam.
-        let origin = hosted.or_else(|| {
-            target
-                .as_ref()
-                .and_then(|target| target.to_str())
-                .and_then(web_origin)
-        });
-        if let Some(origin) = origin {
+        if let Some(origin) = hosted {
             if !selection::select_web(&mut cli, &matches) {
                 fail(selection::WEB_NEEDS_ACCOUNT.into(), 2);
             }
@@ -1129,7 +1108,7 @@ fn main() {
             );
             return;
         }
-        if target.is_none() {
+        {
             // Plain setup on an account that isn't connected yet signs in on
             // the web: it continues a saved attempt, or starts one on Hosted.
             let directory = identity_dir(&cli);
@@ -1150,28 +1129,12 @@ fn main() {
                 return;
             }
         }
-        setup::run(
-            &mut cli,
-            target.as_deref(),
-            label.as_deref(),
-            purpose.as_deref(),
-        );
+        setup::run(&mut cli, purpose.as_deref());
         return;
     }
     if let Command::Enroll { action } = &cli.command {
         let result = match action {
-            EnrollCommand::Start {
-                manual,
-                invitation: Some(path),
-            } => enrollment::start_invitation(
-                cli.identity_dir.as_deref(),
-                path,
-                manual.label.as_deref(),
-            ),
-            EnrollCommand::Start {
-                manual: args,
-                invitation: None,
-            } => enrollment::start(
+            EnrollCommand::Start { manual: args } => enrollment::start(
                 cli.identity_dir.as_deref(),
                 cli.ca_file.as_deref(),
                 args.endpoint.connect.as_deref(),
