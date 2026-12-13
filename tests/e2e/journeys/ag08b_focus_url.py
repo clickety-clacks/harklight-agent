@@ -54,9 +54,12 @@ def run(j):
     j.equal(len(viewing), 1, "the agent sees the focused device")
     device = viewing[0]
     refused = agent.exits(5, "show", "--url", URL, "--device-id", device["device_id"])
-    j.equal(refused.json["error"], "unsupported", "the Server refuses an older receiving client")
-    j.check(refused.json["message"] in refused.err,
-            "the CLI displays the Server's message about the receiving app")
+    j.equal((refused.json["error"], refused.json["reason"], refused.json["field"]),
+            ("unsupported", "url_show_unsupported", "target"),
+            "the CLI preserves the Server's refusal for an older receiving client")
+    message = "The selected device cannot show URLs. Update Harklight on that device."
+    j.equal(refused.json["message"], message, "the CLI preserves the Server's message in JSON")
+    j.check(message in refused.err, "the CLI displays the Server's message")
 
     status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, new)
     j.equal(status, 200, "the updated client can report focus")
