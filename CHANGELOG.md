@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.2.39
+
+- Agents connect only through web sign-in: plain `setup` for Hosted and
+  `setup --server <url>` (or a bare web address) for a self-hosted Server.
+  Invitation-based agent setup is removed: `setup '<invitation link>'`,
+  invitation files and `enroll start --invitation`, with their help and skill
+  text. Phone and iPad joining and Hosted account invitations are unchanged.
+
 ## 0.2.38
 
 - Replies stay queued while a Claude Code Channel or Pi destination is
