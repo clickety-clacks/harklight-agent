@@ -79,7 +79,8 @@ def run(j):
             "initialize negotiates the version")
     mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     tools = [t["name"] for t in mcp.request("tools/list")["result"]["tools"]]
-    j.equal(len(tools), 33, "tools/list offers 33 tools")
+    j.equal(len(tools), 32, "tools/list offers 32 tools")
+    j.check("session_end" not in tools, "tools/list omits the legacy session end command")
     j.equal(mcp.request("no/such")["error"]["code"], -32601, "an unknown method is a JSON-RPC error")
 
     # The person using the same tools, as their own connection.
@@ -248,7 +249,6 @@ def run(j):
     mcp.error("retract", item_id=form["item_id"])
     cleared = send(title=j.unique("Clear"), reply=True, type="request", session="new")
     mcp.ok("lifecycle", item_id=cleared["item_id"], action="cleared")
-    mcp.ok("session_end", session=cleared["session"])
 
     # An operation key repeats its result, and refuses other arguments.
     key = str(uuid.uuid4())

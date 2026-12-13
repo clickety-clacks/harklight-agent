@@ -11,7 +11,11 @@ use serde_json::Value;
 use sha2::Digest;
 use uuid::Uuid;
 
-use super::{Result, find_program, run_command};
+use super::{
+    Delivery, Result, find_program,
+    readiness::{PathWatch, PiProcess, WaitFor},
+    run_command,
+};
 
 const EXTENSION: &str = "harklight-replies.js";
 const SOURCE: &str = include_str!("../../vendor/pi/harklight.js");
@@ -117,13 +121,14 @@ pub(super) fn uninstall(base: &Path) -> Result<()> {
     }
 }
 
-pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<bool> {
+pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) -> Result<Delivery> {
     let id = format!("{connection}/{}", delivery.event);
     let hash = hex::encode(sha2::Sha256::digest(
         delivery.target.conversation.as_bytes(),
     ));
     let directory = socket_directory(base);
     let address = directory.join(&hash[..20]);
+    let receiver = PathWatch::socket(address.clone());
     let mut socket = match UnixStream::connect(&address) {
         Ok(socket) => socket,
         Err(error)
@@ -132,7 +137,7 @@ pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) ->
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return resume_if_closed(&directory, &address, delivery, &id);
+            return resume_if_closed(&directory, &address, receiver, delivery, &id);
         }
         Err(error) => return Err(error.into()),
     };
@@ -148,7 +153,7 @@ pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) ->
     let mut response = String::new();
     BufReader::new(socket).read_line(&mut response)?;
     if response.trim_end() == id {
-        Ok(true)
+        Ok(Delivery::Done)
     } else {
         Err("Pi closed before accepting the Harklight update.".into())
     }
@@ -157,7 +162,7 @@ pub(super) fn deliver(base: &Path, connection: &str, delivery: &WakeDelivery) ->
 // Pi's default CLI replaces its process name with "pi". A process without
 // a live extension registration could own any saved file, so do not resume
 // a conversation until every running Pi is accounted for.
-fn may_be_open(directory: &Path, address: &Path) -> Result<bool> {
+fn blocking_pi(directory: &Path, address: &Path) -> Result<Option<PiProcess>> {
     let snapshot = Command::new("ps")
         .args([
             "-x", "-o", "pid=", "-o", "stat=", "-o", "comm=", "-o", "args=",
@@ -185,31 +190,44 @@ fn may_be_open(directory: &Path, address: &Path) -> Result<bool> {
         {
             continue;
         }
-        let Ok(socket) = fs::read_to_string(directory.join(format!("{pid}.session"))) else {
-            return Ok(true);
-        };
-        let socket = directory.join(socket);
-        if socket == address || !fs::metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
-        {
-            return Ok(true);
+        let registration = directory.join(format!("{pid}.session"));
+        let registration_watch = PathWatch::file(registration.clone());
+        let socket = fs::read_to_string(registration)
+            .ok()
+            .map(|name| directory.join(name));
+        let socket_watch = socket.clone().map(PathWatch::socket);
+        if socket.as_deref().is_none_or(|socket| {
+            socket == address
+                || !fs::metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
+        }) {
+            let pid = pid.parse::<libc::pid_t>()?;
+            if pid <= 0 {
+                return Err("Could not read the Pi process ID.".into());
+            }
+            return Ok(Some(PiProcess {
+                pid,
+                registration: registration_watch,
+                socket: socket_watch,
+            }));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn resume_if_closed(
     directory: &Path,
     address: &Path,
+    receiver: PathWatch,
     delivery: &WakeDelivery,
     id: &str,
-) -> Result<bool> {
+) -> Result<Delivery> {
     let target = &delivery.target;
     let header = format!("Harklight update {id} for session {}:", delivery.session);
     if recorded(Path::new(&target.conversation), id, &header)? {
-        return Ok(true);
+        return Ok(Delivery::Done);
     }
-    if may_be_open(directory, address)? {
-        return Ok(false);
+    if let Some(process) = blocking_pi(directory, address)? {
+        return Ok(Delivery::Waiting(WaitFor::Pi { receiver, process }));
     }
 
     let mut command = Command::new(&target.executable);
@@ -226,7 +244,7 @@ fn resume_if_closed(
             .stdout(Stdio::null()),
     );
     if recorded(Path::new(&target.conversation), id, &header)? {
-        return Ok(true);
+        return Ok(Delivery::Done);
     }
     result?;
     Err("Pi exited before recording the Harklight update.".into())

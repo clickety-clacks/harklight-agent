@@ -4,6 +4,7 @@ mod pi;
 pub(crate) use pi::available_profile as pi_profile;
 
 mod platform;
+mod readiness;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -33,9 +34,15 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{Cli, identity_dir};
+use readiness::WaitFor;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const RETRY_DELAY: Duration = Duration::from_secs(15);
+
+enum Delivery {
+    Done,
+    Waiting(WaitFor),
+}
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Action {
@@ -411,7 +418,7 @@ fn deliver_and_confirm(
     connection: &Connection,
     account: &str,
     delivery: &WakeDelivery,
-) -> Result<bool> {
+) -> Result<Delivery> {
     let mut journal = journal(connection)?;
     if delivery.target.kind == "claude-channel" {
         return claude_channel::offer(&journal, &connection.device_id, delivery);
@@ -419,11 +426,11 @@ fn deliver_and_confirm(
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            if !deliver(base, connection, account, delivery)? {
-                return Ok(false);
+            if let Delivery::Waiting(wait) = deliver(base, connection, account, delivery)? {
+                return Ok(Delivery::Waiting(wait));
             }
             let Some(op_id) = journal.finish_wake(&delivery.event, delivery.has_receipt())? else {
-                return Ok(true);
+                return Ok(Delivery::Done);
             };
             op_id
         }
@@ -453,7 +460,7 @@ fn deliver_and_confirm(
         },
     )?;
     journal.finish_handoff(&delivery.event)?;
-    Ok(true)
+    Ok(Delivery::Done)
 }
 
 fn deliver(
@@ -461,9 +468,9 @@ fn deliver(
     connection: &Connection,
     account: &str,
     delivery: &WakeDelivery,
-) -> Result<bool> {
+) -> Result<Delivery> {
     match delivery.target.kind.as_str() {
-        "tightbeam" => deliver_tightbeam(connection, account, delivery).map(|()| true),
+        "tightbeam" => deliver_tightbeam(connection, account, delivery).map(|()| Delivery::Done),
         "codex" => {
             let target = &delivery.target;
             let mut start = if cfg!(target_os = "linux") {
@@ -497,7 +504,7 @@ fn deliver(
                         delivery.session, delivery.update
                     )),
             )?;
-            Ok(true)
+            Ok(Delivery::Done)
         }
         "pi" => pi::deliver(base, &connection.device_id, delivery),
         kind => Err(format!("Unknown Harklight wake target {kind}").into()),
@@ -572,12 +579,21 @@ fn run_command(command: &mut Command) -> Result<()> {
 }
 
 type Conversation = (String, PathBuf, Option<PathBuf>, String);
-type DeliveryResult = (
-    Conversation,
-    String,
-    String,
-    std::result::Result<bool, String>,
-);
+
+struct DeliveryResult {
+    target: Conversation,
+    device: String,
+    event: String,
+    session: String,
+    activity: i64,
+    result: std::result::Result<Delivery, String>,
+}
+
+struct Waiting {
+    target: Conversation,
+    activity: i64,
+    signal: WaitFor,
+}
 
 fn run(base: &Path) -> Result<()> {
     let lock = fs::File::options()
@@ -596,6 +612,7 @@ fn run(base: &Path) -> Result<()> {
     let mut refused = HashMap::new();
     let mut working = HashSet::new();
     let mut retry_after = HashMap::new();
+    let mut waiting = HashMap::<(String, String), Waiting>::new();
     let (done, outcomes) = mpsc::channel::<DeliveryResult>();
     loop {
         let now = Instant::now();
@@ -658,19 +675,30 @@ fn run(base: &Path) -> Result<()> {
                 }
             }
         }
-        while let Ok((target, device, event, result)) = outcomes.try_recv() {
-            working.remove(&target);
-            match result {
-                Ok(true) => {}
-                Ok(false) => {
-                    retry_after.insert((device, event), now + RETRY_DELAY);
+        while let Ok(delivery) = outcomes.try_recv() {
+            working.remove(&delivery.target);
+            match delivery.result {
+                Ok(Delivery::Done) => {}
+                Ok(Delivery::Waiting(signal)) => {
+                    waiting.insert(
+                        (delivery.device, delivery.session),
+                        Waiting {
+                            target: delivery.target,
+                            activity: delivery.activity,
+                            signal,
+                        },
+                    );
                 }
                 Err(error) => {
-                    eprintln!("Could not deliver Harklight update {event}: {error}");
-                    retry_after.insert((device, event), now + RETRY_DELAY);
+                    eprintln!(
+                        "Could not deliver Harklight update {}: {error}",
+                        delivery.event
+                    );
+                    retry_after.insert((delivery.device, delivery.event), now + RETRY_DELAY);
                 }
             }
         }
+        let mut pending_sessions = HashSet::new();
         for (account, listener) in &listeners {
             if listener.stop.load(Ordering::Relaxed) {
                 continue;
@@ -698,6 +726,17 @@ fn run(base: &Path) -> Result<()> {
                     home,
                     route.conversation.clone(),
                 );
+                let session = (device.clone(), delivery.session.clone());
+                if let Some(wait) = waiting.get(&session) {
+                    if wait.target == target
+                        && wait.activity == delivery.activity
+                        && !wait.signal.changed()
+                    {
+                        pending_sessions.insert(session);
+                        continue;
+                    }
+                    waiting.remove(&session);
+                }
                 if retry_after.contains_key(&(device.clone(), delivery.event.clone()))
                     || !working.insert(target.clone())
                 {
@@ -711,10 +750,18 @@ fn run(base: &Path) -> Result<()> {
                 thread::spawn(move || {
                     let result = deliver_and_confirm(&base, client, &config, &account, &delivery)
                         .map_err(|error| error.to_string());
-                    let _ = done.send((target, config.device_id, delivery.event, result));
+                    let _ = done.send(DeliveryResult {
+                        target,
+                        device: config.device_id,
+                        event: delivery.event,
+                        session: delivery.session,
+                        activity: delivery.activity,
+                        result,
+                    });
                 });
             }
         }
+        waiting.retain(|session, _| pending_sessions.contains(session));
         thread::sleep(Duration::from_secs(1));
     }
 }

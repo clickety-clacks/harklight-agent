@@ -9,7 +9,10 @@ use harklight_agent::journal::{JournalStore, WakeDelivery, WakeTarget};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::Result;
+use super::{
+    Delivery, Result,
+    readiness::{PathWatch, WaitFor},
+};
 
 pub(super) fn send_target() -> Option<WakeTarget> {
     let session = env::var("CLAUDE_CODE_SESSION_ID")
@@ -32,9 +35,15 @@ pub(super) fn send_target() -> Option<WakeTarget> {
     })
 }
 
-pub(super) fn offer(journal: &JournalStore, device: &str, delivery: &WakeDelivery) -> Result<bool> {
+pub(super) fn offer(
+    journal: &JournalStore,
+    device: &str,
+    delivery: &WakeDelivery,
+) -> Result<Delivery> {
     let session: Uuid = delivery.target.conversation.parse()?;
-    let mut socket = match UnixStream::connect(socket_path(session)) {
+    let address = socket_path(session);
+    let watch = PathWatch::socket(address.clone());
+    let mut socket = match UnixStream::connect(address) {
         Ok(socket) => socket,
         Err(error)
             if matches!(
@@ -42,7 +51,7 @@ pub(super) fn offer(journal: &JournalStore, device: &str, delivery: &WakeDeliver
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return Ok(false);
+            return Ok(Delivery::Waiting(WaitFor::Channel(watch)));
         }
         Err(error) => return Err(error.into()),
     };
@@ -57,7 +66,7 @@ pub(super) fn offer(journal: &JournalStore, device: &str, delivery: &WakeDeliver
     if journal.record_channel_offer(&delivery.event)? {
         socket.write_all(&bytes)?;
     }
-    Ok(true)
+    Ok(Delivery::Done)
 }
 
 fn socket_path(session: Uuid) -> PathBuf {

@@ -159,19 +159,31 @@ def correlated(j, agent, phone):
     j.equal((late["status"], late["stage_outcome"]), ("superseded", "handed"), "and cannot be taken back")
 
 
+def legacy_session_end(j, agent, session):
+    result = agent.run("session", "end", "--session", session)
+    if result.code == 0:
+        j.equal((result.json["kind"], result.json["session_handle"]), ("committed", session),
+                "an earlier Server's legacy success is reported unchanged")
+    else:
+        j.check("replies to your messages will still reach you" in result.text,
+                "the CLI reports the Server's legacy session-end refusal")
+
+
 def ending(j, agent, phone):
-    """Ending a session says the sender is gone and writes nothing into conversations."""
+    """The legacy session-end command leaves the request and history intact."""
+    help_text = agent.run("--help").out
+    j.check(not any(line.split()[:1] == ["session"] for line in help_text.splitlines()),
+            "top-level help omits the legacy session command")
     sent = j.send(agent, "--reply")
     kept = j.send(agent, "--reply")
     status, _ = j.device_request(j.agent("other"), "POST", f"/v2/agent/sessions/{sent.session}/end", {})
     j.equal(status, 404, "another connection cannot end the session")
     for _ in range(2):
-        j.equal(agent.ok("session", "end", "--session", sent.session)["kind"], "committed", "the session ends")
+        legacy_session_end(j, agent, sent.session)
     for item in (sent.item, kept.item):
         j.equal(agent.ok("message-entries", "--item-id", item)["entries"], [], "ending adds no history")
     got = agent.ok("message-get", "--item-id", sent.item)["message"]
-    j.equal((got["availability"]["state"], got.get("terminal")), ("gone", None),
-            "the sender is gone and the message stays open")
+    j.equal(got.get("terminal"), None, "the message stays open")
     j.equal(agent.ok("reply", "--item-id", sent.item, "--body", "after the end")["kind"], "committed",
             "and still takes a reply")
 

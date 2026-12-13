@@ -69,7 +69,10 @@ pub fn tool_list() -> &'static [Value] {
         definitions["tools"]
             .as_array()
             .expect("vendored MCP tool definitions list tools")
-            .clone()
+            .iter()
+            .filter(|tool| tool["name"] != "session_end")
+            .cloned()
+            .collect()
     })
 }
 
@@ -671,12 +674,6 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
             argv.field(a, "item_id", "--item-id")
                 .field(a, "status", "--status")
                 .op_id(a);
-            call.write(&argv)?.into()
-        }
-        "session_end" => {
-            let a = &call.args;
-            let mut argv = Argv::new(&["session", "end"]);
-            argv.field(a, "session", "--session").op_id(a);
             call.write(&argv)?.into()
         }
         "receipt" => {

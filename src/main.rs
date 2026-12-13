@@ -837,6 +837,7 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
+    #[command(hide = true)]
     Session {
         #[command(subcommand)]
         action: SessionCommand,
@@ -1009,6 +1010,7 @@ struct ListenArgs {
 
 #[derive(Debug, Subcommand)]
 enum SessionCommand {
+    #[command(hide = true)]
     End {
         #[arg(long)]
         session: Uuid,
@@ -1471,6 +1473,12 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
 
     let identity = device_identity(cli);
     let journal = device_journal(cli, &identity.device_id);
+    if !cli.embedded
+        && let Some(session) = args.and_then(|args| args.session)
+        && let Err(error) = journal.note_wake_activity(session)
+    {
+        eprintln!("Could not notify the Harklight reply service of session activity: {error}");
+    }
     let client = AgentClient::new(identity)
         .unwrap_or_else(|error| fail(error.to_string(), 1))
         .with_ack2(args.is_some_and(|args| args.ack2))

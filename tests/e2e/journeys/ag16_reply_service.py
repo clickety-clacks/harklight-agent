@@ -22,6 +22,7 @@ from harness import json_lines, wait_until
 from proxy import DROP_REQUESTS, PASS
 
 from . import DoesNotApply, Journey
+from .ag05_chat import legacy_session_end
 from .ag06_feed import lose_response
 from .ag09_shared_groups import make_group, start, theirs
 from .ag12_owners import device_id
@@ -138,6 +139,10 @@ sys.exit(int(failed))
         return subprocess.Popen([agent.binary, "service", "run"], env=agent.environ(),
                                 stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file)
 
+    def journal_for(connection):
+        identity_scope = hashlib.sha256(device_id(connection).encode()).hexdigest()
+        return base.parent / identity_scope / "journal.sqlite3"
+
     codex = enroll_as("codex", main)
     failed_setup = codex.with_env(FAIL_HARKLIGHT_SERVICE="1").run("setup")
     j.check("Automatic replies are unavailable." in failed_setup.err
@@ -238,31 +243,61 @@ sys.exit(int(failed))
             directory = Path(f"/tmp/harklight-claude-{channel_thread}")
             directory.mkdir(mode=0o700)
             try:
-                with socket.socket(socket.AF_UNIX) as listener:
-                    listener.bind(str(directory / "channel.sock"))
-                    listener.listen()
-                    listener.settimeout(20)
-                    routed = j.send(channel, "--reply", sender=sender)
+                address = directory / "channel.sock"
 
-                    def channel_update(text):
-                        phone.ok("person-reply", "--item-id", routed.item, "--text", text)
+                @contextmanager
+                def channel_receiver():
+                    try:
+                        with socket.socket(socket.AF_UNIX) as listener:
+                            listener.bind(str(address))
+                            listener.listen()
+                            listener.settimeout(8)
+                            yield listener
+                    finally:
+                        address.unlink(missing_ok=True)
+
+                with channel_receiver():
+                    routed = j.send(channel, "--reply", sender=sender)
+                    answered = j.send(channel, "--reply", sender=sender, session=routed.session)
+
+                process.terminate()
+                process.wait(timeout=10)
+                phone.ok("person-reply", "--item-id", routed.item, "--text", "Claude Channel closed Chat")
+                phone.ok("answer", "--item-id", answered.item, "--request-revision", "1",
+                         "--comment", "Claude Channel closed answer")
+                process = start_service(log_file)
+                claude_journal = journal_for(claude_identity)
+
+                def pending_channel():
+                    with closing(sqlite3.connect(claude_journal)) as db:
+                        return db.execute(
+                            "SELECT COUNT(*) FROM wake_updates WHERE item IN (?, ?)",
+                            (routed.item, answered.item),
+                        ).fetchone()[0] == 2
+
+                wait_until(pending_channel, "Chat and answer are queued while the Channel is closed after restart")
+                legacy_session_end(j, claude, routed.session)
+                j.check(pending_channel(), "legacy session end preserves the queued Channel updates")
+
+                with channel_receiver() as listener:
+                    updates = {}
+                    for _ in range(2):
                         connection, _ = listener.accept()
                         with connection, connection.makefile() as stream:
                             envelope = json.loads(stream.readline())
                         j.equal(envelope["session"], routed.session, "Channel carries the original Harklight handle")
-                        j.equal(envelope["update"]["data"]["text"], text, "Channel receives the expected reply")
                         j.check(envelope["id"].startswith(f"{device_id(claude_identity)}/"),
                                 "Channel event identity is scoped to the connection")
+                        updates[envelope["update"]["data"]["item_id"]] = envelope["update"]
 
-                    channel_update("Claude Channel first reply")
-                    process.terminate()
-                    process.wait(timeout=10)
-                    process = start_service(log_file)
-                    channel_update("Claude Channel follow-up")
-                    entries = phone.ok("item-get", "--item-id", routed.item, "--entries")["entries"]["entries"]
-                    reply = next(entry for entry in entries if entry.get("text") == "Claude Channel first reply")
-                    j.equal(reply["delivery"]["delivered"], False,
-                            "a Channel offer does not mark the reply as picked up")
+                j.equal(updates[routed.item]["data"]["text"], "Claude Channel closed Chat",
+                        "returning Channel receives Chat from while it was closed")
+                j.check("Claude Channel closed answer" in json.dumps(updates[answered.item]),
+                        "returning Channel receives the answer from while it was closed")
+                entries = phone.ok("item-get", "--item-id", routed.item, "--entries")["entries"]["entries"]
+                reply = next(entry for entry in entries if entry.get("text") == "Claude Channel closed Chat")
+                j.equal(reply["delivery"]["delivered"], False,
+                        "a Channel offer does not mark the reply as picked up")
             finally:
                 shutil.rmtree(directory)
             phone.ok("answer", "--item-id", first.item, "--request-revision", "1", "--comment", "first answer")
@@ -300,12 +335,21 @@ sys.exit(int(failed))
             finally:
                 waiter.stop()
 
-            identity_scope = hashlib.sha256(device_id(main).encode()).hexdigest()
-            journal = home / ".local/state/harklight-agent" / identity_scope / "journal.sqlite3"
+            journal = journal_for(main)
             if pi:
                 pi_scope = hashlib.sha256(device_id(other).encode()).hexdigest()
                 pi_journal = base.parent / pi_scope / "journal.sqlite3"
-                exercise_pi(j, third_sender, phone, pi, sender, pi_journal, handed_chat)
+
+                def stop_service():
+                    process.terminate()
+                    process.wait(timeout=10)
+
+                def resume_service():
+                    nonlocal process
+                    process = start_service(log_file)
+
+                exercise_pi(j, third_sender, phone, pi, sender, pi_journal, handed_chat,
+                            stop_service, resume_service)
 
             phone.ok("person-reply", "--item-id", routed_chat.item, "--text", "Tightbeam Chat")
             rejected = capture(routed_chat, False)
@@ -403,13 +447,17 @@ sys.exit(int(failed))
             replacement = j.send(second_sender, "--reply", sender=sender, session=first.session)
             phone.ok("person-reply", "--item-id", replacement.item, "--text", "replacement Chat")
             delivered(second_thread, first.session, "replacement Chat")
-            codex.ok("session", "end", "--session", first.session)
+            legacy_session_end(j, codex, first.session)
 
+            offline_request = j.send(second_sender, "--reply", sender=sender)
             process.terminate()
             process.wait(timeout=10)
             phone.ok("person-reply", "--item-id", second.item, "--text", "offline Chat")
+            phone.ok("answer", "--item-id", offline_request.item, "--request-revision", "1",
+                     "--comment", "offline answer")
             process = start_service(log_file)
             delivered(second_thread, second.session, "offline Chat")
+            delivered(second_thread, offline_request.session, "offline answer")
 
             j.fixture("owner", "revoke-device", "--device", device_id(main))
             wait_until(lambda: not (base / "connections/codex").exists(), "revoked connection leaves the service")
@@ -508,7 +556,7 @@ sys.exit(int(failed))
                 j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
 
 
-def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
+def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat, stop_service, resume_service):
     """A real Pi session uses a fixture model to issue a built-in shell call."""
     home = Path(j.home)
     profile = home / ".pi/agent"
@@ -535,9 +583,9 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
         with closing(sqlite3.connect(journal)) as db:
             return db.execute("SELECT delivered FROM wake_updates WHERE event = ?", (event,)).fetchone()
 
-    def confirm_reply(item, text, event):
+    def confirm_reply(item, text, event, deadline=60):
         wait_until(lambda: delivery_state(event) == (1,),
-                   f"{text} is durably handed off by the reply service")
+                   f"{text} is durably handed off by the reply service", deadline=deadline)
         handed_chat(phone, item, text)
 
     paused_model = Event()
@@ -659,9 +707,19 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat):
                 j.check(proc.poll() is None and text not in file.read_text(),
                         "an open Pi without the extension keeps its transcript free of concurrent writes")
 
-            confirm_reply(item, "held Pi Chat", held)
+            confirm_reply(item, "held Pi Chat", held, deadline=8)
             j.check("held Pi Chat" in file.read_text(),
                     "the service resumes the exact saved conversation after the terminal exits")
+
+            stop_service()
+            offline = send_reply(item, "Pi Chat while closed during service restart")
+            phone.ok("answer", "--item-id", item, "--request-revision", "1",
+                     "--comment", "Pi answer while closed during service restart")
+            resume_service()
+            confirm_reply(item, "Pi Chat while closed during service restart", offline)
+            wait_until(lambda: "Pi answer while closed during service restart" in file.read_text(),
+                       "the answer reaches the same saved Pi file after restart")
+            j.check(True, "the service resumes the saved Pi conversation for the retained answer")
         finally:
             model.shutdown()
             thread.join()
