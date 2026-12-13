@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.2.38
+
+- Replies stay queued while a Claude Code Channel or Pi destination is
+  unavailable, and delivery resumes when the conversation comes back (its
+  socket, process, saved session or activity returns). Codex and Pi
+  resume-on-reply keep working as before.
+- Session end is no longer shown in help, the bundled skills or the local MCP
+  tools. The command still runs for older scripts.
+- The bundled skill core and MCP tool catalogue match Harklight Server 0.2.69.
+
 ## 0.2.37
 
 - Session end no longer deletes local reply routes; the Server refusal is shown
