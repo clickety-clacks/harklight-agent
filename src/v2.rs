@@ -123,7 +123,7 @@ impl AgentClient {
         self
     }
 
-    /// Feedback is sent directly: its text must never enter the local journal.
+    /// The feedback endpoint returns an acknowledgement, without a message operation.
     pub fn send_feedback(&self, feedback: &str) -> Result<Value, V2Error> {
         self.read_json(
             self.client

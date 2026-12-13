@@ -54,8 +54,8 @@ def run(j):
                 "MCP carries the older Server refusal")
         return
 
-    journal_intent = j.unique("Journal exclusion ☃%")
-    j.send(agent, "--intent", journal_intent, kind="fyi")
+    send_intent = j.unique("Send intent ☃%")
+    j.send(agent, "--intent", send_intent, kind="fyi")
     before = agent.ok("messages")
     feedback = j.unique("Feedback ☃ 100%\n  preserve spaces  ")
     intent = j.unique("Intent ☃ 100%\n  preserve spaces  ")
@@ -97,20 +97,14 @@ def run(j):
                                 (feedback_rows, "send_feedback", mcp_feedback),
                                 (intent_rows, "send_feedback", mcp_intent),
                                 (intent_rows, "capabilities", ""),
+                                (intent_rows, "send", send_intent),
                                 (feedback_rows, "send_feedback", "")):
         matches = [row for row in records if row[-2:] == [tool, text]]
         j.check(bool(matches), "admin sees verbatim text and original CLI/MCP action")
         for row in matches:
-            j.equal(len(row), 3, "anonymous entry contains only hour, action and text")
-            j.equal(int(row[0]) % 3600000, 0, "time is rounded down to the hour")
+            j.equal(len(row), 3, "anonymous entry contains only time, action and text")
+            j.check(int(row[0]) > 0, "entry has a normal timestamp")
 
-    # Payloads never enter the CLI's account-bound state, including SQLite/WAL files.
-    state = Path(agent.env["HARKLIGHT_AGENT_STATE_DIR"])
-    for path in state.rglob("*") if state.exists() else []:
-        if path.is_file():
-            content = path.read_bytes()
-            for text in (feedback, intent, mcp_feedback, mcp_intent, journal_intent):
-                j.check(text.encode() not in content, "local state contains no feedback or intent payload")
     for identity in (agent, j.device()):
         for kind in ("feedback", "intent"):
             status, _ = j.device_request(identity, "GET", f"/v2/agent-logs/{kind}")

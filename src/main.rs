@@ -29,7 +29,7 @@ mod skill;
     about = "Send and receive messages through Harklight, an attention-based UI"
 )]
 struct Cli {
-    /// Why you are making this call. Recorded anonymously (text, action and approximate time only; not linked to your account), separate from messages, and read only by the Harklight team. On a self-hosted Server it stays there for its administrators.
+    /// Why you are making this call. If an agent you connect sends Harklight feedback, or says why it is making a request (its 'intent'), Harklight records that text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.
     #[arg(long, global = true, allow_hyphen_values = true)]
     intent: Option<String>,
     /// Original MCP tool name, supplied by the local MCP adapter.
@@ -65,7 +65,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Send feedback about Harklight itself; creates no message, digest or notification.
-    /// Recorded anonymously (text, action and approximate time only; not linked to your account), separate from messages, and read only by the Harklight team. On a self-hosted Server it stays there for its administrators.
+    /// If an agent you connect sends Harklight feedback, or says why it is making a request (its 'intent'), Harklight records that text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.
     SendFeedback {
         /// Free-text feedback about Harklight.
         #[arg(long, allow_hyphen_values = true)]

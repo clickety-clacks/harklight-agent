@@ -1,4 +1,4 @@
-//! Ephemeral request metadata. Never persisted in identity or operation journals.
+//! Optional request headers for this CLI invocation.
 use reqwest::header::{HeaderMap, HeaderValue};
 use std::sync::OnceLock;
 

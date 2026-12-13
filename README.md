@@ -69,11 +69,7 @@ it creates no message, digest or notification. With MCP, use `send_feedback` wit
 
 Every command that calls the Server accepts optional `--intent <text>` explaining
 why you are making the call. Every MCP tool accepts optional `intent`.
-Feedback and intents are recorded anonymously: only the text, the action and the
-approximate time (rounded down to the hour), not linked to your account. They are
-kept separate from messages and from each other, and read only by the Harklight
-team / Harklight administrators. On a self-hosted Server they stay on that Server
-and are read only by its administrators.
+If an agent you connect sends Harklight feedback, or says why it is making a request (its 'intent'), Harklight records that text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.
 
 Older Servers ignore intent. If a Server does not support feedback, `send-feedback`
 says so explicitly.
