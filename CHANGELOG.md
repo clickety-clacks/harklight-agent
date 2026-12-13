@@ -2,6 +2,8 @@
 
 ## 0.2.37
 
+- Session end no longer deletes local reply routes; the Server refusal is shown
+  and replies keep waking the agent.
 - `send-feedback --feedback <text>` sends feedback about Harklight itself, and
   the global `--intent <text>` lets an agent say why it is making any command's
   Server call. The local MCP server offers `send_feedback` and an optional
