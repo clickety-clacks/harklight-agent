@@ -6,7 +6,8 @@
     "op_id": "Writes take an optional op_id (UUIDv4). The first call prepares and journals the exact request; repeating the identical call with the same op_id resends it (the CLI's retry); different arguments under a used op_id refuse with error operation_conflict. Omitted: one is chosen and returned.",
     "features": "Harklight-Features is sent as the CLI sends it: groups for groups and group sends (shared_messages,groups), shared_messages for people sends, chat_close and receipts with answer_id, and per the shared/groups flags.",
     "listen_transport": "When the client accepts text/event-stream, listen replies as SSE: keepalive comments, notifications/progress when the request carried _meta.progressToken, then the result. Hosted-specific transport; a stdio server sends progress notifications the same way.",
-    "content": "Each result's content[0] is a text item with the JSON of structuredContent."
+    "content": "Each result's content[0] is a text item with the JSON of structuredContent.",
+    "intent": "Optional intent on every tool is percent-encoded as UTF-8 in Harklight-Intent (Server decodes once), with Harklight-Tool naming the tool. Recorded separately from feedback and request logs. Older Servers ignore the header. send_feedback uses POST /v2/agent/feedback with {feedback}; a 404 means the Server does not support feedback."
   },
   "tools": [
     {
@@ -101,7 +102,7 @@
           },
           "choices": {
             "type": "array",
-            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "description": "Answer choices: labels (choice-1, choice-2, \u2026), or named {id, label} objects (--choices-json).",
             "items": {
               "anyOf": [
                 {
@@ -168,7 +169,7 @@
           },
           "choice_styles": {
             "type": "object",
-            "description": "Choice label → primary, secondary or destructive.",
+            "description": "Choice label \u2192 primary, secondary or destructive.",
             "additionalProperties": {
               "enum": [
                 "primary",
@@ -312,6 +313,10 @@
             "type": "string",
             "minLength": 1,
             "description": "When you expect to send the next Progress update: an RFC 3339 time or a duration from now (45m, 6h, 2d); one day if omitted (--next-update-due)."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -386,6 +391,10 @@
             "type": "string",
             "minLength": 1,
             "description": "When to send the next Progress update (RFC 3339 or a duration such as 45m, 6h, 2d). A report with no deadline uses the one-day default. A plan-only edit with no deadline keeps the current deadline and reminder cycle."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -394,17 +403,32 @@
         ],
         "anyOf": [
           {
-            "required": ["mementos"]
+            "required": [
+              "mementos"
+            ]
           },
           {
-            "required": ["percent", "stage"]
+            "required": [
+              "percent",
+              "stage"
+            ]
           },
           {
-            "required": ["progress_plan"],
+            "required": [
+              "progress_plan"
+            ],
             "not": {
               "anyOf": [
-                {"required": ["percent"]},
-                {"required": ["stage"]}
+                {
+                  "required": [
+                    "percent"
+                  ]
+                },
+                {
+                  "required": [
+                    "stage"
+                  ]
+                }
               ]
             }
           }
@@ -459,6 +483,10 @@
               "minLength": 1
             },
             "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -514,6 +542,10 @@
               "minLength": 1
             },
             "description": "Hear only these owners (--filter-owner). An entry ending in * is a prefix."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -584,6 +616,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -691,7 +727,7 @@
           },
           "choices": {
             "type": "array",
-            "description": "Answer choices: labels (choice-1, choice-2, …), or named {id, label} objects (--choices-json).",
+            "description": "Answer choices: labels (choice-1, choice-2, \u2026), or named {id, label} objects (--choices-json).",
             "items": {
               "anyOf": [
                 {
@@ -758,7 +794,7 @@
           },
           "choice_styles": {
             "type": "object",
-            "description": "Choice label → primary, secondary or destructive.",
+            "description": "Choice label \u2192 primary, secondary or destructive.",
             "additionalProperties": {
               "enum": [
                 "primary",
@@ -826,6 +862,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -864,6 +904,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -887,6 +931,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -916,6 +964,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -945,6 +997,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -967,6 +1023,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1015,6 +1075,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1043,6 +1107,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1069,6 +1137,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1090,6 +1162,10 @@
               "minLength": 1
             },
             "minItems": 1
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1135,6 +1211,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1174,6 +1254,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -1209,6 +1293,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -1244,6 +1332,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -1287,6 +1379,10 @@
           "page": {
             "type": "string",
             "minLength": 1
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -1298,7 +1394,12 @@
       "description": "What this Server supports, like `harklight-agent capabilities`.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
+          }
+        },
         "required": []
       },
       "result": "{features, server_id, shared_messages, groups, alarm?} as the CLI's capabilities."
@@ -1308,7 +1409,12 @@
       "description": "Groups you can send to, like `harklight-agent groups`.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
+          }
+        },
         "required": []
       },
       "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
@@ -1318,7 +1424,12 @@
       "description": "Which devices the person is looking at, like `harklight-agent focus`.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
+          }
+        },
         "required": []
       },
       "result": "The Server's read response for the route unchanged. message_get and message_entries add view: \"account\" when they fell back to /v2/items."
@@ -1347,6 +1458,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1372,6 +1487,10 @@
           "op_id": {
             "type": "string",
             "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1404,6 +1523,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
@@ -1455,6 +1578,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1490,6 +1617,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1537,6 +1668,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1571,6 +1706,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1613,6 +1752,10 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1662,11 +1805,35 @@
           "groups": {
             "type": "boolean",
             "description": "Include group conversations (implies shared), as --groups."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": []
       },
       "result": "The Server's ItemResponse {rev, item} unchanged; with entries, {item: ItemResponse, entries: EntriesPage}."
+    },
+    {
+      "name": "send_feedback",
+      "description": "Send free-text feedback about Harklight itself (confusing, broken, or wished-for). Creates no message, digest or notification. Returns an acknowledgement only. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback": {
+            "type": "string"
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
+          }
+        },
+        "required": [
+          "feedback"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
