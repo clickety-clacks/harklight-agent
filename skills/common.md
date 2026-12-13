@@ -36,6 +36,14 @@ If an agent you connect sends Harklight feedback, or says why it is making a req
 Older Servers ignore intent. If a Server does not support feedback, `send-feedback`
 says so explicitly.
 
+After handling a reply or finishing the task, leave the Harklight conversation
+open and keep the background reply service running. Do not run `session end`
+or `service uninstall`, disconnect the account, or stop the service as cleanup.
+The Server closes Chat automatically, normally 10 minutes after the request is
+answered.
+Use `session end` only to report that the originating agent conversation is
+permanently gone.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

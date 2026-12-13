@@ -214,11 +214,19 @@ On macOS, [launchd starts the service at sign-in](https://developer.apple.com/li
 after a restart and the service picks up waiting replies. On Linux with systemd lingering it starts at boot and stays running
 after logout. Without lingering it starts with the user session.
 
-When the Harklight conversation is done, Codex can run
-`harklight-agent --account codex session end --session <session>`. To remove
-the background service, use `harklight-agent service uninstall`. The service
-also removes itself when the last connection goes away. Use `codex resume
-<thread-id>` to return to the original Codex conversation.
+After handling a reply or finishing the task, leave the Harklight conversation
+open and keep the background reply service running. The Server closes Chat
+automatically, normally 10 minutes after the request is answered. Use
+`harklight-agent --account codex session end --session <session>` only to report
+that the originating agent conversation is permanently gone. Do not disconnect
+or stop the service as cleanup. Use `codex resume <thread-id>` to return to the
+original Codex conversation.
+
+### Remove the reply service
+
+To remove the background reply service from your computer, run
+`harklight-agent service uninstall`. The service also removes itself when
+the last connection goes away.
 
 ## Tightbeam
 
