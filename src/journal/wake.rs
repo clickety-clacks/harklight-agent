@@ -69,31 +69,6 @@ pub(super) fn bind_send(
     Ok(())
 }
 
-pub(super) fn end_session(tx: &Transaction<'_>, session: Uuid) -> Result<(), JournalError> {
-    let session = session.to_string();
-    tx.execute(
-        "DELETE FROM wake_channel_offers WHERE event IN (
-            SELECT u.event FROM wake_updates u JOIN wake_items i ON i.item = u.item
-            WHERE i.session = ?1
-         )",
-        [&session],
-    )?;
-    tx.execute(
-        "DELETE FROM wake_handoffs WHERE event IN (
-            SELECT u.event FROM wake_updates u JOIN wake_items i ON i.item = u.item
-            WHERE i.session = ?1
-         )",
-        [&session],
-    )?;
-    tx.execute(
-        "DELETE FROM wake_updates WHERE item IN (SELECT item FROM wake_items WHERE session = ?1)",
-        [&session],
-    )?;
-    tx.execute("DELETE FROM wake_routes WHERE session = ?1", [&session])?;
-    tx.execute("DELETE FROM wake_items WHERE session = ?1", [&session])?;
-    Ok(())
-}
-
 impl JournalStore {
     /// Save the update before the observation feed advances its checkpoint.
     /// A reply can reach the stream while its send is still settling locally.

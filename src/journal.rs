@@ -553,8 +553,6 @@ impl JournalStore {
                 }
                 write_v2_item_id(tx, sender, &op_id.to_string(), item_id)?;
                 wake::bind_send(tx, &operation, item_id)?;
-            } else if operation.kind == "session-end" {
-                wake::end_session(tx, operation.session_handle)?;
             }
             operation.state = OperationState::Committed;
             operation.updated_at_ms = now_ms();
