@@ -433,11 +433,6 @@ fn writes_map_to_their_cli_commands() {
             "result --item-id i --status applied",
         ),
         (
-            "session_end",
-            json!({"session":"s"}),
-            "session end --session s",
-        ),
-        (
             "receipt",
             json!({"item_id":"i","answer_id":"a","agent":"x","rerouted":true}),
             "receipt --item-id i --answer-id a --agent x --rerouted",

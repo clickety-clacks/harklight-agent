@@ -198,6 +198,9 @@ impl JournalStore {
              CREATE TABLE IF NOT EXISTS wake_routes (
                 session TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS wake_activity (
+                session TEXT PRIMARY KEY NOT NULL, generation INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS wake_items (
                 item TEXT PRIMARY KEY NOT NULL, session TEXT NOT NULL, op_id TEXT NOT NULL
              );

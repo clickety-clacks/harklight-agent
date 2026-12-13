@@ -161,9 +161,10 @@ open session over MCP stdio.
 
 Claude Code does not acknowledge Channel notifications. The service records the
 offer durably before writing it, skips repeat offers and leaves the reply pending
-on the Server for `read --session <handle>`. If the socket disappears after a
-send registered a route, the service can try delivery when that session connects
-again. The interface has no closed-session resume behavior.
+on the Server for `read --session <handle>`. If the socket is unavailable after
+a send registered a route, the service keeps the update queued and offers it
+when that session's socket returns. The interface has no closed-session resume
+behavior.
 
 ### Optional waiting notices
 
@@ -216,11 +217,9 @@ after logout. Without lingering it starts with the user session.
 
 After handling a reply or finishing the task, leave the Harklight conversation
 open and keep the background reply service running. The Server closes Chat
-automatically, normally 10 minutes after the request is answered. Use
-`harklight-agent --account codex session end --session <session>` only to report
-that the originating agent conversation is permanently gone. Do not disconnect
-or stop the service as cleanup. Use `codex resume <thread-id>` to return to the
-original Codex conversation.
+automatically, normally 10 minutes after the request is answered. Do not
+disconnect or stop the service as cleanup. Use `codex resume <thread-id>` to
+return to the original Codex conversation.
 
 ### Remove the reply service
 
@@ -598,9 +597,8 @@ operation journal.
   this option.
 - `retract --item-id ID` or `retract --message-id ID` retracts an open account
   message. If the message ID matches several items, use the intended item ID.
-- `lifecycle --item-id ID --action ACTION`,
-  `result --item-id ID --status STATUS` and `session end --session UUID`
-  apply their respective state changes.
+- `lifecycle --item-id ID --action ACTION` and
+  `result --item-id ID --status STATUS` apply their respective state changes.
 - `receipt --item-id ID` records answer handoff. Add `--entry-id ENTRY` for
   chat handoff. Use `--not-handed REASON` when handoff failed.
 - `file-use --item-id ID --entry-id ENTRY --file-id ID` reports transfer

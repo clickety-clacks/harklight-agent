@@ -30,6 +30,7 @@ pub struct WakeDelivery {
     pub update: Value,
     pub handoff: Option<Uuid>,
     pub group: bool,
+    pub activity: i64,
 }
 
 impl WakeDelivery {
@@ -66,10 +67,25 @@ pub(super) fn bind_send(
          ON CONFLICT(item) DO UPDATE SET session = excluded.session, op_id = excluded.op_id",
         params![item, session, operation.op_id.to_string()],
     )?;
+    record_activity(tx, &session)?;
+    Ok(())
+}
+
+fn record_activity(db: &rusqlite::Connection, session: &str) -> Result<(), JournalError> {
+    db.execute(
+        "INSERT INTO wake_activity (session, generation)
+         SELECT session, 1 FROM wake_routes WHERE session = ?1
+         ON CONFLICT(session) DO UPDATE SET generation = generation + 1",
+        [session],
+    )?;
     Ok(())
 }
 
 impl JournalStore {
+    pub fn note_wake_activity(&self, session: Uuid) -> Result<(), JournalError> {
+        self.with_transaction(|tx| record_activity(tx, &session.to_string()))
+    }
+
     /// Save the update before the observation feed advances its checkpoint.
     /// A reply can reach the stream while its send is still settling locally.
     /// An unrouted reply stays pending on the Server and is not handed off here.
@@ -163,12 +179,14 @@ impl JournalStore {
             let mut statement = db.prepare(
                 "SELECT u.event, i.session, r.target, u.payload, h.op_id,
                         COALESCE(json_extract(o.payload, '$.prepared_send.request.recipients.kind') = 'group', 0),
-                        i.op_id, json_extract(o.payload, '$.request.sender')
+                        i.op_id, json_extract(o.payload, '$.request.sender'),
+                        COALESCE(a.generation, 0)
                  FROM wake_updates u
                  JOIN wake_items i ON i.item = u.item
                  JOIN wake_routes r ON r.session = i.session
                  LEFT JOIN operations o ON o.op_id = i.op_id
                  LEFT JOIN wake_handoffs h ON h.event = u.event
+                 LEFT JOIN wake_activity a ON a.session = i.session
                  WHERE (u.delivered = 0 OR h.op_id IS NOT NULL)
                    AND (json_extract(r.target, '$.kind') != 'claude-channel'
                         OR NOT EXISTS (SELECT 1 FROM wake_channel_offers WHERE event = u.event))
@@ -186,10 +204,11 @@ impl JournalStore {
                     row.get::<_, bool>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, i64>(8)?,
                 ))
             })?;
             rows.map(|row| {
-                let (event, session, target, update, handoff, group, send_op, sender) = row?;
+                let (event, session, target, update, handoff, group, send_op, sender, activity) = row?;
                 let target: WakeTarget = serde_json::from_str(&target)?;
                 let mut update: Value = serde_json::from_str(&update)?;
                 if target.kind != "tightbeam" && update["kind"] == "entry" {
@@ -206,6 +225,7 @@ impl JournalStore {
                         .map(|id| Uuid::parse_str(&id).map_err(std::io::Error::other))
                         .transpose()?,
                     group,
+                    activity,
                 })
             })
             .collect()
@@ -252,7 +272,7 @@ impl JournalStore {
         self.with_transaction(|tx| {
             tx.execute_batch(
                 "DELETE FROM wake_routes; DELETE FROM wake_items; DELETE FROM wake_updates;
-                 DELETE FROM wake_handoffs; DELETE FROM wake_channel_offers;",
+                 DELETE FROM wake_handoffs; DELETE FROM wake_channel_offers; DELETE FROM wake_activity;",
             )?;
             Ok(())
         })

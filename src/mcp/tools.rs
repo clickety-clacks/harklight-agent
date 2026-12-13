@@ -673,12 +673,6 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
                 .op_id(a);
             call.write(&argv)?.into()
         }
-        "session_end" => {
-            let a = &call.args;
-            let mut argv = Argv::new(&["session", "end"]);
-            argv.field(a, "session", "--session").op_id(a);
-            call.write(&argv)?.into()
-        }
         "receipt" => {
             let a = &call.args;
             let mut argv = Argv::new(&["receipt"]);

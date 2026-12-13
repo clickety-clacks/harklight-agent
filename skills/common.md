@@ -37,12 +37,10 @@ Older Servers ignore intent. If a Server does not support feedback, `send-feedba
 says so explicitly.
 
 After handling a reply or finishing the task, leave the Harklight conversation
-open and keep the background reply service running. Do not run `session end`
-or `service uninstall`, disconnect the account, or stop the service as cleanup.
+open and keep the background reply service running. Do not run `service uninstall`,
+disconnect the account, or stop the service as cleanup.
 The Server closes Chat automatically, normally 10 minutes after the request is
 answered.
-Use `session end` only to report that the originating agent conversation is
-permanently gone.
 
 ## Mementos
 
