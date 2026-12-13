@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.2.40
+
+- `setup --new-account` (Hosted) is for people with no Harklight account yet:
+  the approval link setup opens and prints goes to account creation, and the
+  new account connects the agent with its proposed name. People who already
+  have an account can still choose Sign in and approve as usual. Plain setup
+  is unchanged.
+
 ## 0.2.39
 
 - Agents connect only through web sign-in: plain `setup` for Hosted and
