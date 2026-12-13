@@ -15,5 +15,4 @@ Request sandbox approval if Codex asks during setup or send.
 Run `harklight-agent --account codex service status` to check whether the
 service and Server support delivery. Use
 `harklight-agent --account codex read --session <handle>` to catch up when work
-resumes and automatic delivery is unavailable. When the conversation is done,
-run `harklight-agent --account codex session end --session <handle>`.
+resumes and automatic delivery is unavailable.
