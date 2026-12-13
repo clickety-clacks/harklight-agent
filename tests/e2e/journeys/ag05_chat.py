@@ -167,6 +167,7 @@ def legacy_session_end(j, agent, session):
     else:
         j.check("replies to your messages will still reach you" in result.text,
                 "the CLI reports the Server's legacy session-end refusal")
+    return result
 
 
 def ending(j, agent, phone):
@@ -176,10 +177,14 @@ def ending(j, agent, phone):
             "top-level help omits the legacy session command")
     sent = j.send(agent, "--reply")
     kept = j.send(agent, "--reply")
+    availability = j.item(phone, sent.item)["availability"]
     status, _ = j.device_request(j.agent("other"), "POST", f"/v2/agent/sessions/{sent.session}/end", {})
     j.equal(status, 404, "another connection cannot end the session")
     for _ in range(2):
-        legacy_session_end(j, agent, sent.session)
+        ended = legacy_session_end(j, agent, sent.session)
+    if ended.code != 0:
+        j.equal(j.item(phone, sent.item)["availability"], availability,
+                "the refusal leaves the originating conversation's availability unchanged")
     for item in (sent.item, kept.item):
         j.equal(agent.ok("message-entries", "--item-id", item)["entries"], [], "ending adds no history")
     got = agent.ok("message-get", "--item-id", sent.item)["message"]

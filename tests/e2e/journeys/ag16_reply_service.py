@@ -259,6 +259,7 @@ sys.exit(int(failed))
                 with channel_receiver():
                     routed = j.send(channel, "--reply", sender=sender)
                     answered = j.send(channel, "--reply", sender=sender, session=routed.session)
+                    after_end = j.send(channel, "--reply", sender=sender, session=routed.session)
 
                 process.terminate()
                 process.wait(timeout=10)
@@ -276,12 +277,15 @@ sys.exit(int(failed))
                         ).fetchone()[0] == 2
 
                 wait_until(pending_channel, "Chat and answer are queued while the Channel is closed after restart")
-                legacy_session_end(j, claude, routed.session)
+                ended = legacy_session_end(j, claude, routed.session)
                 j.check(pending_channel(), "legacy session end preserves the queued Channel updates")
+                if ended.code != 0:
+                    phone.ok("person-reply", "--item-id", after_end.item,
+                             "--text", "Claude Channel Chat after legacy session end")
 
                 with channel_receiver() as listener:
                     updates = {}
-                    for _ in range(2):
+                    for _ in range(3 if ended.code != 0 else 2):
                         connection, _ = listener.accept()
                         with connection, connection.makefile() as stream:
                             envelope = json.loads(stream.readline())
@@ -294,6 +298,9 @@ sys.exit(int(failed))
                         "returning Channel receives Chat from while it was closed")
                 j.check("Claude Channel closed answer" in json.dumps(updates[answered.item]),
                         "returning Channel receives the answer from while it was closed")
+                if ended.code != 0:
+                    j.equal(updates[after_end.item]["data"]["text"], "Claude Channel Chat after legacy session end",
+                            "a new reply after legacy session end still wakes the returning Channel")
                 entries = phone.ok("item-get", "--item-id", routed.item, "--entries")["entries"]["entries"]
                 reply = next(entry for entry in entries if entry.get("text") == "Claude Channel closed Chat")
                 j.equal(reply["delivery"]["delivered"], False,
