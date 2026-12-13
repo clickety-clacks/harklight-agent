@@ -108,6 +108,9 @@ enum Command {
         /// Open a local browser for the sign-in link, or only print the link.
         #[arg(long, value_enum)]
         browser: Option<hosted_setup::Browser>,
+        /// Start on account creation and open the inbox after connecting.
+        #[arg(long)]
+        new_account: bool,
         /// Print web sign-in progress as JSON events.
         #[arg(long)]
         json: bool,
@@ -1093,15 +1096,17 @@ fn main() {
         purpose,
         hosted,
         browser,
+        new_account,
         json,
     } = &cli.command
     {
-        let (target, label, purpose, hosted, browser, json) = (
+        let (target, label, purpose, hosted, browser, new_account, json) = (
             target.clone(),
             label.clone(),
             purpose.clone(),
             hosted.clone().or_else(|| server.clone()),
             browser.unwrap_or(hosted_setup::Browser::Auto),
+            *new_account,
             *json,
         );
         let origin = hosted.or_else(|| {
@@ -1120,6 +1125,7 @@ fn main() {
                 label.as_deref(),
                 purpose.as_deref(),
                 browser,
+                new_account,
                 json,
             );
             return;
@@ -1140,6 +1146,7 @@ fn main() {
                     label.as_deref(),
                     purpose.as_deref(),
                     browser,
+                    new_account,
                     json,
                 );
                 return;
