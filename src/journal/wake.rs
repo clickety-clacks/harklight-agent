@@ -72,6 +72,13 @@ pub(super) fn bind_send(
 pub(super) fn end_session(tx: &Transaction<'_>, session: Uuid) -> Result<(), JournalError> {
     let session = session.to_string();
     tx.execute(
+        "DELETE FROM wake_channel_offers WHERE event IN (
+            SELECT u.event FROM wake_updates u JOIN wake_items i ON i.item = u.item
+            WHERE i.session = ?1
+         )",
+        [&session],
+    )?;
+    tx.execute(
         "DELETE FROM wake_handoffs WHERE event IN (
             SELECT u.event FROM wake_updates u JOIN wake_items i ON i.item = u.item
             WHERE i.session = ?1
@@ -188,6 +195,8 @@ impl JournalStore {
                  LEFT JOIN operations o ON o.op_id = i.op_id
                  LEFT JOIN wake_handoffs h ON h.event = u.event
                  WHERE (u.delivered = 0 OR h.op_id IS NOT NULL)
+                   AND (json_extract(r.target, '$.kind') != 'claude-channel'
+                        OR NOT EXISTS (SELECT 1 FROM wake_channel_offers WHERE event = u.event))
                    AND (json_extract(r.target, '$.kind') = 'tightbeam'
                         OR (u.event NOT LIKE 'terminal:%' AND u.event NOT LIKE 'acknowledged:%'))
                  ORDER BY u.rowid",
@@ -253,11 +262,22 @@ impl JournalStore {
         })
     }
 
+    pub fn record_channel_offer(&self, event: &str) -> Result<bool, JournalError> {
+        self.with_transaction(|tx| {
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO wake_channel_offers (event)
+                 SELECT event FROM wake_updates WHERE event = ?1 AND delivered = 0",
+                [event],
+            )?;
+            Ok(changed != 0)
+        })
+    }
+
     pub fn clear_wakes(&self) -> Result<(), JournalError> {
         self.with_transaction(|tx| {
             tx.execute_batch(
                 "DELETE FROM wake_routes; DELETE FROM wake_items; DELETE FROM wake_updates;
-                 DELETE FROM wake_handoffs;",
+                 DELETE FROM wake_handoffs; DELETE FROM wake_channel_offers;",
             )?;
             Ok(())
         })
