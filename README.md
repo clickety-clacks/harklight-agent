@@ -208,6 +208,12 @@ that the originating agent conversation is permanently gone. Do not disconnect
 or stop the service as cleanup. Use `codex resume <thread-id>` to return to the
 original Codex conversation.
 
+### Remove the reply service
+
+To remove the background reply service from your computer, run
+`harklight-agent service uninstall`. The service also removes itself when
+the last connection goes away.
+
 ## Tightbeam
 
 Export the standard Tightbeam skill with
