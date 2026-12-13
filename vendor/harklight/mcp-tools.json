@@ -1011,31 +1011,6 @@
       "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
     },
     {
-      "name": "session_end",
-      "description": "End a session, like `harklight-agent session end`.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "session": {
-            "type": "string",
-            "description": "A UUIDv4."
-          },
-          "op_id": {
-            "type": "string",
-            "description": "Operation ID (UUIDv4). The first call prepares the exact request; repeating the identical call with the same op_id resends it (the CLI's retry). Omit it and one is chosen and returned."
-          },
-          "intent": {
-            "type": "string",
-            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
-          }
-        },
-        "required": [
-          "session"
-        ]
-      },
-      "result": "The Server's write response for the route (e.g. {rev, message} or {rev, entry}), plus op_id (the operation ID used) and replayed: true when the Server replayed an earlier identical write. send adds session when one was set or created ('new'); send and revise add warnings (the CLI's warnings) when a field was left out."
-    },
-    {
       "name": "receipt",
       "description": "Record handoff of an answer or Chat entry, like `harklight-agent receipt`.",
       "inputSchema": {

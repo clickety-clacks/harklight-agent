@@ -69,10 +69,7 @@ pub fn tool_list() -> &'static [Value] {
         definitions["tools"]
             .as_array()
             .expect("vendored MCP tool definitions list tools")
-            .iter()
-            .filter(|tool| tool["name"] != "session_end")
-            .cloned()
-            .collect()
+            .clone()
     })
 }
 

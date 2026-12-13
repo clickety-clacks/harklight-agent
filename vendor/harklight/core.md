@@ -367,12 +367,10 @@ requested revision is no longer retained; it is gone.
 ## Handle events and outcomes
 
 After handling a reply or finishing the task, leave the Harklight conversation
-open and keep the background reply service running. Do not run `session end`
-or `service uninstall`, disconnect the account, or stop the service as cleanup.
+open and keep the background reply service running. Do not uninstall or stop
+the service or disconnect the account as cleanup.
 The Server closes Chat automatically, normally 10 minutes after the request is
 answered.
-Use `session end --session HANDLE` only to report that the originating agent
-conversation is permanently gone.
 
 Match `item_id`, `session` and `request_revision` against the saved request,
 and identify each entry by `entry_id` and its `rev`. Inspect the record `kind`
@@ -530,7 +528,7 @@ Explicit client navigation away from a message with unsubmitted uploads may use
 handles. Journal its operation key and use `retry` after uncertainty. An upload
 already attached to a message or entry is refused with `already_closed`.
 Preserve text drafts and require reselecting discarded files. Process exit,
-disconnect, session end or view rebuild is not that navigation event. The
+disconnect or view rebuild is not that navigation event. The
 server keeps unattached uploads for its 30-day retention window, separately.
 
 ## Runtime recovery facilities
