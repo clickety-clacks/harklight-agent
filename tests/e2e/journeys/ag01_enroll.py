@@ -5,42 +5,23 @@ import re
 import socket
 import sys
 
-from harness import wait_until
-
 from . import Journey, NotRun
-
-
-def invitation(j, label):
-    path = j.path(f"invite-{label}.json")
-    j.fixture("owner", "invite", "--output", path)
-    return path
+from .ag01c_web_sign_in import connect_as_person, web_origin
 
 
 def approve(j, code, sender_grant="app:e2e/"):
     j.fixture("owner", "approve", "--code", code, "--senders", sender_grant)
 
 
-def setup_and_answer(j, computer, phone, args, answer="Ready"):
-    """Run `setup`, approve the code it prints and answer its test question as the person."""
-    running = computer.stream(*args)
-    code = running.line(lambda t: "Code on device:" in t, "the approval code").split()[-1]
-    approve(j, code)
-    running.line(lambda t: "Sent a test question" in t, "the test question")
-
-    def question():
-        for item in phone.ok("inbox", "--limit", "50")["items"]:
-            if item["terminal"] is None and item["message"]["title"] == "Harklight is connected":
-                return item
-        return None
-
-    item = wait_until(question, "the test question in the person's inbox")
-    phone.ok("answer", "--item-id", item["item_id"], "--request-revision", item["request_revision"],
-             "--comment", answer)
+def setup_and_connect(j, computer, args):
+    """Run setup and choose Connect in the Server's web sign-in page."""
+    server = j.server()
+    running = computer.stream("--ca-file", server["ca_file"], *args,
+                              "--server", web_origin(server), "--browser", "link", "--json")
+    event = running.event(lambda e: e["event"] == "approval_required", "the sign-in link")
+    connect_as_person(j, server, event["url"])
     done = running.wait()
-    j.equal(done.code, 0, "setup finishes after the person answers")
-    j.check(f"Answer: {answer}" in done.out and
-            ("Connected." in done.out or "Harklight account connected." in done.out),
-            "setup reports the answer and confirms the account connected")
+    j.equal(done.code, 0, "setup finishes after the person chooses Connect")
     return done
 
 
@@ -62,14 +43,9 @@ def run(j):
     computer.ok("--identity-dir", unused, "capabilities", "--local")
     j.check(not os.path.exists(unused), "and creates no identity")
 
-    # An invalid invitation is refused before anything is created.
-    short = computer.run("setup", "https://example.test/join#short")
-    j.check(short.code != 0 and "short join link" in short.text and "invitation" not in short.text.lower(), "setup refuses a short link")
-
-    first = invitation(j, "first")
-    done = setup_and_answer(j, computer, phone, ["setup", first, "--label", j.unique("Computer")])
+    setup_and_connect(j, computer, ["setup", "--account", "default", "--label", j.unique("Computer")])
     for skill in (claude_skill, codex_skill):
-        j.check(os.path.exists(skill) and skill in done.out, "setup installs the skill for each agent tool and says where")
+        j.check(os.path.exists(skill), "setup installs the skill for each agent tool")
     data = f"{j.home}/.local/share/harklight-agent"
     j.check(os.path.isdir(data), "setup saves the identity under the user's data directory")
 
@@ -92,8 +68,7 @@ def run(j):
     j.check(sent.item, "the new connection sends under any sender name")
 
     # A second account sits beside the first and is chosen by name.
-    second = invitation(j, "second")
-    setup_and_answer(j, computer, phone, ["setup", "--account", "work", second, "--label", j.unique("Computer")])
+    setup_and_connect(j, computer, ["setup", "--account", "work", "--label", j.unique("Computer")])
     purpose = j.unique("Questions about the team")
     computer.run("setup", "--account", "work", "--purpose", purpose)
     accounts = computer.ok("accounts")
@@ -117,7 +92,7 @@ def run(j):
 
     def named(account, env, *extra):
         client = computer.with_env(**{**no_harness, **env})
-        setup_and_answer(j, client, phone, ["setup", "--account", account, invitation(j, account), *extra])
+        setup_and_connect(j, client, ["setup", "--account", account, *extra])
         return seen_as(client.with_env(HARKLIGHT_ACCOUNT=account))
 
     def seen_as(agent):
@@ -173,16 +148,6 @@ def run(j):
     j.check(portless.code != 0 and "--device-port" in portless.text and not os.path.exists(portless_dir),
             "enroll start without a device port stops before creating the identity directory")
 
-    # Enrolment from an invitation, which the owner declines.
-    declined = j.client({"HARKLIGHT_IDENTITY_DIR": j.path("declined-identity")}, name="declined")
-    started = declined.run("enroll", "start", "--invitation", invitation(j, "declined"),
-                           "--label", j.unique("Declined"))
-    j.equal(started.code, 0, "enroll start --invitation succeeds with only the invitation")
-    code = re.search(r"\b[A-Z2-7]{10}\b", started.text)
-    j.check(code, "enroll start --invitation prints the code")
-    j.fixture("owner", "decline", "--code", code.group(0))
-    status = declined.run("enroll", "status")
-    j.equal(status.json["state"], "declined", "enroll status says declined after the owner declines")
 
 def read_bytes(path):
     with open(path, "rb") as f:
@@ -214,7 +179,7 @@ def refresh_after_upgrade(j):
     with open(other_skill, "w") as f:
         f.write("---\nname: mine\n---\nMy own skill.\n")
 
-    setup_and_answer(j, old, phone, ["setup", invitation(j, "older"), "--label", j.unique("Computer")])
+    setup_and_connect(j, old, ["setup", "--account", "default", "--label", j.unique("Computer")])
     before = read_bytes(claude_skill)
     version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
     previous_version = read_bytes(version_file)

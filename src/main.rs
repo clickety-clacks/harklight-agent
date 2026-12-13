@@ -89,7 +89,7 @@ enum Command {
     /// and Antigravity. After an upgrade, normal commands refresh them the
     /// same way. Use `skill --harness` to export a bundled variant.
     Setup {
-        /// A Server web address, or a join link or invitation file for older Servers.
+        /// The Server's web address.
         #[arg(value_name = "SERVER", hide = true)]
         target: Option<std::ffi::OsString>,
         /// The Server's web address, such as https://harklight.example or
@@ -893,9 +893,6 @@ enum EnrollCommand {
     Start {
         #[command(flatten)]
         manual: EnrollStartArgs,
-        /// Private file holding a join link, for older Servers.
-        #[arg(long, conflicts_with_all = ["connect", "name", "port"], hide = true)]
-        invitation: Option<PathBuf>,
     },
     Retry(EnrollStartArgs),
     Status(EnrollStatusArgs),
@@ -1107,8 +1104,6 @@ fn main() {
             browser.unwrap_or(hosted_setup::Browser::Auto),
             *json,
         );
-        // A Server web address means web sign-in; any other argument is a
-        // join link or invitation file, kept for older Servers and Tightbeam.
         let origin = hosted.or_else(|| {
             target
                 .as_ref()
@@ -1150,28 +1145,12 @@ fn main() {
                 return;
             }
         }
-        setup::run(
-            &mut cli,
-            target.as_deref(),
-            label.as_deref(),
-            purpose.as_deref(),
-        );
+        setup::run(&mut cli, purpose.as_deref());
         return;
     }
     if let Command::Enroll { action } = &cli.command {
         let result = match action {
-            EnrollCommand::Start {
-                manual,
-                invitation: Some(path),
-            } => enrollment::start_invitation(
-                cli.identity_dir.as_deref(),
-                path,
-                manual.label.as_deref(),
-            ),
-            EnrollCommand::Start {
-                manual: args,
-                invitation: None,
-            } => enrollment::start(
+            EnrollCommand::Start { manual: args } => enrollment::start(
                 cli.identity_dir.as_deref(),
                 cli.ca_file.as_deref(),
                 args.endpoint.connect.as_deref(),

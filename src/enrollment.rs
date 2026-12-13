@@ -25,9 +25,7 @@ use sha2::{Digest, Sha256};
 use crate::connect::{ConnectAddressResolver, resolve_configured_address};
 
 pub mod hosted;
-mod invitation;
-pub use invitation::start_invitation;
-pub use invitation::{is_saved_setup, resume_setup, setup_host, start_setup};
+mod server_tls;
 
 const EXIT_LOCAL: i32 = 1;
 const EXIT_REFUSED: i32 = 2;
@@ -251,7 +249,7 @@ pub fn start(
     resolve_before_mutation(&context.endpoint)?;
     let transport = HttpsTransport::new(context.endpoint.clone(), &context.ca_pem)?;
     let label = &crate::connection_name::choose(label, true);
-    initialize_identity(&context, device_port, None)?;
+    initialize_identity(&context, device_port)?;
     let pending = submit_existing(&context.identity_dir, label, &transport, &context.endpoint)?;
     write_json_private(&context.identity_dir, "pending.json", &pending)?;
     print_pending(&pending)
@@ -260,7 +258,6 @@ pub fn start(
 fn initialize_identity(
     context: &EnrollmentContext,
     device_port: u16,
-    device_url: Option<String>,
 ) -> Result<(), EnrollmentError> {
     create_identity_directory(&context.identity_dir)?;
     let server = ServerFile {
@@ -269,7 +266,7 @@ fn initialize_identity(
         port: context.endpoint.port,
         ca_sha256: context.ca_sha256.clone(),
         device_port: Some(device_port),
-        device_url,
+        device_url: None,
     };
     write_json_private(&context.identity_dir, "server.json", &server)?;
 
@@ -290,9 +287,6 @@ pub fn retry(
     port: Option<&str>,
     label: Option<&str>,
 ) -> Result<(), EnrollmentError> {
-    if let Some(saved) = invitation::saved(identity_dir)? {
-        return saved.finish(true);
-    }
     let context = make_context(identity_dir, ca_file, connect, tls_name, port)?;
     verify_existing_server(&context)?;
     resolve_before_mutation(&context.endpoint)?;
@@ -337,9 +331,6 @@ pub fn status(
     tls_name: Option<&str>,
     port: Option<&str>,
 ) -> Result<(), EnrollmentError> {
-    if let Some(saved) = invitation::saved(identity_dir)? {
-        return saved.finish(false);
-    }
     let context = make_context(identity_dir, ca_file, connect, tls_name, port)?;
     verify_existing_server(&context)?;
     resolve_before_mutation(&context.endpoint)?;
@@ -576,24 +567,11 @@ fn query_status(
     transport: &impl EnrollmentTransport,
     endpoint: &Endpoint,
 ) -> Result<StatusOutcome, EnrollmentError> {
-    query_bound_status(
-        identity_dir,
-        &pending.status_secret,
-        transport,
-        endpoint,
-        None,
-    )
-}
-
-fn query_bound_status(
-    identity_dir: &Path,
-    status_secret: &str,
-    transport: &impl EnrollmentTransport,
-    endpoint: &Endpoint,
-    expected_person: Option<&str>,
-) -> Result<StatusOutcome, EnrollmentError> {
     let response = transport
-        .post("/enroll/status", &json!({"status_secret": status_secret}))
+        .post(
+            "/enroll/status",
+            &json!({"status_secret": pending.status_secret}),
+        )
         .map_err(|error| request_error(error, endpoint))?;
     let value = parse_response(response, endpoint)?;
     if value["status"] == 404 && value["body"]["error"] == "not_found" {
@@ -607,23 +585,14 @@ fn query_bound_status(
             "the Server returned an unsupported enrollment status response",
         ));
     }
-    status_outcome(identity_dir, &value["body"], expected_person)
+    status_outcome(identity_dir, &value["body"])
 }
 
-fn status_outcome(
-    identity_dir: &Path,
-    body: &Value,
-    expected_person: Option<&str>,
-) -> Result<StatusOutcome, EnrollmentError> {
+fn status_outcome(identity_dir: &Path, body: &Value) -> Result<StatusOutcome, EnrollmentError> {
     match body.get("state").and_then(Value::as_str) {
         Some("approved") => {
             let person_id = nonempty_string(body, "person_id")?;
             let device_id = nonempty_string(body, "device_id")?;
-            if expected_person.is_some_and(|expected| expected != person_id) {
-                return Err(EnrollmentError::refused(
-                    "the approved enrollment does not match the join link's account",
-                ));
-            }
             let enrollment = EnrollmentFile {
                 person_id: person_id.to_owned(),
                 device_id: device_id.to_owned(),
@@ -674,7 +643,7 @@ fn print_status_outcome(
     outcome: StatusOutcome,
 ) -> Result<(), EnrollmentError> {
     let value = status_output(identity_dir, pending, outcome)?;
-    print_invitation_outcome(&value)
+    print_status_value(&value)
 }
 
 fn status_output(
@@ -708,7 +677,7 @@ fn status_output(
     })
 }
 
-fn print_invitation_outcome(value: &Value) -> Result<(), EnrollmentError> {
+fn print_status_value(value: &Value) -> Result<(), EnrollmentError> {
     emit_json(value)?;
     match value["state"].as_str() {
         Some("pending") => print_approval_guidance(),
