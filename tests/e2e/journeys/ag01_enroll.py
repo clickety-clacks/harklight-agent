@@ -38,7 +38,9 @@ def setup_and_answer(j, computer, phone, args, answer="Ready"):
              "--comment", answer)
     done = running.wait()
     j.equal(done.code, 0, "setup finishes after the person answers")
-    j.check(f"Answer: {answer}" in done.out and "Connected." in done.out, "setup reports the answer and Connected")
+    j.check(f"Answer: {answer}" in done.out and
+            ("Connected." in done.out or "Harklight account connected." in done.out),
+            "setup reports the answer and confirms the account connected")
     return done
 
 
