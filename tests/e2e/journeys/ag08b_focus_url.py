@@ -50,7 +50,8 @@ def run(j):
     focus = {"screen": "inbox", "ttl_s": 120}
     status, _ = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, old)
     j.equal(status, 200, "the older client can report focus")
-    viewing = agent.ok("focus")["clients"]
+    viewing = [client for client in agent.ok("focus")["clients"]
+               if client["device_name"] == f"e2e {phone.identity_name}"]
     j.equal(len(viewing), 1, "the agent sees the focused device")
     device = viewing[0]
     refused = agent.exits(5, "show", "--url", URL, "--device-id", device["device_id"])
