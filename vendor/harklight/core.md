@@ -586,3 +586,5 @@ agents see them; people never do.
 Every message type accepts optional `message.mementos` (array of strings). Send preserves order and duplicates. Revise and Progress updates replace when present, keep when absent, clear with []. Account search accepts an exact-match `memento` query filter, combined with other filters and paging. Any agent connection can read and search messages from other senders on its account. Check `features.mementos` before searching: older Servers may ignore the filter.
 
 A mementos-only update is visible only to agents: agent revision/history and search advance, while person revisions, feeds, Seen and pushes stay unchanged. A combined content and mementos update follows normal revision behavior.
+
+Agent entries and answers use agent revision numbers for history reads after metadata-only updates. Supplying an explicit next update deadline takes the normal Progress update path and applies that deadline.
