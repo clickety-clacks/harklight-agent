@@ -449,11 +449,17 @@ enum Command {
         #[arg(long)]
         follow: bool,
     },
-    /// Ask a Harklight client to open a message or its chat.
+    /// Ask a Harklight client to open a message, its chat, or a URL.
+    #[command(group(ArgGroup::new("show-target").required(true).args(["item_id", "url"])))]
     Show {
+        /// Open the message with this item ID.
         #[arg(long)]
-        item_id: String,
+        item_id: Option<String>,
+        /// Open this absolute URL.
         #[arg(long)]
+        url: Option<String>,
+        /// Open Chat for the selected item.
+        #[arg(long, requires = "item_id", conflicts_with = "url")]
         chat: bool,
         #[arg(long, conflicts_with = "device_id")]
         device: Option<String>,
@@ -2352,6 +2358,7 @@ fn run_device_write(cli: &Cli) {
         ),
         Command::Show {
             item_id,
+            url,
             chat,
             device,
             device_id,
@@ -2361,8 +2368,13 @@ fn run_device_write(cli: &Cli) {
             &mut journal,
             *op_id,
             ControlWrite::Show {
-                item_id,
-                chat: *chat,
+                target: match url {
+                    Some(url) => writes::ShowTarget::Url(url),
+                    None => writes::ShowTarget::Item {
+                        item_id: item_id.as_deref().expect("show requires a target"),
+                        chat: *chat,
+                    },
+                },
                 device_name: device.as_deref(),
                 device_id: device_id.as_deref(),
             },

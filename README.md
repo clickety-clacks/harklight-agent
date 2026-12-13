@@ -814,8 +814,11 @@ feed as a hear-only reader that owns no conversations, so it never marks Chat
 or answers Delivered and leaves them pending for their owner. A live
 `listen --follow` feed includes those focus lines only with `--focus`; without
 it, the Server sends no focus events to the feed.
-Use `show --item-id ID [--chat]` to request
-a view on a device. `advisory-ack --item-id ID --advisory-id ID` records
+Use `show --item-id ID [--chat]` to open a message or its chat on a device.
+Use `show --url URL` to open an absolute URL. Both forms accept
+`--device NAME` or `--device-id ID` and an optional `--op-id ID`.
+URL shows require a Server and a receiving app that support them.
+`advisory-ack --item-id ID --advisory-id ID` records
 advisory delivery.
 
 ## Exit status
