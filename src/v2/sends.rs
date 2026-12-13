@@ -21,6 +21,7 @@ use super::{
 };
 
 pub struct SendInput<'a> {
+    pub mementos: &'a [String],
     pub wake_target: Option<crate::journal::WakeTarget>,
     pub session: Option<&'a str>,
     pub sender: &'a str,
@@ -120,6 +121,9 @@ pub fn send(
         "supersedes":input.supersedes,"supersedes_local":input.supersedes_local,
         "server_binding":client.server_binding(),"files":manifest,
     });
+    if !input.mementos.is_empty() {
+        inputs["mementos"] = json!(input.mementos);
+    }
     if !input.file_ids.is_empty() {
         inputs["file_ids"] = json!(input.file_ids);
     }
@@ -187,7 +191,7 @@ pub fn send(
     if !input.file_ids.is_empty() {
         body["file_ids"] = json!(input.file_ids);
     }
-    for field in ["recipients", "answer_policy", "progress_plan"] {
+    for field in ["recipients", "answer_policy", "progress_plan", "mementos"] {
         if let Some(value) = inputs.get(field) {
             body[field] = value.clone();
         }
@@ -197,6 +201,13 @@ pub fn send(
             .map_err(WriteFailure::local_refusal)?
             .into();
     }
+    if let Some(mementos) = body
+        .as_object_mut()
+        .and_then(|body| body.remove("mementos"))
+    {
+        body["message"]["mementos"] = mementos;
+    }
+    writes::check_mementos(client, &body)?;
     writes::check_choice_groups(client, "send", key, &body["message"])?;
     writes::check_new_alarm(
         client,
@@ -458,6 +469,7 @@ mod tests {
             let key = Uuid::new_v4();
             let people = vec!["person-a".to_owned()];
             let input = SendInput {
+                mementos: &[],
                 wake_target: None,
                 session: None,
                 sender: "app:sample",
@@ -552,6 +564,7 @@ mod tests {
         let mut journal = JournalStore::open(&root.0, "fixture", Uuid::nil()).unwrap();
         let key = Uuid::new_v4();
         let input = SendInput {
+            mementos: &[],
             wake_target: None,
             session: Some("new"),
             sender: "app:sample",
@@ -576,6 +589,7 @@ mod tests {
         use crate::test_tls::FixtureResponse;
         let session = Uuid::new_v4().to_string();
         let input = SendInput {
+            mementos: &[],
             wake_target: None,
             session: Some(&session),
             ..input
@@ -687,6 +701,7 @@ mod tests {
             ..MessageFieldOptions::default()
         };
         let input = SendInput {
+            mementos: &[],
             wake_target: None,
             session: Some("new"),
             sender: "app:sample",

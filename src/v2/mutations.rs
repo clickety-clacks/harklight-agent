@@ -70,6 +70,7 @@ pub fn submit(
         client.shared,
     )?;
     if let Ok(body) = serde_json::from_str::<Value>(&mutation.draft.body) {
+        writes::check_mementos(client, &body)?;
         writes::check_progress_capabilities(client, mutation.operation, op_id, &body)?;
     }
     let session = mutation.session.unwrap_or_else(Uuid::nil);
@@ -171,6 +172,7 @@ pub fn reply(
 }
 
 pub struct Revision<'a> {
+    pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,
     pub revision: u64,
     pub message: Option<Value>,
@@ -199,6 +201,9 @@ pub fn revise(
         content.remove("message_id");
         content.remove("supersedes");
         body["message"] = message;
+    }
+    if let Some(mementos) = revision.mementos {
+        body["message"]["mementos"] = json!(mementos);
     }
     if let Some(plan) = revision.progress_plan {
         body["progress_plan"] = plan.clone();
@@ -232,9 +237,10 @@ pub fn revise(
 }
 
 pub struct InteractiveRevision<'a> {
+    pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,
     pub revision: u64,
-    pub title: &'a str,
+    pub title: Option<&'a str>,
     pub body: Option<&'a str>,
     pub choices: &'a [String],
     pub clear_choices: bool,
@@ -288,9 +294,12 @@ pub fn revise_interactive(
             "base revision does not match the current message",
         ));
     }
-    let (message, warnings) = revised_message_with_fields(
+    let (mut message, warnings) = revised_message_with_fields(
         &item["message"],
-        revision.title,
+        revision
+            .title
+            .or_else(|| item["message"]["title"].as_str())
+            .ok_or_else(|| WriteFailure::local("message read has no title"))?,
         revision.body,
         revision.choices,
         revision.clear_choices,
@@ -300,11 +309,19 @@ pub fn revise_interactive(
     for warning in warnings {
         eprintln!("{warning}");
     }
+    if revision.mementos.is_some() {
+        let mut unchanged_content = message.clone();
+        unchanged_content["created_at"] = item["message"]["created_at"].clone();
+        if unchanged_content == item["message"] {
+            message = unchanged_content;
+        }
+    }
     client.report_reply_deprecation(revision.fields.reply, &message["answer_ui"]);
     revise(
         client,
         journal,
         Revision {
+            mementos: revision.mementos,
             item_id: revision.item_id,
             revision: revision.revision,
             message: Some(message),
@@ -326,6 +343,7 @@ pub fn progress(
     session: Uuid,
     request: &str,
     report: Option<&ProgressReport>,
+    mementos: Option<&[String]>,
     progress_plan: Option<&Value>,
     next_update_due: Option<&str>,
     op_id: Option<Uuid>,
@@ -371,7 +389,8 @@ pub fn progress(
     let message = report
         .map(|report| progress_content(&item["message"], report, now))
         .transpose()
-        .map_err(|error| WriteFailure::local_refusal(error.message))?;
+        .map_err(|error| WriteFailure::local_refusal(error.message))?
+        .or_else(|| mementos.map(|_| item["message"].clone()));
     let next_update_due_at_ms = next_update_due
         .map(|when| parse_next_update_due(when, now))
         .transpose()
@@ -380,6 +399,7 @@ pub fn progress(
         client,
         journal,
         Revision {
+            mementos,
             item_id: &item_id,
             revision,
             message,
@@ -543,6 +563,7 @@ mod tests {
             Some(&report),
             None,
             None,
+            None,
             Some(key),
         )
         .unwrap_err();
@@ -606,6 +627,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap_err();
         assert_eq!(failure.exit_code, 1);
@@ -624,6 +646,7 @@ mod tests {
         let client = client(&server);
         let key = Uuid::new_v4();
         let make = || Revision {
+            mementos: None,
             item_id: "opaque",
             revision: 4,
             message: Some(json!({"title":"Changed","created_at":1})),

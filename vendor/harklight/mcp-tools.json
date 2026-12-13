@@ -15,6 +15,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do."
+          },
           "title": {
             "type": "string",
             "minLength": 1
@@ -319,6 +326,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do. Replaces when present; omitted keeps the current array; [] clears."
+          },
           "session": {
             "type": "string",
             "description": "A UUIDv4."
@@ -379,6 +393,9 @@
           "request"
         ],
         "anyOf": [
+          {
+            "required": ["mementos"]
+          },
           {
             "required": ["percent", "stage"]
           },
@@ -581,6 +598,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "mementos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do. Replaces when present; omitted keeps the current array; [] clears."
+          },
           "item_id": {
             "type": "string",
             "description": "The Server item ID returned by send."
@@ -1232,6 +1256,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "memento": {
+            "type": "string",
+            "description": "Exact, case-sensitive match against any current memento. A memento is a string an agent attaches to a message so it can track the message back to any internal data structure of its own. Example: a Progress message tracking a topline carries the topline's ID as a memento, so the agent can later find that Progress message by searching for the topline ID. Harklight stores mementos exactly as given and never interprets them. Only agents see them; people never do."
+          },
           "q": {
             "type": "string",
             "minLength": 1

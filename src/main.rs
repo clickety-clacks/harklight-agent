@@ -122,6 +122,11 @@ enum Command {
     )]
     #[command(group(ArgGroup::new("recipients").args(["people", "group_id", "group_name"])))]
     Send {
+        /// Attach a memento to track this message back to any internal data structure
+        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// only agents see it. Repeat to attach several.
+        #[arg(long = "memento", action = clap::ArgAction::Append)]
+        mementos: Vec<String>,
         #[arg(long, value_name = "UUID|new")]
         session: Option<String>,
         #[arg(
@@ -272,7 +277,7 @@ enum Command {
             "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note", "blocked", "next_update_due", "progress_plan_json",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
-            "choice_groups_json"
+            "choice_groups_json", "mementos"
         ])]
         execute: bool,
         #[arg(long)]
@@ -283,6 +288,14 @@ enum Command {
         after_help = "Updates a Progress message in place under the same message ID. Give only the new percent, the current stage and an optional note: the CLI builds the bar's segments from the message's current revision. Raising the percent adds width to the stage, the same percent adds a zero-width visit (a stage change or note), and lowering it trims the newest widths first while keeping earlier notes.\n\nFor an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`; do not run a changed update. If the update is refused as stale, run `harklight-agent read --session <UUID>` to pick up the current revision, then run the update again."
     )]
     Progress {
+        /// Attach a memento to track this message back to any internal data structure
+        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// only agents see it. Repeat to attach several.
+        #[arg(long = "memento", action = clap::ArgAction::Append)]
+        mementos: Vec<String>,
+        /// Clear all mementos; leaving both options out keeps them.
+        #[arg(long, conflicts_with = "mementos")]
+        clear_mementos: bool,
         #[arg(long)]
         session: Uuid,
         #[arg(
@@ -292,7 +305,7 @@ enum Command {
         )]
         request: String,
         #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100),
-              required_unless_present = "progress_plan_json", requires = "stage")]
+              required_unless_present_any = ["progress_plan_json", "mementos", "clear_mementos"], requires = "stage")]
         percent: Option<u8>,
         #[arg(long, value_name = "LABEL", requires = "percent")]
         stage: Option<String>,
@@ -380,6 +393,9 @@ enum Command {
     },
     /// Search retained messages across the account, newest first.
     Search {
+        /// Find messages with this exact memento (case-sensitive). Agents only.
+        #[arg(long)]
+        memento: Option<String>,
         #[arg(long)]
         session: Option<Uuid>,
         #[arg(long)]
@@ -652,6 +668,14 @@ enum Command {
         after_help = "Only after a definite refusal (exit 2), correct the named input and submit a new revision. A prepared operation stays unchanged; use a new operation for the correction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>` using the same key and unchanged inputs; do not submit a changed revision."
     )]
     Revise {
+        /// Attach a memento to track this message back to any internal data structure
+        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// only agents see it. Repeat to attach several.
+        #[arg(long = "memento", action = clap::ArgAction::Append)]
+        mementos: Vec<String>,
+        /// Clear all mementos; leaving both options out keeps them.
+        #[arg(long, conflicts_with = "mementos")]
+        clear_mementos: bool,
         /// Enable shared conversation projections on this command.
         #[arg(long)]
         shared: bool,
@@ -662,7 +686,7 @@ enum Command {
         item_id: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         base_revision: u64,
-        #[arg(long, required_unless_present = "message_json")]
+        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos"])]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
             "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
@@ -1604,6 +1628,7 @@ fn run_device_read(cli: &Cli) {
                 }),
         ),
         Command::Search {
+            memento,
             session,
             sender,
             message_id,
@@ -1621,6 +1646,7 @@ fn run_device_read(cli: &Cli) {
                 page.as_deref(),
                 q.as_deref(),
                 *limit,
+                memento.as_deref(),
             ),
         ),
         Command::Messages {
@@ -1851,6 +1877,7 @@ fn run_device_write(cli: &Cli) {
         } => sends::execute(&client, &mut journal, *key),
         Command::Send {
             session,
+            mementos,
             sender_id: Some(sender),
             display_name,
             title: Some(title),
@@ -1917,6 +1944,7 @@ fn run_device_write(cli: &Cli) {
                 &client,
                 &mut journal,
                 &sends::SendInput {
+                    mementos,
                     wake_target: session.as_ref().and_then(|_| service::send_target(cli)),
                     session: session.as_deref(),
                     sender,
@@ -1982,6 +2010,8 @@ fn run_device_write(cli: &Cli) {
             *op_id,
         ),
         Command::Revise {
+            mementos,
+            clear_mementos,
             item_id,
             base_revision,
             message_json: Some(path),
@@ -2003,6 +2033,8 @@ fn run_device_write(cli: &Cli) {
                 &client,
                 &mut journal,
                 mutations::Revision {
+                    mementos: (*clear_mementos || !mementos.is_empty())
+                        .then_some(mementos.as_slice()),
                     item_id,
                     revision: *base_revision,
                     message: Some(message),
@@ -2018,9 +2050,11 @@ fn run_device_write(cli: &Cli) {
             )
         }
         Command::Revise {
+            mementos,
+            clear_mementos,
             item_id,
             base_revision,
-            title: Some(title),
+            title,
             body,
             choices,
             choices_json,
@@ -2062,9 +2096,11 @@ fn run_device_write(cli: &Cli) {
                 &client,
                 &mut journal,
                 mutations::InteractiveRevision {
+                    mementos: (*clear_mementos || !mementos.is_empty())
+                        .then_some(mementos.as_slice()),
                     item_id,
                     revision: *base_revision,
-                    title,
+                    title: title.as_deref(),
                     body: body.as_deref(),
                     choices,
                     clear_choices: *clear_choices,
@@ -2079,6 +2115,8 @@ fn run_device_write(cli: &Cli) {
             )
         }
         Command::Progress {
+            mementos,
+            clear_mementos,
             session,
             request,
             percent,
@@ -2103,6 +2141,7 @@ fn run_device_write(cli: &Cli) {
                 *session,
                 request,
                 report.as_ref(),
+                (*clear_mementos || !mementos.is_empty()).then_some(mementos.as_slice()),
                 progress_plan_json.as_ref(),
                 next_update_due.as_deref(),
                 *op_id,

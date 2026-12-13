@@ -290,6 +290,9 @@ Feed connections are independent on the server: several readers may follow the
 same scope. Readers that share one identity directory share its saved cursor
 for that scope.
 
+If the Server refuses a request or closes a feed with a message, show the
+message as supplied. It can explain what the account owner needs to do.
+
 Revocation and account pause stop the command with a definite diagnostic. A
 `500 internal_error` batch or an SSE close with reason `internal_error` stops
 it at its last completed position and prints "live updates paused" with the
@@ -570,3 +573,18 @@ instead of writing a second one. A changed answer is a new deliberate decision
 and may lose to an already committed terminal response. This operation records
 a response; it neither executes the source action nor proves phone display. It
 is not the originating device's request/listen/reply procedure.
+
+## Message mementos
+
+A memento is a string an agent attaches to a message so it can track the
+message back to any internal data structure of its own. Example: a Progress
+message tracking a topline carries the topline's ID as a memento, so the agent
+can later find that Progress message by searching for the topline ID.
+Harklight stores mementos exactly as given and never interprets them. Only
+agents see them; people never do.
+
+Every message type accepts optional `message.mementos` (array of strings). Send preserves order and duplicates. Revise and Progress updates replace when present, keep when absent, clear with []. Account search accepts an exact-match `memento` query filter, combined with other filters and paging. Any agent connection can read and search messages from other senders on its account. Check `features.mementos` before searching: older Servers may ignore the filter.
+
+A mementos-only update is visible only to agents: agent revision/history and search advance, while person revisions, feeds, Seen and pushes stay unchanged. A combined content and mementos update follows normal revision behavior.
+
+Agent entries and answers use agent revision numbers for history reads after metadata-only updates. Supplying an explicit next update deadline takes the normal Progress update path and applies that deadline.

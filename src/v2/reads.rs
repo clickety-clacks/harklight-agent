@@ -15,7 +15,7 @@ impl AgentClient {
         state: Option<&str>,
         page: Option<&str>,
     ) -> Result<Value, V2Error> {
-        self.account_search_text(session, sender, message_id, state, page, None, None)
+        self.account_search_text(session, sender, message_id, state, page, None, None, None)
     }
 
     /// Account search with the Server's text query (`q`) and page size (`limit`).
@@ -29,7 +29,11 @@ impl AgentClient {
         page: Option<&str>,
         q: Option<&str>,
         limit: Option<u64>,
+        memento: Option<&str>,
     ) -> Result<Value, V2Error> {
+        if memento.is_some() && self.capabilities()?["features"]["mementos"] != true {
+            return Err(V2Error::MementosUnsupported);
+        }
         let session = session.map(|session| session.to_string());
         let limit = limit.map(|limit| limit.to_string());
         let query: Vec<_> = [
@@ -39,6 +43,7 @@ impl AgentClient {
             ("state", state),
             ("page", page),
             ("q", q),
+            ("memento", memento),
             ("limit", limit.as_deref()),
         ]
         .into_iter()

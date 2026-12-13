@@ -461,6 +461,8 @@ fn refusal_detail(reason: &Option<String>, message: &Option<String>) -> String {
 
 #[derive(Debug, Error)]
 pub enum V2Error {
+    #[error("This Server does not support mementos.")]
+    MementosUnsupported,
     #[error("server request via configured address {address} failed: {source}")]
     Transport {
         address: String,
@@ -540,7 +542,8 @@ impl V2Error {
             Self::InvalidPath
             | Self::LocalFile(_)
             | Self::AmbiguousMessageId
-            | Self::AccountSearchUnsupported => false,
+            | Self::AccountSearchUnsupported
+            | Self::MementosUnsupported => false,
         }
     }
 }
