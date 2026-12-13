@@ -366,6 +366,14 @@ requested revision is no longer retained; it is gone.
 
 ## Handle events and outcomes
 
+After handling a reply or finishing the task, leave the Harklight conversation
+open and keep the background reply service running. Do not run `session end`
+or `service uninstall`, disconnect the account, or stop the service as cleanup.
+The Server closes Chat automatically, normally 10 minutes after the request is
+answered.
+Use `session end --session HANDLE` only to report that the originating agent
+conversation is permanently gone.
+
 Match `item_id`, `session` and `request_revision` against the saved request,
 and identify each entry by `entry_id` and its `rev`. Inspect the record `kind`
 and, for an entry, its `kind`, `author` and `delivery`; do not classify by body
@@ -535,9 +543,6 @@ immutable metadata including file names, lengths and digests), then call
 submits neither uploads nor the message. Execute uses only the saved inputs;
 recover uncertainty with the same operation. This facility does not create a
 listener or a delivery integration.
-
-Use `session end --session HANDLE` only when deliberately reporting that the
-originating session is gone; process exit by itself is not a person answer.
 
 ## Person-side search and response
 

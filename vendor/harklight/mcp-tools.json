@@ -1831,8 +1831,7 @@
         },
         "required": [
           "feedback"
-        ],
-        "additionalProperties": false
+        ]
       }
     }
   ]
