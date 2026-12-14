@@ -6,6 +6,8 @@ for a JSON line whenever that focus changes.
 
 When the person asks to see a message, run
 `harklight-agent show --item-id <id>`. Add `--chat` to open its Chat.
+Use `harklight-agent show --url <URL>` to open an absolute URL on the person's device.
+In MCP, pass `url` to `show`.
 To Show in a signed-in browser session, pass its exact `device_id` from
 `harklight-agent focus` as `--device-id <id>`. For native devices, use
 `--device-id <id>` or `--device <name>`, or omit the selector to use the most

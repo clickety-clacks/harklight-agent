@@ -327,9 +327,8 @@ class Journey:
         self.proxies.append(faulty)
         return client.with_env(HARKLIGHT_DEVICE_PORT=str(faulty.port)), faulty
 
-    def device_request(self, client, method, path, body=None, headers=None, server="main", raw=False):
-        """One HTTPS request as the person's enrolled device, for what the app does
-        and the Agent has no command for (push registration, focus, groups)."""
+    def device_connection(self, client, server="main"):
+        """An HTTPS connection authenticated as the person's enrolled device."""
         srv = self.server(server)
         identity = client.env["HARKLIGHT_IDENTITY_DIR"]
         context = ssl.create_default_context(cafile=srv["ca_file"])
@@ -338,6 +337,12 @@ class Journey:
         # Connect to the stack's address while verifying the certificate's name.
         connection._create_connection = lambda address, *a, **kw: socket.create_connection(
             (srv["connect"], address[1]), *a, **kw)
+        return connection
+
+    def device_request(self, client, method, path, body=None, headers=None, server="main", raw=False):
+        """One HTTPS request as the person's enrolled device, for what the app does
+        and the Agent has no command for (push registration, focus, groups)."""
+        connection = self.device_connection(client, server)
         headers = {"content-type": "application/json", **(headers or {})}
         if method in ("POST", "PUT", "PATCH", "DELETE"):
             headers.setdefault("idempotency-key", str(uuid.uuid4()))

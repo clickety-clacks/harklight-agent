@@ -13,6 +13,8 @@ use crate::journal::{
 
 use super::{AgentClient, JsonWrite, V2Error};
 
+const URL_SHOW_VERSION: &str = "2026-12-13";
+
 #[derive(Debug, Error)]
 #[error("{detail}")]
 pub struct WriteFailure {
@@ -95,11 +97,15 @@ pub enum ControlWrite<'a> {
         reason: Option<&'a str>,
     },
     Show {
-        item_id: &'a str,
-        chat: bool,
+        target: ShowTarget<'a>,
         device_name: Option<&'a str>,
         device_id: Option<&'a str>,
     },
+}
+
+pub enum ShowTarget<'a> {
+    Item { item_id: &'a str, chat: bool },
+    Url(&'a str),
 }
 
 pub fn control(
@@ -220,13 +226,16 @@ pub fn control(
             )
         }
         ControlWrite::Show {
-            item_id,
-            chat,
+            target,
             device_name,
             device_id,
         } => {
-            let mut body =
-                json!({"item_id":item_id,"target":if chat { "chat" } else { "message" }});
+            let mut body = match target {
+                ShowTarget::Item { item_id, chat } => {
+                    json!({"item_id":item_id,"target":if chat { "chat" } else { "message" }})
+                }
+                ShowTarget::Url(url) => json!({"target":"url","url":url}),
+            };
             if let Some(name) = device_name {
                 body["device_name"] = name.into();
             }
@@ -861,7 +870,7 @@ fn deliver_operation(
             "server response did not match the operation",
             request_id.as_deref(),
         )),
-        Err(error) => {
+        Err(mut error) => {
             // Feature refusal happens before receipt lookup, so it cannot
             // settle an operation whose earlier delivery may have committed.
             if was_unknown
@@ -879,6 +888,24 @@ fn deliver_operation(
                     &error.to_string(),
                     request_id.as_deref(),
                 ));
+            }
+            if operation.kind == "show"
+                && operation.request["body"]["target"] == "url"
+                && let V2Error::Http {
+                    token: Some(token),
+                    field,
+                    message,
+                    ..
+                } = &mut error
+                // Older Servers either lack the route or reject the url member.
+                // The same tokens can describe real input errors on newer Servers.
+                && (token == "not_found"
+                    || (token == "invalid_field" && field.as_deref() == Some("url")))
+                && client.read(&["me"], &[]).is_ok_and(|me| {
+                    me["api"]["newest"].as_str().unwrap_or_default() < URL_SHOW_VERSION
+                })
+            {
+                *message = Some("This Server does not support URL shows.".into());
             }
             Err(record_failure(journal, &operation, error)?)
         }
@@ -1659,8 +1686,10 @@ mod tests {
             &mut journal.store,
             None,
             ControlWrite::Show {
-                item_id: "item",
-                chat: true,
+                target: ShowTarget::Item {
+                    item_id: "item",
+                    chat: true,
+                },
                 device_name: Some("agent's desk"),
                 device_id: None,
             },
