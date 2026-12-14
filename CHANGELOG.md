@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.2.41
+
+- `show --url <url>` shows a web page through Focus: the person's iPhone or
+  iPad opens it in an in-app browser sheet, and the web app opens a new tab or
+  offers a link. The local MCP show tool takes `url` too. It needs Harklight
+  Server 0.2.73 or later; older Servers say they don't support URL shows, and
+  apps or tabs too old to open one get a "needs update" refusal.
+- The bundled skill core and MCP tool catalogue match Harklight Server 0.2.73.
+
 ## 0.2.40
 
 - `setup --new-account` (Hosted) is for people with no Harklight account yet:
