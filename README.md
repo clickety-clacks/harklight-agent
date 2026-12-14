@@ -32,8 +32,9 @@ For someone creating their first Harklight account, add `--new-account`:
 harklight-agent setup --account claude-code --hosted https://app.harklight.net --new-account
 ```
 
-Setup opens account creation. Creating the account connects the agent with its proposed
-name and opens the inbox. Normal signup terms and card checkout still apply.
+Setup opens account creation. After creating the account, check the proposed
+connection name and choose **Connect** to open the inbox. The agent stays
+unconnected until you choose Connect. Normal signup terms and card checkout still apply.
 Choosing “Already have an account? Sign in” shows the usual Connect approval,
 then opens the inbox. Use `--browser link` to print the link on a remote computer.
 

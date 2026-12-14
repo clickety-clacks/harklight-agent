@@ -29,7 +29,7 @@ fn approval(url: &str, browser: Browser, new_account: bool, json_output: bool) {
         emit(json!({"event":"approval_required","url":url}));
     } else if new_account {
         println!(
-            "Open this link to create your Harklight account. Your agent connects when signup finishes, and you land in your inbox:\n{url}\nWaiting for signup… (if interrupted, run the same setup command to continue)"
+            "Open this link to create your Harklight account, then check the connection name and choose Connect to open your inbox:\n{url}\nWaiting for Connect… (if interrupted, run the same setup command to continue)"
         );
         io::stdout()
             .flush()
