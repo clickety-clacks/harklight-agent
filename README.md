@@ -32,10 +32,13 @@ For someone creating their first Harklight account, add `--new-account`:
 harklight-agent setup --account claude-code --hosted https://app.harklight.net --new-account
 ```
 
-Setup opens account creation. Creating the account connects the agent with its proposed
-name and opens the inbox. Normal signup terms and card checkout still apply.
-Choosing “Already have an account? Sign in” shows the usual Connect approval,
-then opens the inbox. Use `--browser link` to print the link on a remote computer.
+Setup opens account creation. After creating your account, check the proposed
+connection name, edit it if you like, and choose **Connect**. This connects the agent
+and opens your inbox. If you already have an account, choose **Sign in**, then check
+the connection name and choose **Connect** to open your inbox.
+
+See [Harklight pricing](https://harklight.net/pricing/) for current Personal trial terms
+and Teams pricing. Use `--browser link` to print the link on a remote computer.
 
 That connects to Harklight Hosted. For a self-hosted Server, add its web address with
 `--server`:
