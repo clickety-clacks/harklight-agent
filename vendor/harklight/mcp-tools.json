@@ -1421,10 +1421,11 @@
           },
           "url": {
             "type": "string",
-            "description": "An absolute URL with a scheme. Supply either url or item_id."
+            "description": "An absolute URL with a scheme."
           },
           "chat": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Open Chat for the item_id."
           },
           "device_id": {
             "type": "string",
