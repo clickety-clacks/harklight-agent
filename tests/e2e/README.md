@@ -13,6 +13,7 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 | Variable | Meaning |
 |---|---|
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
+| `HARKLIGHT_E2E_CLAUDE` | Optional absolute path to a Claude Code CLI (v2.1.319 or later), for AG-20 |
 | `HARKLIGHT_E2E_PI` | Optional absolute path to a Pi CLI, to check real open and closed sessions in AG-16 with a local fixture model |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
 | `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01, UP-01) |
@@ -57,6 +58,8 @@ has every command the journey ran and what it printed.
 | AG-08b | Focus URL shows from the CLI and local MCP to a connected feed, conflicting arguments, and clear refusals for older clients and Servers. Enables `ATTENTION_SERVER_FOCUS_URL_SHOW` in a separate Server when needed |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
+| AG-19 | `listen` as an MCP task (`HARKLIGHT_MCP_TASKS=1`, protocol 2026-07-28): discovery, a working task that outlasts `timeout_seconds`, completion with the person's Chat, resuming on a new connection, failure and cancel; tasks off behaves as before |
+| AG-20 | a real Claude Code CLI (v2.1.319 or later) calls `listen` as a background MCP task and is told the person's Chat without a new prompt. Not run unless `HARKLIGHT_E2E_CLAUDE` names the `claude` binary |
 | AG-13, AG-13b | Progress due time (`--next-update-due`) on send and update, CLI and MCP, and its one-day default; a `progress_update_due` reminder on the feed, in the sent message's advisories and acknowledged. Not run on a Server that does not advertise `progress_reminders`; AG-13b waits up to 40 minutes for the first reminder |
 | AG-15, AG-15b, AG-15c | grouped choices, as the Server serves them, on their own Servers: one request with several questions, each with its own choices and Other; refusals; one answer per group read by the person and the sending agent; a shared request answered per person; an old and a new phone on one account (the grouped send refused with the split message) and a person with only new devices (accepted, answered per group; an older client sees it answered without the groups outcome). Made with direct requests that declare API version 2026-12-11 |
 | AG-12 to AG-12l | owner-declared delivery: systems sharing a connection hear everything and acknowledge only their own conversations; filters, long declarations, late declaration, one identity dir across a restart, upgrade from an older Server and Agent (set `HARKLIGHT_E2E_PREVIOUS_AGENT` to an older `harklight-agent`), listening that follows the owner, a Server rollback and re-upgrade, shared conversations and their receipts from another connection, a connection removed during a baseline, a `focus --follow` follower that acknowledges nothing |

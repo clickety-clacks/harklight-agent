@@ -129,7 +129,7 @@ fn carried_progress(message: &Value) -> Result<(u64, Vec<Value>), CommandError> 
     Ok((percent, segments.clone()))
 }
 
-pub(super) fn rfc3339_utc(ms: u64) -> String {
+pub(crate) fn rfc3339_utc(ms: u64) -> String {
     let seconds = (ms / 1000) as i64;
     let millis = ms % 1000;
     let days = seconds.div_euclid(86_400);
