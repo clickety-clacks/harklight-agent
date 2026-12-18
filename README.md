@@ -344,18 +344,19 @@ Desktop agents aren't woken when a reply arrives. While the agent is running, it
 calling `listen` again.
 
 A client that supports MCP tasks (protocol revision 2026-07-28, for example Claude Code
-v2.1.319 or later) can instead have `listen` answered as a task. Start the server with
-`HARKLIGHT_MCP_TASKS=1` in the entry's `env`. `listen` then returns a task at once, its
+v2.1.319 or later) can instead have `listen` answered as a task. When it declares the
+tasks extension, `listen` returns a task at once, its
 status stays `working` until the person's answer or Chat arrives (`timeout_seconds`
 lapsing doesn't end it), and it completes with the result `listen` would have returned,
 so the client is told when the person answers without anyone holding `listen` open.
-Without the variable, `harklight-agent mcp` speaks only the protocol revisions
-up to 2025-11-25, as before; a 2026-07-28 client falls back to 2025-11-25.
+A client that doesn't declare tasks, or that opens with `initialize` on an earlier revision
+(a 2026-07-28 `initialize` is answered with 2025-11-25), gets the ordinary `listen` and the
+same behaviour as before.
 Tasks are kept in the state directory (`mcp-tasks`), so a task id is still answered after
 the client reconnects or restarts, and a completed task keeps its result for seven days.
 `tasks/cancel` stops a task as cancelling a `listen` call does.
 
-With the same variable the server also offers one MCP event, `harklight.activity`
+The server also offers one MCP event, `harklight.activity`
 (extension `io.modelcontextprotocol/events`, push delivery over the stdio stream). A client
 that supports MCP events, such as Claude Code v2.1.349 or later started with
 `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` in an interactive terminal session, can subscribe with

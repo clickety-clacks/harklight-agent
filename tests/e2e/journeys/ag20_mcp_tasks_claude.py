@@ -25,7 +25,7 @@ def run(j):
     with open(config, "w") as f:
         json.dump({"mcpServers": {"harklight": {
             "type": "stdio", "command": agent.binary, "args": ["mcp"],
-            "env": {**agent.env, "HARKLIGHT_MCP_TASKS": "1", "XDG_DATA_HOME": data}}}}, f)
+            "env": {**agent.env, "XDG_DATA_HOME": data}}}}, f)
     os.makedirs(f"{j.work}/cwd")
     environment = {k: v for k, v in os.environ.items() if not k.startswith(("HARKLIGHT_", "TIGHTBEAM_HARKLIGHT"))}
     environment.update(CLAUDE_AUTO_BACKGROUND_TASKS="1", XDG_DATA_HOME=data)
