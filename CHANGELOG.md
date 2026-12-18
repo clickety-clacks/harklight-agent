@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `harklight-agent mcp` tells agents more plainly how to hear back: call
+  `listen` after a send and again after every return, act on an answer, and
+  keep listening for Chat until `chat.closes_at_ms`. Wording only.
+
 ## 0.2.43
 
 - `listen` as an MCP task and the `harklight.activity` MCP event are on by
