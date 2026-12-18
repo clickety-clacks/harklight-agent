@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.42
+
 - With `HARKLIGHT_MCP_TASKS=1`, `harklight-agent mcp` also speaks MCP protocol
   2026-07-28 and answers `listen` as an MCP task for clients that support MCP
   tasks (Claude Code v2.1.319 or later): the call returns a task at once and
@@ -99,6 +101,8 @@
   guide.
 
 ## Unreleased
+
+## 0.2.42
 
 - Ship separate standard Harklight guides for Codex, Claude Code, Pi,
   Antigravity and Tightbeam. Setup and upgrade refresh select the matching
