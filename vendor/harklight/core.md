@@ -156,9 +156,15 @@ Use `--progress-plan-json '{"steps":["Import","Verify"],"current_step":"Verify"}
 on send or on the existing `progress` command. On an update, omit
 `--percent` and `--stage` to edit just the plan or current step. A plan-only
 edit preserves the reported progress, notes, blocked reason and existing
-deadline unless you set a new deadline. Omit either plan member to leave it
+deadline unless you set a new deadline. Omit any plan member to leave it
 as it is, or set it to `null` to clear it. The Server advertises support as
 `progress_plan`.
+
+Mark steps done with `done_steps`, a list of step labels in any order, for
+example `--progress-plan-json '{"done_steps":["Import","Publish"]}'`. Steps
+need not finish in sequence. Send the whole list each time; `null` clears it.
+Without `done_steps`, apps treat the steps before the current step as done.
+The Server advertises support as `progress_plan_done_steps`.
 
 Say when you expect to send the next update with `--next-update-due` on the
 send or on any `progress` update: an RFC 3339 time or a duration from now such
