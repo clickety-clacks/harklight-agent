@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.43
+
 - `listen` as an MCP task and the `harklight.activity` MCP event are on by
   default in `harklight-agent mcp`; `HARKLIGHT_MCP_TASKS` is gone. They apply
   only to clients that declare MCP tasks or events on protocol 2026-07-28;
@@ -11,6 +13,7 @@
   client that supports MCP events (Claude Code with
   `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`) starts a turn when the person answers
   or chats.
+
 ## 0.2.42
 
 - `harklight-agent mcp` also speaks MCP protocol
@@ -110,6 +113,7 @@
   guide.
 
 ## Unreleased
+
 
 ## 0.2.42
 
