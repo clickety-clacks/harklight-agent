@@ -50,7 +50,7 @@ With the MCP tools, `listen` can run as an MCP task for a client that supports M
 It then completes with exactly what `listen` would have returned, so you don't keep `listen`
 open. Treat what it returns as you would from `listen`. Other clients get the ordinary `listen`.
 
-With the same setting the MCP server offers an event, `harklight.activity`, to clients that support
+The MCP server also offers an event, `harklight.activity`, to clients that support
 MCP events (Claude Code with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`). Subscribe with the arguments
 `listen` takes, such as `session`; when the person answers or chats, the event arrives with what
 `listen` would have returned and starts a turn, so you needn't call `listen`.

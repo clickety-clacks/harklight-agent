@@ -26,7 +26,7 @@ def run(j):
     with open(config, "w") as f:
         json.dump({"mcpServers": {"harklight": {
             "type": "stdio", "command": agent.binary, "args": ["mcp"],
-            "env": {**agent.env, "HARKLIGHT_MCP_TASKS": "1", "XDG_DATA_HOME": data}}}}, f)
+            "env": {**agent.env, "XDG_DATA_HOME": data}}}}, f)
     os.makedirs(f"{j.work}/cwd")
     name = f"ag21-{j.token}"
     clean = [f"-u {k}" for k in os.environ if k.startswith(("HARKLIGHT_", "TIGHTBEAM_HARKLIGHT"))]

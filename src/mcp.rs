@@ -247,8 +247,8 @@ pub struct Server<R: Runner> {
     /// The client's name from `initialize`, for Servers that don't report
     /// the connection name.
     client_name: Mutex<Option<String>>,
-    /// `listen` as an MCP task, and the 2026-07-28 revision it needs; off
-    /// unless `HARKLIGHT_MCP_TASKS` is set.
+    /// `listen` as an MCP task and the activity event, and the 2026-07-28
+    /// revision they need. Unit tests that don't exercise them leave it unset.
     tasks: Option<Arc<Tasks>>,
 }
 

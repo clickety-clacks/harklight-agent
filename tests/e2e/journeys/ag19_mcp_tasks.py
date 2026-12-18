@@ -16,10 +16,9 @@ MODERN = "2026-07-28"
 class Modern:
     """The real `harklight-agent mcp` server spoken to over stdio, without a handshake."""
 
-    def __init__(self, j, client, tasks=True):
+    def __init__(self, j, client):
         self.j, self.next_id, self.client = j, 0, client
-        self.stream = client.with_env(HARKLIGHT_MCP_TASKS="1").stream("mcp", stdin=True) if tasks \
-            else client.stream("mcp", stdin=True)
+        self.stream = client.stream("mcp", stdin=True)
 
     def send(self, message):
         self.j.log(f"> {json.dumps(message)[:2000]}")
@@ -51,15 +50,6 @@ def run(j):
     agent, phone = j.agent(), j.device()
     sent = j.send(agent, "--choice", "Yes", "--choice", "No")
     scope = {"session": sent.session, "timeout_seconds": 1}
-
-    # Without the flag the server is today's: no discovery, and the 2026-07-28 handshake is pushed back.
-    off = Modern(j, agent, tasks=False)
-    j.equal(off.request("server/discover")["error"]["code"], -32601, "with tasks off there is no discovery")
-    legacy = off.request("initialize", {"protocolVersion": MODERN, "capabilities": {},
-                                       "clientInfo": {"name": "e2e", "version": "1"}}, version=None)
-    j.equal(legacy["result"]["protocolVersion"], "2025-11-25", "with tasks off a 2026-07-28 client is pushed back")
-    j.equal(off.request("events/list")["error"]["code"], -32601, "with tasks off there are no events")
-    j.equal(off.close(), 0, "the server exits when its client closes")
 
     on = Modern(j, agent)
     found = on.request("server/discover")["result"]
