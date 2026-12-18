@@ -861,7 +861,7 @@ enum Command {
     JournalId,
     /// Serve this computer's connection to desktop agents as an MCP server over stdio.
     #[command(
-        after_help = "Desktop agents such as Claude Desktop and Cursor launch this command themselves. Each MCP tool runs the matching harklight-agent command with this computer's identity, state directory and journal, so its behaviour, refusals and op_id retries are the CLI's own. Tool names, arguments and results match Harklight Hosted's MCP."
+        after_help = "Desktop agents such as Claude Desktop and Cursor launch this command themselves. Each MCP tool runs the matching harklight-agent command with this computer's identity, state directory and journal, so its behaviour, refusals and op_id retries are the CLI's own. Tool names, arguments and results match Harklight Hosted's MCP. With HARKLIGHT_MCP_TASKS=1, listen can run as an MCP task (protocol 2026-07-28) for clients that support MCP tasks: it returns a task at once and completes with what listen would have returned when the person answers or chats."
     )]
     Mcp,
     #[command(
@@ -1400,12 +1400,25 @@ fn run_mcp(cli: &Cli) -> i32 {
             .collect::<Vec<_>>()
             .join("; ")
     });
+    // `listen` as an MCP task is off unless HARKLIGHT_MCP_TASKS is set.
+    let tasks = std::env::var("HARKLIGHT_MCP_TASKS")
+        .is_ok_and(|value| !value.is_empty() && value != "0")
+        .then(|| {
+            let root = cli
+                .state_dir
+                .clone()
+                .map(Ok)
+                .unwrap_or_else(default_state_root)
+                .unwrap_or_else(|error| fail(error.to_string(), 1));
+            std::sync::Arc::new(harklight_agent::mcp::Tasks::new(root.join("mcp-tasks")))
+        });
     harklight_agent::mcp::serve(
         harklight_agent::mcp::CliRunner::new(exe, global)
             .with_first(first_connection_args(cli))
             .with_intent(cli.intent.clone()),
         connection_name,
         accounts,
+        tasks,
     )
 }
 

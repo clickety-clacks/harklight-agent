@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+- With `HARKLIGHT_MCP_TASKS=1`, `harklight-agent mcp` also speaks MCP protocol
+  2026-07-28 and answers `listen` as an MCP task for clients that support MCP
+  tasks (Claude Code v2.1.319 or later): the call returns a task at once and
+  completes with what `listen` would have returned when the person answers or
+  chats, so the client is told without holding `listen` open. Off by default;
+  without it the server is unchanged.
+
 ## 0.2.41
 
 - `show --url <url>` shows a web page through Focus: the person's iPhone or
