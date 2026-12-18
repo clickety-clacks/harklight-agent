@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- With the same `HARKLIGHT_MCP_TASKS=1`, `harklight-agent mcp` offers one MCP event,
+  `harklight.activity` (push), carrying what `listen` returns for a session, so a
+  client that supports MCP events (Claude Code with
+  `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`) starts a turn when the person answers
+  or chats.
 ## 0.2.42
 
 - With `HARKLIGHT_MCP_TASKS=1`, `harklight-agent mcp` also speaks MCP protocol

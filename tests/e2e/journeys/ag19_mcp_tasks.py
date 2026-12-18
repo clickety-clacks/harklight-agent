@@ -8,6 +8,8 @@ from harness import Failed, wait_until
 from . import Journey
 
 TASKS = "io.modelcontextprotocol/tasks"
+EVENTS = "io.modelcontextprotocol/events"
+SUBSCRIPTION = "io.modelcontextprotocol/subscriptionId"
 MODERN = "2026-07-28"
 
 
@@ -56,13 +58,15 @@ def run(j):
     legacy = off.request("initialize", {"protocolVersion": MODERN, "capabilities": {},
                                        "clientInfo": {"name": "e2e", "version": "1"}}, version=None)
     j.equal(legacy["result"]["protocolVersion"], "2025-11-25", "with tasks off a 2026-07-28 client is pushed back")
+    j.equal(off.request("events/list")["error"]["code"], -32601, "with tasks off there are no events")
     j.equal(off.close(), 0, "the server exits when its client closes")
 
     on = Modern(j, agent)
     found = on.request("server/discover")["result"]
     j.check(found["resultType"] == "complete" and MODERN in found["supportedVersions"]
             and "2025-11-25" in found["supportedVersions"], "discovery lists the revisions")
-    j.equal(found["capabilities"]["extensions"], {TASKS: {}}, "discovery advertises the tasks extension")
+    j.equal(found["capabilities"]["extensions"], {TASKS: {}, EVENTS: {}},
+            "discovery advertises the tasks and events extensions")
     j.equal(on.request("tools/list", version="1900-01-01")["error"]["code"], -32022,
             "an unknown revision is an unsupported protocol version error")
     listed = on.request("tools/list")["result"]
@@ -103,6 +107,31 @@ def run(j):
     again = on.listen(task=False, **scope)["result"]
     j.check("hello task" not in json.dumps(again) and again["structuredContent"]["timed_out"] is True,
             "a plain listen afterwards does not hear it again")
+
+    # The same activity as an event on a push stream.
+    listed = on.request("events/list")["result"]
+    [event] = listed["events"]
+    j.equal((event["name"], event["delivery"]), ("harklight.activity", ["push"]), "events/list offers the activity event")
+    j.check("session" in event["inputSchema"]["properties"] and "timeout_seconds" not in event["inputSchema"]["properties"],
+            "its arguments are listen's, without timeout_seconds")
+    stream_id = on.next_id + 1
+    on.send({"jsonrpc": "2.0", "id": stream_id, "method": "events/stream", "params": {
+        "name": "harklight.activity", "arguments": {"session": sent.session}, "cursor": None,
+        "_meta": {"io.modelcontextprotocol/protocolVersion": MODERN}}})
+    on.next_id = stream_id
+    active = on.stream.event(lambda m: m.get("method") == "notifications/events/active", "the stream's confirmation")
+    j.equal((active["params"]["cursor"], active["params"]["_meta"][SUBSCRIPTION]), (None, stream_id),
+            "the stream is confirmed and tagged with its request id")
+    phone.ok("person-reply", "--item-id", sent.item, "--text", "hello event")
+    pushed = on.stream.event(lambda m: m.get("method") == "notifications/events/event", "the pushed event")["params"]
+    j.check("hello event" in json.dumps(pushed["data"]) and pushed["name"] == "harklight.activity"
+            and pushed["_meta"][SUBSCRIPTION] == stream_id and "timed_out" not in pushed["data"],
+            "the person's Chat arrives as an event carrying what listen returns")
+    on.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": stream_id}})
+    time.sleep(1)
+    after = on.listen(task=False, **scope)["result"]
+    j.check("hello event" not in json.dumps(after) and after["structuredContent"]["timed_out"] is True,
+            "a cancelled stream stops listening, and what it delivered is not delivered again")
 
     # A task id stays answerable on a new connection, while working and once completed.
     second = on.listen(**scope)["result"]["taskId"]

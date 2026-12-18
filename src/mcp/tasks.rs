@@ -30,7 +30,7 @@ pub const EXTENSION: &str = "io.modelcontextprotocol/tasks";
 const TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const POLL_INTERVAL_MS: u64 = 10_000;
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
