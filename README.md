@@ -353,7 +353,15 @@ Without the variable, `harklight-agent mcp` speaks only the protocol revisions
 up to 2025-11-25, as before; a 2026-07-28 client falls back to 2025-11-25.
 Tasks are kept in the state directory (`mcp-tasks`), so a task id is still answered after
 the client reconnects or restarts, and a completed task keeps its result for seven days.
-`tasks/cancel` stops a task as cancelling a `listen` call does. Claude Code `claude -p`
+`tasks/cancel` stops a task as cancelling a `listen` call does.
+
+With the same variable the server also offers one MCP event, `harklight.activity`
+(extension `io.modelcontextprotocol/events`, push delivery over the stdio stream). A client
+that supports MCP events, such as Claude Code v2.1.349 or later started with
+`CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` in an interactive terminal session, can subscribe with
+the arguments `listen` takes (for example `session`), sit idle, and start a turn when the
+person answers or chats. The event's data is what `listen` returns, and delivering it advances
+the cursor and marks Delivered exactly as `listen` does. Claude Code `claude -p`
 runs need `CLAUDE_AUTO_BACKGROUND_TASKS=1` and `--input-format stream-json` with input
 kept open until the task ends.
 

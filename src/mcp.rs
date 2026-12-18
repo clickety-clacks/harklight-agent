@@ -6,6 +6,7 @@
 //! the result shape of Hosted's MCP tools. Behaviour, refusals, idempotency
 //! (`op_id`) and file handling are the CLI's own.
 
+mod events;
 mod tasks;
 mod tools;
 
@@ -268,6 +269,11 @@ pub enum Action {
         id: Value,
         arguments: Map<String, Value>,
     },
+    /// Deliver the person's activity as `harklight.activity` events.
+    EventStream {
+        id: Value,
+        arguments: Map<String, Value>,
+    },
     TaskGet {
         id: Value,
         task_id: String,
@@ -404,6 +410,23 @@ impl<R: Runner> Server<R> {
                     };
                 }
                 // Nothing a task asks for needs input from the client.
+                "events/list" => {
+                    let note = self.accounts_note.as_ref().map(|note| note());
+                    return Action::Reply(complete(
+                        id,
+                        json!({"events": [events::descriptor(note.as_deref())]}),
+                    ));
+                }
+                "events/stream" => {
+                    let arguments = params.get("arguments").and_then(Value::as_object);
+                    if params.get("name").and_then(Value::as_str) != Some(events::NAME) {
+                        return Action::Reply(rpc_error(id, -32602, "Unknown event"));
+                    }
+                    return Action::EventStream {
+                        id,
+                        arguments: arguments.cloned().unwrap_or_default(),
+                    };
+                }
                 "tasks/update" => return Action::Reply(complete(id, json!({}))),
                 "server/discover" => {
                     let supported: Vec<&str> = [MODERN]
@@ -414,7 +437,9 @@ impl<R: Runner> Server<R> {
                         id,
                         json!({
                             "supportedVersions": supported,
-                            "capabilities": {"tools": {}, "extensions": {tasks::EXTENSION: {}}},
+                            "capabilities": {"tools": {}, "extensions": {
+                            tasks::EXTENSION: {}, events::EXTENSION: {},
+                        }},
                             "_meta": {"io.modelcontextprotocol/serverInfo": {
                                 "name": "harklight", "title": "Harklight",
                                 "version": env!("CARGO_PKG_VERSION"),
@@ -595,6 +620,21 @@ pub fn serve<R: Runner + Send + 'static>(
                     }
                 };
                 write_frame(&out, &reply);
+            }
+            Action::EventStream { id, arguments } => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                inflight
+                    .lock()
+                    .unwrap()
+                    .insert(request_key(&id), cancel.clone());
+                let (server, out, inflight) = (server.clone(), out.clone(), inflight.clone());
+                calls.push(thread::spawn(move || {
+                    events::stream(&server, &id, &arguments, &cancel, &|frame| {
+                        write_frame(&out, &frame)
+                    });
+                    inflight.lock().unwrap().remove(&request_key(&id));
+                }));
+                calls.retain(|call| !call.is_finished());
             }
             Action::TaskGet { id, task_id } => {
                 let Some(tasks) = &tasks else { continue };
