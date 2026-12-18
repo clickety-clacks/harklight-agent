@@ -12,7 +12,7 @@
   "tools": [
     {
       "name": "send",
-      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. Get the answer with listen or read.",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. send does not return the answer: if you want one, call listen next with this message's session.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -438,7 +438,7 @@
     },
     {
       "name": "listen",
-      "description": "Wait for the person: like `harklight-agent listen --next`, block until answers, Chat or other changes arrive (or timeout_seconds pass) and return them. Call again to keep listening.",
+      "description": "Wait for the person: like `harklight-agent listen --next`, block until answers, Chat or other changes arrive (or timeout_seconds pass) and return them. Each call returns once: call it again every time it returns, even with timed_out, or when it only repeats the answer marked delivered or your own reply. An answer closes the request (terminal is set): act on it, then keep listening, because the person can still Chat until chat.closes_at_ms, normally 10 minutes later. Answer Chat with reply.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -554,7 +554,7 @@
     },
     {
       "name": "reply",
-      "description": "Reply in Chat, like `harklight-agent reply`.",
+      "description": "Reply in Chat, like `harklight-agent reply`. Works until Chat closes (chat.closes_at_ms), including after the person has answered. Then call listen again.",
       "inputSchema": {
         "type": "object",
         "properties": {

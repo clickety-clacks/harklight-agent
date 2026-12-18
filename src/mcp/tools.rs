@@ -87,7 +87,7 @@ pub fn with_account_argument(accounts: Option<&str>, tasks: bool) -> Vec<Value> 
         .map(|mut tool| {
             let feed = matches!(tool["name"].as_str(), Some("read" | "listen"));
             if tasks && tool["name"] == "listen" {
-                let note = " A client that supports MCP tasks (protocol 2026-07-28) gets a task at once: its status stays working until the person's answer or Chat arrives, then completes with what this call would have returned, so you needn't keep listen open.";
+                let note = " A client that supports MCP tasks (protocol 2026-07-28) gets a task at once: its status stays working until the person's answer or Chat arrives, then completes with what this call would have returned. You needn't hold the call open, but call listen again after each task completes.";
                 if let Some(text) = tool["description"].as_str() {
                     tool["description"] = format!("{text}{note}").into();
                 }
