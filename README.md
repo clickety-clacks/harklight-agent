@@ -147,7 +147,8 @@ Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when
 `~/.claude` exists. In Claude Code, ask “Ask me through Harklight whether to proceed, then
 wait for my answer.” Claude Code sends as `Claude Code`.
 
-**Waking on a reply: supported.** After sending, Claude runs
+**Waking on a reply: supported.** Without the [Harklight plugin](#harklight-plugin-for-claude-code)
+running, after sending, Claude runs
 `harklight-agent --account claude-code listen --next --session <session>` as a background Bash command and ends
 its turn. When you reply, the command exits and Claude Code starts a new turn with your
 answer, even if the session was idle. Claude handles it, records the handoff and outcome,
