@@ -157,30 +157,22 @@ interactive terminal or a `claude --bg` session.
 For a short wait, Claude can instead stream `harklight-agent --account claude-code listen --follow
 --session <session>` into the session with the Monitor tool, which stops after 30 minutes at most. To
 continue a session that isn't open anywhere, run
-`claude -p --resume <session-id> "Read the Harklight reply"`. Claude Code channels, a
-research preview, can push events into a running session, but Harklight has no channel
-server.
+`claude -p --resume <session-id> "Read the Harklight reply"`.
 
 Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
 
-### Channel development interface
+### Harklight plugin for Claude Code
 
-The draft [Harklight Channel plugin](https://github.com/clickety-clacks/harklight-claude-plugin)
-uses the session ID Claude Code supplies as `CLAUDE_CODE_SESSION_ID` to the plugin
-and its shell tools. A send on the `claude-code` account records the route when
-the plugin's session socket is present at `/tmp/harklight-claude-<uuid>/channel.sock`.
-Claude Code controls Channel activation and still requires its Channel launch
-flag. The service offers one newline-delimited
-JSON envelope per connection with `id`, `session` and `update` fields. The ID is
-qualified by the Harklight connection. The plugin forwards the envelope into the
-open session over MCP stdio.
+With the [Harklight plugin](https://github.com/clickety-clacks/harklight-claude-plugin),
+answers and Chat arrive in the Claude Code conversation that asked, without the background
+command above. It needs Claude Code 2.1.336 or later and the `claude-code` account:
 
-Claude Code does not acknowledge Channel notifications. The service records the
-offer durably before writing it, skips repeat offers and leaves the reply pending
-on the Server for `read --session <handle>`. If the socket is unavailable after
-a send registered a route, the service keeps the update queued and offers it
-when that session's socket returns. The interface has no closed-session resume
-behavior.
+```sh
+claude plugin install harklight --marketplace clickety-clacks/harklight-claude-plugin
+```
+
+See the [plugin's README](https://github.com/clickety-clacks/harklight-claude-plugin#readme)
+for what else it needs and how to update or remove it.
 
 ### Optional waiting notices
 
