@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The skill tells agents to write every request for someone who hasn't followed
+  the work, so the person can answer without opening anything else. Wording
+  only.
+
 ## 0.2.45
 
 - Progress plans accept `done_steps`, the labels of the steps that are done, in
