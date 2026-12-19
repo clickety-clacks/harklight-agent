@@ -727,6 +727,10 @@ operation journal.
   to a Progress send or update. Use the same `progress_plan` object in MCP.
   On an update, omit percent and stage to edit only the plan while keeping the
   current report. Omit a plan member to retain it or use `null` to clear it.
+  Mark steps done in any order with `done_steps`, a list of step labels, for
+  example `--progress-plan-json '{"done_steps":["Verify"]}'`. Without it,
+  apps treat the steps before the current step as done. The Server advertises
+  support as `progress_plan_done_steps`.
   A plan-only edit keeps the deadline and reminder cycle unless you supply a
   new deadline. Ordinary Progress reports keep their usual deadline behavior.
 - Add `--blocked REASON` to a Progress `send` or `progress` update to show

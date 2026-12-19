@@ -117,3 +117,60 @@ JOURNEYS = [Journey("AG-13d Independent edits to Progress plan and current step"
                     ["fyi-progress"], planned_progress),
             Journey("AG-13e Planned and blocked Progress share the same reminder cycle",
                     ["fyi-progress"], combined_progress)]
+
+
+def done_steps(j):
+    agent = j.agent()
+    features = agent.ok("capabilities").get("features") or {}
+    if features.get("progress_plan_done_steps") is not True:
+        raise DoesNotApply("Server does not advertise progress_plan_done_steps")
+    person = j.device()
+
+    def check(item, plan, label):
+        j.equal(sent_message(agent, item)["message"]["progress"].get("plan"), plan,
+                f"agent reads {label}")
+        j.equal(j.item(person, item)["message"]["progress"].get("plan"), plan,
+                f"person reads {label}")
+
+    steps = ["Build", "Verify", "Publish"]
+    created = {"steps": steps, "current_step": "Build", "done_steps": ["Publish"]}
+    sent = send_progress(j, agent, "--progress-plan-json", json.dumps(created))
+    item, session = sent["item_id"], sent["session_handle"]
+    check(item, created, "done steps set on create")
+
+    def update(plan):
+        agent.ok("progress", "--session", session, "--request", item,
+                 "--progress-plan-json", json.dumps(plan))
+
+    update({"done_steps": ["Publish", "Build"]})
+    check(item, {**created, "done_steps": ["Publish", "Build"]}, "done steps changed out of order")
+    update({"current_step": "Verify"})
+    check(item, {"steps": steps, "current_step": "Verify", "done_steps": ["Publish", "Build"]},
+          "done steps kept when the update omits them")
+    agent.ok("progress", "--session", session, "--request", item, "--percent", "70", "--stage", "verify")
+    check(item, {"steps": steps, "current_step": "Verify", "done_steps": ["Publish", "Build"]},
+          "done steps kept through an ordinary Progress report")
+    update({"done_steps": None})
+    check(item, {"steps": steps, "current_step": "Verify"}, "done steps cleared with null")
+
+    old = {"steps": steps, "current_step": "Verify"}
+    plain = send_progress(j, agent, "--progress-plan-json", json.dumps(old))
+    check(plain["item_id"], old, "a plan without done steps unchanged")
+
+    mcp = Session(j, agent, "agent")
+    mcp.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                               "clientInfo": {"name": "e2e", "version": "1"}})
+    mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    made = mcp.ok("send", title=j.unique("MCP done steps"), type="progress", session="new",
+                  progress={"percent": 10, "stage": "prepare"}, progress_plan=created)["message"]
+    check(made["item_id"], created, "MCP done steps on create")
+    mcp.ok("progress", session=made["session"], request=made["item_id"],
+           progress_plan={"done_steps": ["Verify"]})
+    check(made["item_id"], {**created, "done_steps": ["Verify"]}, "MCP done steps on update")
+    mcp.ok("progress", session=made["session"], request=made["item_id"],
+           progress_plan={"done_steps": None})
+    check(made["item_id"], {"steps": steps, "current_step": "Build"}, "MCP done steps cleared")
+
+
+JOURNEYS.append(Journey("AG-13f Progress plan steps marked done in any order",
+                        ["fyi-progress"], done_steps))

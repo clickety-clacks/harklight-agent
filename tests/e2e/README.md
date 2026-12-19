@@ -58,6 +58,7 @@ has every command the journey ran and what it printed.
 | AG-08b | Focus URL shows from the CLI and local MCP to a connected feed, conflicting arguments, and clear refusals for older clients and Servers. Enables `ATTENTION_SERVER_FOCUS_URL_SHOW` in a separate Server when needed |
 | AG-09 | shared messages and groups |
 | AG-10 | one MCP session that calls every tool |
+| AG-13f | Progress plan `done_steps` through the CLI and MCP: set on create, changed out of order on update, kept when omitted, cleared with null, and absent from a plan that never set it. Not run on a Server that does not advertise `progress_plan_done_steps` |
 | AG-19 | `listen` as an MCP task (protocol 2026-07-28, no setting needed): discovery, events, a working task that outlasts `timeout_seconds`, completion with the person's Chat, resuming on a new connection, failure and cancel; a 2026-07-28 `initialize` and a plain `listen` behave as before |
 | AG-21 | a real interactive Claude Code CLI (v2.1.352 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, in tmux) subscribes to the `harklight.activity` event, sits idle, and starts a turn that reports the person's Chat. Not run unless `HARKLIGHT_E2E_CLAUDE` names the binary and tmux is installed |
 | AG-20 | a real Claude Code CLI (v2.1.319 or later) calls `listen` as a background MCP task and is told the person's Chat without a new prompt. Not run unless `HARKLIGHT_E2E_CLAUDE` names the `claude` binary |

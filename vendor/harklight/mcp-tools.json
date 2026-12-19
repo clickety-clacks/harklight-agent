@@ -290,7 +290,7 @@
           },
           "progress_plan": {
             "type": "object",
-            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "description": "Edit steps, current_step or done_steps independently. Omit a member to retain it or use null to clear it.",
             "properties": {
               "steps": {
                 "type": [
@@ -306,6 +306,16 @@
                   "string",
                   "null"
                 ]
+              },
+              "done_steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels of the steps that are done, in any order."
               }
             }
           },
@@ -368,7 +378,7 @@
           },
           "progress_plan": {
             "type": "object",
-            "description": "Edit either field independently. Omit a member to retain it or use null to clear it.",
+            "description": "Edit steps, current_step or done_steps independently. Omit a member to retain it or use null to clear it.",
             "properties": {
               "steps": {
                 "type": [
@@ -384,6 +394,16 @@
                   "string",
                   "null"
                 ]
+              },
+              "done_steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels of the steps that are done, in any order."
               }
             }
           },
