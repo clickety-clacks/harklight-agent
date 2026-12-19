@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Claude Code skill checks whether the Harklight plugin is running in the
+  conversation, and starts the background `listen` only when it is not.
+
 ## 0.2.44
 
 - `harklight-agent mcp` tells agents more plainly how to hear back: call
