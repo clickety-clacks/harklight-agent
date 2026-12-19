@@ -71,6 +71,8 @@ installed skill. Run setup yourself when you want to install or refresh the
 skill. After an upgrade, the first `harklight-agent` command refreshes the skill
 setup installed (see [Upgrading](#upgrading-while-agents-are-running)).
 
+To connect something else, see [OpenClaw](#openclaw) or [Your own script](#your-own-script).
+
 The sender name (`--sender-id`) is a friendly label the person sees next to the
 connection, such as `Claude Code`. Any non-blank text works.
 
@@ -293,6 +295,124 @@ service then resumes a closed conversation from the same file.
 Reopening that conversation at any point during the service's `pi --print`
 turn can branch from the transcript before the reply was added.
 
+## OpenClaw
+
+Run these steps on the computer that runs the OpenClaw Gateway, as the same user.
+
+Give OpenClaw its own connection:
+
+```sh
+harklight-agent setup --account openclaw --label 'OpenClaw on studio-mac'
+```
+
+Setup doesn't install a skill for OpenClaw, so add this one:
+
+````sh
+mkdir -p ~/.openclaw/skills/harklight
+cat > ~/.openclaw/skills/harklight/SKILL.md <<'EOF'
+---
+name: harklight
+description: Ask the person a question, or send a notice or progress, through Harklight, and act on their answer or chat. Use whenever the person mentions Harklight, instead of ask_user.
+---
+
+# Harklight
+
+Run every command with `harklight-agent --account openclaw`.
+
+1. Ask: `harklight-agent --account openclaw send --session new --sender-id OpenClaw --type request --title '<question>' --choice '<choice>' --choice '<choice>'`.
+   For an open question, use `--reply` instead of `--choice`. Keep `session_handle` and `item_id` from the output.
+2. Wait: run `harklight-agent --account openclaw listen --next --session <session_handle>`
+   with the `exec` tool, `background: true` and `timeoutSeconds: 0`. Then end your turn. Don't poll.
+   You are woken in this conversation when the command exits.
+3. When woken, read the JSON lines in the command's output. If it was cut short, use `process` with `action: "log"`.
+   - `"kind":"message"` with `data.terminal` is the answer: `data.terminal.answer`. Act on it, then run
+     `harklight-agent --account openclaw result --item-id <item_id> --status applied`.
+   - `"kind":"entry"` with `data.author` `person` is a chat message: `data.text`. Reply with
+     `harklight-agent --account openclaw reply --item-id <item_id> --in-reply-to <entry_id> --body '<reply>'`.
+     Handle each `entry_id` once.
+4. Run the wait command again if there is no answer yet, or if you still expect chat.
+EOF
+````
+
+Check that `openclaw skills list` shows `harklight` as ready. In OpenClaw, ask “Use the
+harklight skill to ask me whether to proceed, then wait for my answer.” Name the skill:
+OpenClaw can otherwise ask with its own `ask_user` tool. OpenClaw sends as `OpenClaw`.
+
+**Waking on a reply: supported.** After sending, OpenClaw runs
+`harklight-agent --account openclaw listen --next --session <session>` as a
+[background command](https://docs.openclaw.ai/gateway/background-process) and ends its turn.
+When you answer or chat, the command exits and OpenClaw starts a new turn in the
+conversation that asked. This uses OpenClaw's `tools.exec.notifyOnExit` setting, which is on
+by default. The Gateway must be running, and its commands must run on that computer, which
+is OpenClaw's default. If OpenClaw can't find `harklight-agent`, put the full path that
+`command -v harklight-agent` prints in the skill.
+
+Verified with OpenClaw 2026.12.15 and a local Qwen3.6 35B model on Linux (Ubuntu 24.04,
+x86_64) against self-hosted Server 0.2.73 and Agent 0.2.43: setup, an answer and Chat
+each returning to the conversation that asked with several waiting at once, and replies
+after a Gateway restart. OpenClaw on macOS or with Hosted was not run.
+
+## Your own script
+
+Any script can ask a question and use the answer. Give it its own connection:
+
+```sh
+harklight-agent setup --account my-script --label 'My script'
+```
+
+This one asks before it deploys. It needs [`jq`](https://jqlang.org):
+
+```sh
+#!/bin/sh
+set -e
+hl="harklight-agent --account my-script"
+
+sent=$($hl send --session new --sender-id 'Deploy script' --type request \
+  --title 'Deploy to production?' --choice Yes --choice No)
+session=$(printf '%s\n' "$sent" | jq -r .session_handle)
+item=$(printf '%s\n' "$sent" | jq -r .item_id)
+
+answer= seen=' '
+while [ -z "$answer" ]; do
+  update=$($hl listen --next --session "$session")
+
+  # Chat. The same entry can appear more than once, so handle each ID once.
+  for entry in $(printf '%s\n' "$update" |
+      jq -r 'select(.kind == "entry" and .data.author == "person") | .data.entry_id'); do
+    case $seen in *" $entry "*) continue ;; esac
+    seen="$seen$entry "
+    text=$(printf '%s\n' "$update" | jq -rn --arg id "$entry" \
+      'first(inputs | select(.kind == "entry" and .data.entry_id == $id)) | .data.text')
+    echo "Chat: $text"
+    $hl reply --item-id "$item" --in-reply-to "$entry" \
+      --body 'This is the deploy script. Choose Yes or No when you are ready.' >/dev/null
+  done
+
+  # The answer, or how the question ended when there is none (such as "no comment").
+  answer=$(printf '%s\n' "$update" | jq -r \
+    'select(.kind == "message" and .data.terminal) | .data.terminal | .answer // .outcome.kind // .state')
+done
+
+if [ "$answer" = Yes ]; then
+  echo "Deploying"   # your deploy command
+  $hl result --item-id "$item" --status applied >/dev/null
+else
+  echo "Not deploying: $answer"
+fi
+```
+
+`send` prints the conversation's `session_handle`, and `listen --next --session` waits for
+that conversation only, so each script gets the replies to its own question, even when
+several share a connection. `listen --next` exits after each batch of changes, so keep
+calling it until the answer arrives. A chat message from the person arrives as an `entry`,
+and the answer arrives as a `message` with `terminal`.
+
+To send a notice without waiting, use `--type fyi` and skip the rest.
+
+Verified on Linux (Ubuntu 24.04, x86_64) against self-hosted Server 0.2.73 and Agent
+0.2.43: setup, an answer, No comment and Chat with a reply, with two scripts waiting at
+once on one connection. Hosted and macOS were not run.
+
 ## Desktop agents (MCP)
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
@@ -342,6 +462,29 @@ Restart the desktop app after changing its configuration.
 
 Desktop agents aren't woken when a reply arrives. While the agent is running, it waits by
 calling `listen` again.
+
+A client that supports MCP tasks (protocol revision 2026-07-28, for example Claude Code
+v2.1.319 or later) can instead have `listen` answered as a task. When it declares the
+tasks extension, `listen` returns a task at once, its
+status stays `working` until the person's answer or Chat arrives (`timeout_seconds`
+lapsing doesn't end it), and it completes with the result `listen` would have returned,
+so the client is told when the person answers without anyone holding `listen` open.
+A client that doesn't declare tasks, or that opens with `initialize` on an earlier revision
+(a 2026-07-28 `initialize` is answered with 2025-11-25), gets the ordinary `listen` and the
+same behaviour as before.
+Tasks are kept in the state directory (`mcp-tasks`), so a task id is still answered after
+the client reconnects or restarts, and a completed task keeps its result for seven days.
+`tasks/cancel` stops a task as cancelling a `listen` call does.
+
+The server also offers one MCP event, `harklight.activity`
+(extension `io.modelcontextprotocol/events`, push delivery over the stdio stream). A client
+that supports MCP events, such as Claude Code v2.1.349 or later started with
+`CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` in an interactive terminal session, can subscribe with
+the arguments `listen` takes (for example `session`), sit idle, and start a turn when the
+person answers or chats. The event's data is what `listen` returns, and delivering it advances
+the cursor and marks Delivered exactly as `listen` does. Claude Code `claude -p`
+runs need `CLAUDE_AUTO_BACKGROUND_TASKS=1` and `--input-format stream-json` with input
+kept open until the task ends.
 
 Shared and group activity starts from a pending baseline on the first `read` or
 `listen`; pass the returned `rev` as `after` with its `continuation` on later reads.

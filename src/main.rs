@@ -861,7 +861,7 @@ enum Command {
     JournalId,
     /// Serve this computer's connection to desktop agents as an MCP server over stdio.
     #[command(
-        after_help = "Desktop agents such as Claude Desktop and Cursor launch this command themselves. Each MCP tool runs the matching harklight-agent command with this computer's identity, state directory and journal, so its behaviour, refusals and op_id retries are the CLI's own. Tool names, arguments and results match Harklight Hosted's MCP."
+        after_help = "Desktop agents such as Claude Desktop and Cursor launch this command themselves. Each MCP tool runs the matching harklight-agent command with this computer's identity, state directory and journal, so its behaviour, refusals and op_id retries are the CLI's own. Tool names, arguments and results match Harklight Hosted's MCP. Listen can run as an MCP task (protocol 2026-07-28) for clients that support MCP tasks: it returns a task at once and completes with what listen would have returned when the person answers or chats, and clients that support MCP events can subscribe to the harklight.activity event for the same activity."
     )]
     Mcp,
     #[command(
@@ -1400,12 +1400,22 @@ fn run_mcp(cli: &Cli) -> i32 {
             .collect::<Vec<_>>()
             .join("; ")
     });
+    let tasks_root = cli
+        .state_dir
+        .clone()
+        .map(Ok)
+        .unwrap_or_else(default_state_root)
+        .unwrap_or_else(|error| fail(error.to_string(), 1));
+    let tasks = std::sync::Arc::new(harklight_agent::mcp::Tasks::new(
+        tasks_root.join("mcp-tasks"),
+    ));
     harklight_agent::mcp::serve(
         harklight_agent::mcp::CliRunner::new(exe, global)
             .with_first(first_connection_args(cli))
             .with_intent(cli.intent.clone()),
         connection_name,
         accounts,
+        Some(tasks),
     )
 }
 

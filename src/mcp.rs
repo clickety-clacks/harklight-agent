@@ -6,6 +6,8 @@
 //! the result shape of Hosted's MCP tools. Behaviour, refusals, idempotency
 //! (`op_id`) and file handling are the CLI's own.
 
+mod events;
+mod tasks;
 mod tools;
 
 use std::{
@@ -25,12 +27,19 @@ use std::{
 
 use serde_json::{Map, Value, json};
 
+pub use tasks::Tasks;
 pub use tools::tool_list;
 
 /// Protocol versions this server speaks, newest first.
 pub const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Harklight reaches the person who connected you. send asks or informs them; listen waits for their answer or Chat and returns it. Call listen again to keep waiting. This computer may have more than one Harklight account: the account argument's description lists them. Pass the same account to every tool call about a message or session; omit it for the default account.";
+/// The revision that has no `initialize` handshake: each request carries its
+/// version and the client's capabilities in `_meta`. Served only with tasks on.
+pub const MODERN: &str = "2026-07-28";
+const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
+
+const INSTRUCTIONS: &str = "Harklight reaches the person who connected you. send asks or informs them; listen waits for their answer or Chat and returns it. After you send anything you want an answer to, call listen with that message's session: send does not return the answer. Each listen returns once, so call it again every time it returns, even if it timed out or only repeated the answer marked delivered or your own reply: that does not mean the person is done. An answer closes the request: act on it, then keep calling listen, because the person can still Chat about it until chat.closes_at_ms, normally 10 minutes later. Answer Chat with reply. After Chat closes, send a new message to continue. If your client runs listen as a background task, you can end your turn: the answer or Chat is brought to you when it arrives. Then call listen again. This computer may have more than one Harklight account: the account argument's description lists them. Pass the same account to every tool call about a message or session; omit it for the default account.";
 
 /// How often a waiting `listen` reports progress when the client gave a token.
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -238,6 +247,9 @@ pub struct Server<R: Runner> {
     /// The client's name from `initialize`, for Servers that don't report
     /// the connection name.
     client_name: Mutex<Option<String>>,
+    /// `listen` as an MCP task and the activity event, and the 2026-07-28
+    /// revision they need. Unit tests that don't exercise them leave it unset.
+    tasks: Option<Arc<Tasks>>,
 }
 
 /// What to do with one incoming frame.
@@ -249,9 +261,35 @@ pub enum Action {
         name: String,
         arguments: Map<String, Value>,
         progress_token: Option<Value>,
+        /// The request carried 2026-07-28 metadata: its result takes `resultType`.
+        modern: bool,
+    },
+    /// Answer `tools/call` for `listen` with a new task.
+    StartTask {
+        id: Value,
+        arguments: Map<String, Value>,
+    },
+    /// Deliver the person's activity as `harklight.activity` events.
+    EventStream {
+        id: Value,
+        arguments: Map<String, Value>,
+    },
+    TaskGet {
+        id: Value,
+        task_id: String,
+    },
+    TaskCancel {
+        id: Value,
+        task_id: String,
     },
     Cancel(Value),
     Ignore,
+}
+
+/// A result with the `resultType` every 2026-07-28 result carries.
+fn complete(id: Value, mut result: Value) -> Value {
+    result["resultType"] = "complete".into();
+    json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -266,7 +304,14 @@ impl<R: Runner> Server<R> {
             known_connection_names: Mutex::default(),
             accounts_note: None,
             client_name: Mutex::new(None),
+            tasks: None,
         }
+    }
+
+    /// Answer `listen` as an MCP task for clients that support tasks.
+    pub fn with_tasks(mut self, tasks: Arc<Tasks>) -> Self {
+        self.tasks = Some(tasks);
+        self
     }
 
     /// Describe this computer's accounts in the tools' `account` argument.
@@ -331,7 +376,84 @@ impl<R: Runner> Server<R> {
         let Some(params) = params.as_object() else {
             return Action::Reply(rpc_error(id, -32602, "Invalid parameters"));
         };
+        let meta = params.get("_meta").and_then(Value::as_object);
+        let requested = meta
+            .and_then(|meta| meta.get(VERSION_META))
+            .and_then(Value::as_str);
+        let modern = self.tasks.is_some() && method != "initialize" && requested.is_some();
+        if modern && requested != Some(MODERN) {
+            let supported: Vec<&str> = [MODERN]
+                .into_iter()
+                .chain(PROTOCOLS.iter().copied())
+                .collect();
+            return Action::Reply(json!({"jsonrpc":"2.0","id":id,"error":{
+                "code":-32022,"message":"Unsupported protocol version",
+                "data":{"supported":supported,"requested":requested},
+            }}));
+        }
+        if self.tasks.is_some() {
+            let task_id = params
+                .get("taskId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match method {
+                "tasks/get" => {
+                    return Action::TaskGet {
+                        id,
+                        task_id: task_id.to_owned(),
+                    };
+                }
+                "tasks/cancel" => {
+                    return Action::TaskCancel {
+                        id,
+                        task_id: task_id.to_owned(),
+                    };
+                }
+                // Nothing a task asks for needs input from the client.
+                "events/list" => {
+                    let note = self.accounts_note.as_ref().map(|note| note());
+                    return Action::Reply(complete(
+                        id,
+                        json!({"events": [events::descriptor(note.as_deref())]}),
+                    ));
+                }
+                "events/stream" => {
+                    let arguments = params.get("arguments").and_then(Value::as_object);
+                    if params.get("name").and_then(Value::as_str) != Some(events::NAME) {
+                        return Action::Reply(rpc_error(id, -32602, "Unknown event"));
+                    }
+                    return Action::EventStream {
+                        id,
+                        arguments: arguments.cloned().unwrap_or_default(),
+                    };
+                }
+                "tasks/update" => return Action::Reply(complete(id, json!({}))),
+                "server/discover" => {
+                    let supported: Vec<&str> = [MODERN]
+                        .into_iter()
+                        .chain(PROTOCOLS.iter().copied())
+                        .collect();
+                    return Action::Reply(complete(
+                        id,
+                        json!({
+                            "supportedVersions": supported,
+                            "capabilities": {"tools": {}, "extensions": {
+                            tasks::EXTENSION: {}, events::EXTENSION: {},
+                        }},
+                            "_meta": {"io.modelcontextprotocol/serverInfo": {
+                                "name": "harklight", "title": "Harklight",
+                                "version": env!("CARGO_PKG_VERSION"),
+                            }},
+                            "instructions": INSTRUCTIONS,
+                            "ttlMs": 0, "cacheScope": "private",
+                        }),
+                    ));
+                }
+                _ => {}
+            }
+        }
         let result = match method {
+            "ping" if modern => return Action::Reply(rpc_error(id, -32601, "Method not found")),
             "initialize" => {
                 let client = &params.get("clientInfo").cloned().unwrap_or_default();
                 let name = [&client["title"], &client["name"]]
@@ -356,7 +478,14 @@ impl<R: Runner> Server<R> {
             "ping" => json!({}),
             "tools/list" => {
                 let note = self.accounts_note.as_ref().map(|note| note());
-                json!({"tools": tools::with_account_argument(note.as_deref())})
+                let tools = tools::with_account_argument(note.as_deref(), self.tasks.is_some());
+                if modern {
+                    return Action::Reply(complete(
+                        id,
+                        json!({"tools": tools, "ttlMs": 0, "cacheScope": "private"}),
+                    ));
+                }
+                json!({"tools": tools})
             }
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str);
@@ -366,6 +495,14 @@ impl<R: Runner> Server<R> {
                     .unwrap_or_else(|| json!({}));
                 return match (name, arguments) {
                     (Some(name), Value::Object(arguments)) if tools::is_tool(name) => {
+                        let tasks = meta
+                            .and_then(|meta| meta.get(CAPABILITIES_META))
+                            .is_some_and(|capabilities| {
+                                capabilities["extensions"][tasks::EXTENSION].is_object()
+                            });
+                        if modern && tasks && name == "listen" {
+                            return Action::StartTask { id, arguments };
+                        }
                         let token = params
                             .get("_meta")
                             .and_then(|meta| meta.get("progressToken"))
@@ -376,6 +513,7 @@ impl<R: Runner> Server<R> {
                             name: name.to_owned(),
                             arguments,
                             progress_token: token,
+                            modern,
                         }
                     }
                     _ => Action::Reply(rpc_error(id, -32602, "Invalid tool arguments")),
@@ -443,8 +581,13 @@ pub fn serve<R: Runner + Send + 'static>(
     runner: R,
     connection_name: ConnectionName,
     accounts: AccountsNote,
+    tasks: Option<Arc<Tasks>>,
 ) -> i32 {
-    let server = Arc::new(Server::new(runner, connection_name).with_accounts(accounts));
+    let mut server = Server::new(runner, connection_name).with_accounts(accounts);
+    if let Some(tasks) = &tasks {
+        server = server.with_tasks(tasks.clone());
+    }
+    let server = Arc::new(server);
     let out: Out = Arc::new(Mutex::new(io::stdout()));
     let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     let mut calls = Vec::new();
@@ -464,6 +607,58 @@ pub fn serve<R: Runner + Send + 'static>(
         match server.handle(frame) {
             Action::Reply(reply) => write_frame(&out, &reply),
             Action::Ignore => {}
+            Action::StartTask { id, arguments } => {
+                let Some(tasks) = &tasks else { continue };
+                let reply = match tasks.create(&arguments) {
+                    Ok(task) => {
+                        let started = task["taskId"].as_str().unwrap_or_default().to_owned();
+                        spawn_worker(&server, tasks, &started, &mut calls);
+                        json!({"jsonrpc":"2.0","id":id,"result":task})
+                    }
+                    Err(error) => {
+                        rpc_error(id, -32603, &format!("could not create the task: {error}"))
+                    }
+                };
+                write_frame(&out, &reply);
+            }
+            Action::EventStream { id, arguments } => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                inflight
+                    .lock()
+                    .unwrap()
+                    .insert(request_key(&id), cancel.clone());
+                let (server, out, inflight) = (server.clone(), out.clone(), inflight.clone());
+                calls.push(thread::spawn(move || {
+                    events::stream(&server, &id, &arguments, &cancel, &|frame| {
+                        write_frame(&out, &frame)
+                    });
+                    inflight.lock().unwrap().remove(&request_key(&id));
+                }));
+                calls.retain(|call| !call.is_finished());
+            }
+            Action::TaskGet { id, task_id } => {
+                let Some(tasks) = &tasks else { continue };
+                let reply = match tasks.get(&task_id) {
+                    Some((task, waiting)) => {
+                        // A task from an earlier connection: wait for it here.
+                        if waiting {
+                            spawn_worker(&server, tasks, &task_id, &mut calls);
+                        }
+                        complete(id, task)
+                    }
+                    None => rpc_error(id, -32602, "Unknown task"),
+                };
+                write_frame(&out, &reply);
+            }
+            Action::TaskCancel { id, task_id } => {
+                let Some(tasks) = &tasks else { continue };
+                let reply = if tasks.cancel(&task_id) {
+                    complete(id, json!({}))
+                } else {
+                    rpc_error(id, -32602, "Unknown task")
+                };
+                write_frame(&out, &reply);
+            }
             Action::Cancel(id) => {
                 if let Some(flag) = inflight.lock().unwrap().get(&request_key(&id)) {
                     flag.store(true, Ordering::SeqCst);
@@ -474,6 +669,7 @@ pub fn serve<R: Runner + Send + 'static>(
                 name,
                 arguments,
                 progress_token,
+                modern,
             } => {
                 let cancel = Arc::new(AtomicBool::new(false));
                 inflight
@@ -498,7 +694,12 @@ pub fn serve<R: Runner + Send + 'static>(
                     let result = server.call_tool(&name, &arguments, &cancel, &heartbeat);
                     inflight.lock().unwrap().remove(&request_key(&id));
                     if !cancel.load(Ordering::SeqCst) {
-                        write_frame(&out, &json!({"jsonrpc":"2.0","id":id,"result":result}));
+                        let frame = if modern {
+                            complete(id, result)
+                        } else {
+                            json!({"jsonrpc":"2.0","id":id,"result":result})
+                        };
+                        write_frame(&out, &frame);
                     }
                 }));
                 calls.retain(|call| !call.is_finished());
@@ -510,10 +711,28 @@ pub fn serve<R: Runner + Send + 'static>(
     for flag in inflight.lock().unwrap().values() {
         flag.store(true, Ordering::SeqCst);
     }
+    if let Some(tasks) = &tasks {
+        tasks.stop_all();
+    }
     for call in calls {
         let _ = call.join();
     }
     0
+}
+
+/// Run a task's worker on its own thread.
+fn spawn_worker<R: Runner + Send + 'static>(
+    server: &Arc<Server<R>>,
+    tasks: &Arc<Tasks>,
+    id: &str,
+    calls: &mut Vec<thread::JoinHandle<()>>,
+) {
+    let Some(stop) = tasks.begin(id) else { return };
+    let (server, tasks, id) = (server.clone(), tasks.clone(), id.to_owned());
+    calls.push(thread::spawn(move || {
+        tasks::work(&server, &tasks, &id, &stop);
+    }));
+    calls.retain(|call| !call.is_finished());
 }
 
 #[cfg(test)]

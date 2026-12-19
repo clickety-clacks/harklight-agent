@@ -75,7 +75,7 @@ pub fn tool_list() -> &'static [Value] {
 
 /// The tools as served here: the shared definitions, each with an optional
 /// `account` argument naming one of this computer's Harklight accounts.
-pub fn with_account_argument(accounts: Option<&str>) -> Vec<Value> {
+pub fn with_account_argument(accounts: Option<&str>, tasks: bool) -> Vec<Value> {
     let mut description = "The Harklight account to use, by name. Without it, the account marked \"used when account is omitted\" is used. Pass the same account to every call about a message or session.".to_owned();
     if let Some(accounts) = accounts.filter(|text| !text.is_empty()) {
         description.push_str(" Accounts on this computer: ");
@@ -86,6 +86,12 @@ pub fn with_account_argument(accounts: Option<&str>) -> Vec<Value> {
         .cloned()
         .map(|mut tool| {
             let feed = matches!(tool["name"].as_str(), Some("read" | "listen"));
+            if tasks && tool["name"] == "listen" {
+                let note = " A client that supports MCP tasks (protocol 2026-07-28) gets a task at once: its status stays working until the person's answer or Chat arrives, then completes with what this call would have returned. You needn't hold the call open, but call listen again after each task completes.";
+                if let Some(text) = tool["description"].as_str() {
+                    tool["description"] = format!("{text}{note}").into();
+                }
+            }
             if let Some(properties) = tool["inputSchema"]["properties"].as_object_mut() {
                 properties.insert(
                     "account".into(),

@@ -19,6 +19,7 @@ pub(crate) const CHOICE_GROUPS_SCHEMA: &str = "attention-client.choice-groups/1"
 pub(crate) const CHOICE_GROUPS_SPLIT_MESSAGE: &str = "This Server cannot offer grouped questions. Send each question as its own request message instead.";
 mod progress;
 pub use progress::ProgressReport;
+pub(crate) use progress::rfc3339_utc;
 
 #[derive(Debug, Error)]
 #[error("{message}")]

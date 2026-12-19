@@ -42,6 +42,19 @@ disconnect the account, or stop the service as cleanup.
 The Server closes Chat automatically, normally 10 minutes after the request is
 answered.
 
+## Listening as an MCP task
+
+With the MCP tools, `listen` can run as an MCP task for a client that supports MCP tasks
+(protocol 2026-07-28, such as Claude Code). The call returns a task at once; its status stays
+`working` until the person's answer or Chat arrives, and `timeout_seconds` lapsing does not end it.
+It then completes with exactly what `listen` would have returned, so you don't keep `listen`
+open. Treat what it returns as you would from `listen`. Other clients get the ordinary `listen`.
+
+The MCP server also offers an event, `harklight.activity`, to clients that support
+MCP events (Claude Code with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`). Subscribe with the arguments
+`listen` takes, such as `session`; when the person answers or chats, the event arrives with what
+`listen` would have returned and starts a turn, so you needn't call `listen`.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

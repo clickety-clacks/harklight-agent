@@ -1,5 +1,34 @@
 # Release notes
 
+## Unreleased
+
+## 0.2.44
+
+- `harklight-agent mcp` tells agents more plainly how to hear back: call
+  `listen` after a send and again after every return, act on an answer, and
+  keep listening for Chat until `chat.closes_at_ms`. Wording only.
+
+## 0.2.43
+
+- `listen` as an MCP task and the `harklight.activity` MCP event are on by
+  default in `harklight-agent mcp`; `HARKLIGHT_MCP_TASKS` is gone. They apply
+  only to clients that declare MCP tasks or events on protocol 2026-07-28;
+  other clients and earlier revisions behave as before.
+- `harklight-agent mcp` offers one MCP event,
+  `harklight.activity` (push), carrying what `listen` returns for a session, so a
+  client that supports MCP events (Claude Code with
+  `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`) starts a turn when the person answers
+  or chats.
+
+## 0.2.42
+
+- `harklight-agent mcp` also speaks MCP protocol
+  2026-07-28 and answers `listen` as an MCP task for clients that support MCP
+  tasks (Claude Code v2.1.319 or later): the call returns a task at once and
+  completes with what `listen` would have returned when the person answers or
+  chats, so the client is told without holding `listen` open. Needed
+  `HARKLIGHT_MCP_TASKS=1` in this release.
+
 ## 0.2.41
 
 - `show --url <url>` shows a web page through Focus: the person's iPhone or
@@ -90,6 +119,9 @@
   guide.
 
 ## Unreleased
+
+
+## 0.2.42
 
 - Ship separate standard Harklight guides for Codex, Claude Code, Pi,
   Antigravity and Tightbeam. Setup and upgrade refresh select the matching
