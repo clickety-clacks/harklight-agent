@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.45
+
+- Progress plans accept `done_steps`, the labels of the steps that are done, in
+  any order, through `--progress-plan-json` on `send` and `progress` and through
+  `progress_plan` in MCP. On an update, omit it to keep the list or use `null`
+  to clear it. It needs Harklight Server 0.2.75 or later.
 - The Claude Code skill checks whether the Harklight plugin is running in the
   conversation, and starts the background `listen` only when it is not.
 
