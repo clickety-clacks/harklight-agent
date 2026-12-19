@@ -12,7 +12,7 @@
   "tools": [
     {
       "name": "send",
-      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. send does not return the answer: if you want one, call listen next with this message's session.",
+      "description": "Send a message, like `harklight-agent send`: a request (choices and/or Reply, or several questions as choice_groups), an FYI (the person acknowledges it) or Progress. Write every request for someone who hasn't followed the work: say what you were doing, what happened, why you need them, what you recommend and why, and what each choice would change, and explain any term they may not know. They should be able to answer without opening anything else. send does not return the answer: if you want one, call listen next with this message's session.",
       "inputSchema": {
         "type": "object",
         "properties": {

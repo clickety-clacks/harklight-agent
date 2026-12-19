@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- The skill tells agents to write every request for someone who hasn't followed
-  the work, so the person can answer without opening anything else. Wording
-  only.
+## 0.2.46
+
+- The skill and the `send` tool in `harklight-agent mcp` tell agents to write
+  every request for someone who hasn't followed the work, so the person can
+  answer without opening anything else. Wording only.
 
 ## 0.2.45
 
