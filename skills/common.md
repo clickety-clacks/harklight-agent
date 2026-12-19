@@ -3,6 +3,11 @@
 Use Harklight to send a question, a decision with choices, a progress update
 or a notice to the person. They can see it in the app or on the web.
 
+Write every request for someone who hasn't followed the work. Say what you were
+doing, what happened and why you need them. Explain any term they may not know.
+Say what you recommend and why, and what each choice would change. They should
+be able to answer without opening anything else.
+
 Each harness uses its own enrolled connection. List connections with
 `harklight-agent accounts`, and keep the selected `--account <name>` on every
 Agent command for the same conversation, including the examples below. The
