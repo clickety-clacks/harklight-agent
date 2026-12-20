@@ -744,6 +744,7 @@ fn deliver_operation(
                             .then(|| "This Server does not support mementos.".to_owned()),
                         sender_id: None,
                         granted_senders: None,
+                        quota: None,
                     },
                 )?);
             }
@@ -986,6 +987,11 @@ fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value)
     if kind == "show" {
         return valid_show_response(&request_body, response);
     }
+    if kind == "task-file-save" {
+        let files = &response["files"];
+        return super::reads::valid_files(files)
+            && files.as_array().map(Vec::len) == request_body["file_ids"].as_array().map(Vec::len);
+    }
     if let Some(valid) = super::person::valid_response(kind, &request.path, &request_body, response)
     {
         return valid;
@@ -1164,6 +1170,7 @@ pub(super) fn record_failure(
         ref message,
         ref sender_id,
         ref granted_senders,
+        ref quota,
     } = error
     {
         if (400..500).contains(&status) {
@@ -1200,6 +1207,22 @@ pub(super) fn record_failure(
                 && let Some(ids) = organization_ids
             {
                 output["organization_ids"] = ids.clone();
+            }
+            if token.as_deref() == Some(super::QUOTA_EXCEEDED) {
+                // Not final: the operation and its staged files stay saved.
+                output["retryable"] = true.into();
+                if let Some(quota) = quota.as_ref().and_then(Value::as_object) {
+                    for (name, value) in quota {
+                        output[name] = value.clone();
+                    }
+                }
+                let mut failure = WriteFailure::from_saved_refusal(output);
+                failure.detail = format!(
+                    "{}. Nothing was lost: after making space, run `retry --op-id {}`, or `abandon` it.",
+                    failure.detail.trim_end_matches('.'),
+                    operation.op_id
+                );
+                return Ok(failure);
             }
             journal.reject_operation(operation.op_id, output.clone())?;
             files::cleanup_staged_uploads(&operation.uploads);

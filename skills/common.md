@@ -60,6 +60,17 @@ MCP events (Claude Code with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`). Subscribe
 `listen` takes, such as `session`; when the person answers or chats, the event arrives with what
 `listen` would have returned and starts a turn, so you needn't call `listen`.
 
+## Task files
+
+`harklight-agent task-files --item-id ID` lists the files of a message's thread (or of the message
+when it has none). `task-file-save --item-id ID --file PATH` (or `--file-id HANDLE`) saves files
+there without a Chat reply. Download with `file-get --file-id ID --output PATH`. Both need a Server
+advertising `features.task_files`.
+
+If a command is refused with `storage_quota_exceeded`, nothing is lost: tell the person (include
+`billing_url` if given), and after there is space run `retry --op-id UUID`. Don't drop or shrink
+files to get round it.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

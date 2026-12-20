@@ -401,7 +401,9 @@ including No comment. Use `--not-handed REASON` when the handoff
 failed. Feed fetch, server Delivered, journal persistence and stdout are not
 this receipt. A receipt means handed, not acted. If already delivered and acted,
 do not repeat the effect. For a person chat turn, reply to its exact item and
-entry; the server derives the current request revision:
+entry; the server derives the current request revision. A reply may target a chat
+turn from an earlier revision of the same item and marks that turn acted;
+correlated revise and retract retain their existing revision checks:
 
 ```sh
 harklight-agent reply --item-id "$HARKLIGHT_ITEM" \
@@ -624,3 +626,26 @@ itself: what is confusing, broken or wished for. This returns an acknowledgement
 and creates no message, digest or notification. Every tool accepts optional
 `intent` (CLI: `--intent`) explaining why you are making the call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server. These are separate admin-only logs. Older Servers ignore
 intent and do not support feedback; a feedback 404 means it is unsupported.
+
+
+Server file storage target changes keep existing file IDs and download APIs.
+Old local files remain available; configured object-backed downloads use the
+same authorization. A storage-unavailable file response preserves metadata for
+operator repair. It does not mean the message or file was deleted; avoid
+replacing the message or re-uploading solely to change the backend.
+
+
+When features.task_files is enabled, task_files_list lists readable files
+from an authorized item and task_files_save saves upload handles independently
+of Chat. Both take item_id; save also takes file_ids and optional op_id. Reuse
+the exact request/key for retries, and download returned file IDs through the
+existing authenticated file API. Shared/group capability headers remain needed.
+A task thread never grants access to another Agent's messages.
+
+
+When an attachment request returns retryable 409 `storage_quota_exceeded`, keep
+its draft, staged handles and operation key. Retry that same prepared operation
+after space is available. Text and existing files remain available. Surface the
+Server's message; offer Manage storage only if `billing_url` is present. A team
+member without that URL must ask an admin. Never infer billing authority from
+seat ownership or construct an upgrade URL yourself.

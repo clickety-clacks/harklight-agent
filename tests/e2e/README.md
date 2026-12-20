@@ -54,6 +54,8 @@ has every command the journey ran and what it printed.
 | AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
 | AG-06, AG-06b | the change feed across restarts; lost answers and broken connections |
 | AG-07 | files |
+| AG-22 | ordinary attachment downloads, task saves independent of Chat, authenticated task-file downloads and MCP save replay, with task files enabled and inline placement off |
+| AG-23 | quota refusal while preparing a task save, same-key retry after a synthetic Hosted allowance increase, and ordinary text and downloads at the limit |
 | AG-08 | focus, Show, priority, and the advisory for a message left unopened |
 | AG-08b | Focus URL shows from the CLI and local MCP to a connected feed, conflicting arguments, and clear refusals for older clients and Servers. Enables `ATTENTION_SERVER_FOCUS_URL_SHOW` in a separate Server when needed |
 | AG-09 | shared messages and groups |

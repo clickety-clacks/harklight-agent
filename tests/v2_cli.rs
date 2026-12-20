@@ -509,6 +509,124 @@ fn wrong_port_http_error_keeps_a_staged_upload_retryable() {
 }
 
 #[test]
+fn legacy_message_files_does_not_enable_task_routes() {
+    use test_tls::FixtureResponse;
+
+    let discovery = || FixtureResponse::json(json!({"features":{"message_files":true}}));
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![discovery(), discovery()]);
+    let fixture = CliFixture::new(&server, identity);
+    for command in [
+        &["task-files", "--item-id", "item"][..],
+        &["task-file-save", "--item-id", "item", "--file-id", "staged"][..],
+    ] {
+        let output = fixture.run(command);
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"], "unsupported");
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(request.line.trim_end(), "GET /v2/me HTTP/1.1");
+    }
+}
+
+#[test]
+fn task_save_retries_upload_and_commit_quota_refusals() {
+    use test_tls::FixtureResponse;
+
+    let bytes = b"synthetic task file";
+    let digest = hex::encode(Sha256::digest(bytes));
+    let quota = |billing_url: Option<&str>| {
+        let mut body = json!({
+            "error":"storage_quota_exceeded", "retryable":true, "request_id":"fixture-quota",
+            "message":"The storage allowance is full.",
+            "allowance_bytes":100, "used_bytes":95, "reserved_bytes":5,
+        });
+        if let Some(url) = billing_url {
+            body["billing_url"] = url.into();
+        }
+        FixtureResponse {
+            status: "409 Conflict",
+            ..FixtureResponse::json(body)
+        }
+    };
+    let billing_url = "https://example.test/billing";
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![
+        FixtureResponse::json(json!({"features":{"task_files":true,"message_files":false}})),
+        FixtureResponse::json(json!({"limits":{"upload_cap_bytes_per_file":"none"}})),
+        quota(None),
+        FixtureResponse::json(json!({
+            "file_id":"staged","name":"fixture.txt","size":bytes.len(),"sha256":digest,
+        })),
+        quota(Some(billing_url)),
+        FixtureResponse::json(json!({
+            "files":[{"file_id":"saved","name":"fixture.txt","size":bytes.len(),"sha256":digest}],
+        })),
+    ]);
+    let fixture = CliFixture::new(&server, identity);
+    let file = fixture.0.join("fixture.txt");
+    fs::write(&file, bytes).unwrap();
+    let key = Uuid::new_v4().to_string();
+    let check_quota = |output: Output| {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"], "storage_quota_exceeded");
+        assert_eq!(result["retryable"], true);
+        assert_eq!(result["op_id"], key);
+        assert_eq!(result["message"], "The storage allowance is full.");
+        assert_eq!(result["allowance_bytes"], 100);
+        assert_eq!(result["used_bytes"], 95);
+        assert_eq!(result["reserved_bytes"], 5);
+        result
+    };
+    let first = check_quota(fixture.run(&[
+        "task-file-save",
+        "--item-id",
+        "item",
+        "--file",
+        file.to_str().unwrap(),
+        "--op-id",
+        &key,
+    ]));
+    assert!(first.get("billing_url").is_none());
+    fs::remove_file(file).unwrap();
+
+    let retry = ["retry", "--op-id", &key];
+    assert_eq!(check_quota(fixture.run(&retry))["billing_url"], billing_url);
+    let output = fixture.run(&retry);
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["response"]["files"][0]["file_id"], "saved");
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 6);
+    for request in &requests[2..4] {
+        assert_eq!(request.line.trim_end(), "POST /v2/files HTTP/1.1");
+        assert_eq!(request.body, bytes);
+    }
+    let upload_key = requests[2]
+        .headers
+        .iter()
+        .find(|(name, _)| name == "idempotency-key")
+        .unwrap();
+    assert!(requests[3].headers.contains(upload_key));
+    for request in &requests[4..] {
+        assert_eq!(
+            request.line.trim_end(),
+            "POST /v2/agent/messages/item/files HTTP/1.1"
+        );
+        assert!(
+            request
+                .headers
+                .contains(&("idempotency-key".into(), key.clone()))
+        );
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body, json!({"file_ids":["staged"]}));
+    }
+}
+
+#[test]
 fn wrong_port_http_error_is_a_read_failure_in_json_and_sse() {
     use test_tls::FixtureResponse;
 
