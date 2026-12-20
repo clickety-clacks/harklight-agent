@@ -583,6 +583,16 @@ and may lose to an already committed terminal response. This operation records
 a response; it neither executes the source action nor proves phone display. It
 is not the originating device's request/listen/reply procedure.
 
+## Threads
+
+Use `--thread` (`thread` with the MCP `send` tool) to mark the messages about
+one idea or piece of work. Make one UUID for it and pass that value on every
+message about it, whatever the message type or conversation, with the same
+sender ID. Keep the value where you will find it again, such as your work
+record. Use a new value for a new idea. A message keeps its thread when it is
+revised, updated or answered. A thread is not a memento, which is your own
+data, and not a Codex thread ID.
+
 ## Message mementos
 
 A memento is a string an agent attaches to a message so it can track the
