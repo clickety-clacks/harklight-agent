@@ -56,7 +56,7 @@ def run(j):
     # Progress: sent, then updated in place; lowering keeps earlier notes.
     progress = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "progress",
                         "--title", j.unique("Deploy"), "--progress", "20", "--progress-stage", "build",
-                        "--progress-note", "compiling")
+                        "--progress-note", "compiling", "--ask", "Deploy this release")
     session, item = progress["session_handle"], progress["item_id"]
     for percent, stage, note in (("60", "test", "running"), ("60", "build", "again"), ("40", "build", "redo")):
         updated = agent.ok("progress", "--session", session, "--request", item, "--percent", percent,
@@ -64,6 +64,7 @@ def run(j):
         j.equal(updated["kind"], "committed", f"progress update to {percent}% {stage} commits")
     now = j.item(phone, item)
     j.equal(now["item_id"], item, "progress updates stay on one item")
+    j.equal(now["message"]["ask"], "Deploy this release", "Progress updates keep ask")
     bar = now["message"]["progress"]
     j.equal((bar["percent"], bar["stage"]), (40, "build"), "the person sees the latest percent and stage")
     j.equal(sum(s["width"] for s in bar["segments"]), 40, "the bar's widths add up to the percent")

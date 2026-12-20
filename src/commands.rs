@@ -46,6 +46,7 @@ pub struct MessageFieldOptions {
     pub clear_alarm: bool,
     pub by_when: Option<String>,
     pub stake: Option<String>,
+    pub ask: Option<String>,
     pub thread: Option<String>,
     pub display_name: Option<String>,
     pub default_choice: Option<String>,
@@ -337,6 +338,11 @@ fn normalize_message_fields(
     include_thread: bool,
 ) -> NormalizedMessageFields {
     let mut normalized = NormalizedMessageFields::default();
+    if let Some(ask) = &options.ask {
+        normalized
+            .members
+            .insert("ask".into(), Value::String(ask.clone()));
+    }
 
     if options.clear_alarm {
         normalized.members.insert("alarm".into(), false.into());

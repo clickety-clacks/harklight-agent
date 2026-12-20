@@ -99,7 +99,7 @@ def run(j):
 
     # Send, with every field mapped, and the default sender.
     sent = send(title="-" + j.unique("MCP ask"), type="request", choices=["Yes", "--no"],
-                  body="-starts with a hyphen", importance="high", by_when="2031-01-02T03:04:05Z", stake="s",
+                  body="-starts with a hyphen", importance="high", by_when="2031-01-02T03:04:05Z", stake="s", ask="Choose a release date",
                   thread="t", display_name="MCP", session="new", default={"choice": "Yes", "at": "2031-01-02T03:04:05Z"},
                   choice_styles={"Yes": "primary"},
                   files=[{"name": "a.txt", "content_type": "text/plain", "content_base64": b64(b"inline")}])
@@ -108,8 +108,8 @@ def run(j):
     mine = phone.ok("item_get", item_id=item)["item"]
     message = mine["message"]
     j.check(message["title"].startswith("-"), "a title that starts with a hyphen stays a title")
-    j.equal((message["body"], message["stake"], message["thread"], message["urgency"]),
-            ("-starts with a hyphen", "s", "t", "high"), "every field reaches the person")
+    j.equal((message["body"], message["stake"], message["thread"], message["urgency"], message["ask"]),
+            ("-starts with a hyphen", "s", "t", "high", "Choose a release date"), "every field reaches the person")
     j.equal([a["label"] for a in message["answer_ui"]["actions"]][:2], ["Yes", "--no"], "choices keep their text")
     connection = message["sender_id"]
     j.check(connection.startswith("e2e agent-"), "the sender defaults to the connection's name")
