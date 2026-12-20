@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.2.50
+
+- `send --ask <text>` and MCP `send.ask` carry the user's request that led to
+  the message. Write the user's ask in a few plain words so the person can
+  see what request led to the message.
+- `revise --ask <text>` and MCP `revise.ask` replace it. Omission keeps it;
+  Progress updates, answers and close keep it too. A superseding message keeps
+  its own ask or inherits its predecessor's ask. Requires Server 0.2.85 or later.
+- Shipped help and skills describe the field.
+
+**Compatibility.** Protocol 0.2 is unchanged. Server 0.2.85 accepts and retains
+`ask`; the ordinary Agent commands remain compatible with Server 0.2.84.
+The Server package bundles Web 0.2.58. Native app compatibility is not newly
+verified by this change.
+
 ## 0.2.49
 
 - `send --help` and the MCP `send` tool describe `thread`, and the skill says how
