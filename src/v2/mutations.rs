@@ -171,6 +171,19 @@ pub fn reply(
     )
 }
 
+fn has_task_files(client: &AgentClient) -> Result<(), super::V2Error> {
+    if client.capabilities()?["features"]["message_files"] == true {
+        Ok(())
+    } else {
+        Err(super::V2Error::TaskFilesUnsupported)
+    }
+}
+
+pub fn task_files(client: &AgentClient, item_id: &str) -> Result<Value, super::V2Error> {
+    has_task_files(client)?;
+    client.read(&["agent", "messages", item_id, "files"], &[])
+}
+
 pub fn save_task_files(
     client: &AgentClient,
     journal: &mut JournalStore,
@@ -179,10 +192,20 @@ pub fn save_task_files(
     files: &[PathBuf],
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
+    let key = writes::operation_key(op_id)?;
+    // A saved operation goes straight to the Server again.
+    if journal.operation(key)?.is_none() {
+        has_task_files(client).map_err(|error| match error {
+            super::V2Error::TaskFilesUnsupported => {
+                writes::unsupported("task-file-save", key, &error.to_string())
+            }
+            error => WriteFailure::local(error.to_string()),
+        })?;
+    }
     submit(
         client,
         journal,
-        op_id,
+        Some(key),
         Mutation {
             operation: "task-file-save",
             item_id,

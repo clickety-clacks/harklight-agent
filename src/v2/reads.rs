@@ -124,6 +124,7 @@ impl AgentClient {
             message: None,
             sender_id: None,
             granted_senders: None,
+            quota: None,
         })
     }
 

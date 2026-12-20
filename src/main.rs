@@ -1714,10 +1714,9 @@ fn run_device_read(cli: &Cli) {
         ),
         Command::Capabilities { .. } => ("capabilities", client.capabilities()),
         Command::Groups => ("groups", client.read(&["agent", "groups"], &[])),
-        Command::TaskFiles { item_id, .. } => (
-            "task-files",
-            client.read(&["agent", "messages", item_id, "files"], &[]),
-        ),
+        Command::TaskFiles { item_id, .. } => {
+            ("task-files", mutations::task_files(&client, item_id))
+        }
         Command::MessageGet {
             item_id: Some(id),
             revision,
@@ -1865,7 +1864,7 @@ fn fail_read(operation: &str, error: V2Error, report_read_failure: bool) -> ! {
                 _ => 1,
             }
         }
-        V2Error::AccountSearchUnsupported => {
+        V2Error::AccountSearchUnsupported | V2Error::TaskFilesUnsupported => {
             output["error"] = "unsupported".into();
             5
         }

@@ -813,8 +813,18 @@ harklight-agent task-file-save --item-id "$HARKLIGHT_ITEM" --file results.csv
 `task-file-save` uploads each `--file` (or takes `--file-id` handles) and saves
 them to the task without writing a Chat reply. Retry an unknown outcome with
 `retry --op-id`. Download a listed file with `file-get --file-id`. Add `--shared`
-or `--groups` for shared or group messages. Both commands need a Server with task
-files.
+or `--groups` for shared or group messages. Both commands need a Server that
+advertises `features.message_files`; otherwise they are refused as `unsupported`
+(exit 5).
+
+### Storage allowance
+
+When an upload or write would exceed the storage allowance, the command exits 2
+with `error: "storage_quota_exceeded"`, `retryable: true`, the Server's message
+and, when given, `allowance_bytes`, `used_bytes`, `reserved_bytes` and
+`billing_url`. The operation and its staged files stay saved: after space is
+available, run `retry --op-id UUID` with the reported ID. To send something
+different instead, `abandon --op-id UUID` it first.
 
 ## The person's inbox
 
