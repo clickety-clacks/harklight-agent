@@ -796,6 +796,10 @@ On `revise`, giving no file keeps the current files in their order. Giving any
 (`file_id` from `message-get`) as `--file-id` and check that the body's numbers
 still match.
 
+When reading, resolve `N` in that revision's `files` (`message-get`) or that
+entry's `files` (`message-entries`). The combined item list from `item-get` can
+hold other files.
+
 Apps show the file in place on a Server that advertises `features.message_files`
 (see `harklight-agent capabilities`). Otherwise, or when `N` matches no file, the
 reference stays as readable text and the file remains an ordinary attachment.
