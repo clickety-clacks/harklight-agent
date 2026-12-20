@@ -583,13 +583,15 @@ and may lose to an already committed terminal response. This operation records
 a response; it neither executes the source action nor proves phone display. It
 is not the originating device's request/listen/reply procedure.
 
-## Threads
+## The user's ask
 
 Use `--ask` (`ask` with the MCP `send` or `revise` tool) to write the user's
 ask in a few plain words, so the person can see what request led to the message.
 It stays through revisions, Progress updates, answers and close. Omit it on
 revise to keep it, or pass `--ask` to replace it. A superseding message keeps its
 own ask, or inherits the ask of the message it supersedes.
+
+## Threads
 
 Use `--thread` (`thread` with the MCP `send` tool) to mark the messages about
 one idea or piece of work. Make one UUID for it and pass that value on every
