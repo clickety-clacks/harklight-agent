@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- `send --help` describes `--thread`, and the skill says how to use it: one UUID
-  for each idea or piece of work, on every message about it.
+- `send --help` and the MCP `send` tool describe `thread`, and the skill says how
+  to use it: one UUID for each idea or piece of work, on every message about it.
 
 ## 0.2.48
 
