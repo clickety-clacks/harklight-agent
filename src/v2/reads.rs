@@ -278,7 +278,7 @@ fn positive_at_most(value: &Value, max: u64) -> bool {
         .is_some_and(|number| number > 0 && number <= max)
 }
 
-fn valid_files(files: &Value) -> bool {
+pub(super) fn valid_files(files: &Value) -> bool {
     files.as_array().is_some_and(|files| {
         files.iter().all(|file| {
             nonempty_string(&file["file_id"])

@@ -873,7 +873,6 @@ enum Command {
         item_id: String,
     },
     /// Save files to a message's task, without writing a Chat reply.
-    #[command(group(ArgGroup::new("task-file").required(true).multiple(true).args(["file_ids", "files"])))]
     TaskFileSave {
         /// The message is shared.
         #[arg(long)]

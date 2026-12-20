@@ -817,9 +817,15 @@ harklight-agent task-file-save --item-id "$HARKLIGHT_ITEM" --file results.csv
 `task-file-save` uploads each `--file` (or takes `--file-id` handles) and saves
 them to the task without writing a Chat reply. Retry an unknown outcome with
 `retry --op-id`. Download a listed file with `file-get --file-id`. Add `--shared`
-or `--groups` for shared or group messages. Both commands need a Server that
-advertises `features.message_files`; otherwise they are refused as `unsupported`
-(exit 5).
+or `--groups` for shared or group messages. Both commands use
+`/v2/agent/messages/{item_id}/files` on a Server with the task-file API, keyed
+storage and `features.message_files` enabled. If discovery reports the flag
+off, the commands return `unsupported` (exit 5).
+
+In MCP, call `task_files_list` with `item_id`, or upload with `file_upload`
+and pass the returned handles as `file_ids` to `task_files_save`. Use the
+same `op_id` and arguments to retry a save. The tools accept `shared` or
+`groups` for the corresponding message scopes.
 
 ### Storage allowance
 

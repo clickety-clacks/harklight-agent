@@ -987,6 +987,11 @@ fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value)
     if kind == "show" {
         return valid_show_response(&request_body, response);
     }
+    if kind == "task-file-save" {
+        let files = &response["files"];
+        return super::reads::valid_files(files)
+            && files.as_array().map(Vec::len) == request_body["file_ids"].as_array().map(Vec::len);
+    }
     if let Some(valid) = super::person::valid_response(kind, &request.path, &request_body, response)
     {
         return valid;
