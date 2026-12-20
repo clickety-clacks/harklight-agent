@@ -8,6 +8,19 @@ decision records.
 Set `ACCOUNT` to the enrolled Agent account selected for this conversation.
 Pass it with `--account` on every command.
 
+When you connect an account, give each person's connection its own name on
+this computer, such as `alex` rather than `personal`. Run
+`harklight-agent accounts` first. If the name is already there, choose another
+unless you mean to reuse that same person's connection: setup with an existing
+name succeeds without approval and uses the account already connected under it.
+Clear the folders your session inherits from Tightbeam, or setup won't start
+the reply service:
+
+```sh
+env -u HARKLIGHT_IDENTITY_DIR -u HARKLIGHT_AGENT_STATE_DIR \
+  harklight-agent setup --account alex
+```
+
 Run `tightbeam identity current` in your Tightbeam work directory and set
 `TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`,
 including the sends shown later in this guide. Replies come back to that
