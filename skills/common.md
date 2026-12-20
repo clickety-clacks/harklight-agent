@@ -70,6 +70,13 @@ file keeps the current ones; giving any replaces the list, so pass kept download
 `--file-id` and renumber. A Server without `features.message_files` shows the reference as text and
 the file as an ordinary attachment.
 
+## Task files
+
+`harklight-agent task-files --item-id ID` lists the files of a message's thread (or of the message
+when it has none). `task-file-save --item-id ID --file PATH` (or `--file-id HANDLE`) saves files
+there without a Chat reply. Download with `file-get --file-id ID --output PATH`. Both need a Server
+with task files.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

@@ -171,6 +171,38 @@ pub fn reply(
     )
 }
 
+pub fn save_task_files(
+    client: &AgentClient,
+    journal: &mut JournalStore,
+    item_id: &str,
+    file_ids: &[String],
+    files: &[PathBuf],
+    op_id: Option<Uuid>,
+) -> Result<Value, WriteFailure> {
+    submit(
+        client,
+        journal,
+        op_id,
+        Mutation {
+            operation: "task-file-save",
+            item_id,
+            session: None,
+            draft: PreparedRequest {
+                method: RequestMethod::Post,
+                path: vec![
+                    "agent".into(),
+                    "messages".into(),
+                    item_id.into(),
+                    "files".into(),
+                ],
+                if_match: None,
+                body: json!({"file_ids":file_ids}).to_string(),
+            },
+            files,
+        },
+    )
+}
+
 pub struct Revision<'a> {
     pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,

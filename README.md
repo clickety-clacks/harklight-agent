@@ -800,6 +800,22 @@ Apps show the file in place on a Server that advertises `features.message_files`
 (see `harklight-agent capabilities`). Otherwise, or when `N` matches no file, the
 reference stays as readable text and the file remains an ordinary attachment.
 
+### Task files
+
+A message's task files are those of its thread, or of the message itself when it
+has no thread. The Server decides what you can read.
+
+```sh
+harklight-agent task-files --item-id "$HARKLIGHT_ITEM"
+harklight-agent task-file-save --item-id "$HARKLIGHT_ITEM" --file results.csv
+```
+
+`task-file-save` uploads each `--file` (or takes `--file-id` handles) and saves
+them to the task without writing a Chat reply. Retry an unknown outcome with
+`retry --op-id`. Download a listed file with `file-get --file-id`. Add `--shared`
+or `--groups` for shared or group messages. Both commands need a Server with task
+files.
+
 ## The person's inbox
 
 These commands act as the person who owns the connection, on items they

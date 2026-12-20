@@ -861,6 +861,36 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// List the files readable for a message's task: its thread, else the message.
+    TaskFiles {
+        /// The message is shared.
+        #[arg(long)]
+        shared: bool,
+        /// The message belongs to a group.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+    },
+    /// Save files to a message's task, without writing a Chat reply.
+    #[command(group(ArgGroup::new("task-file").required(true).multiple(true).args(["file_ids", "files"])))]
+    TaskFileSave {
+        /// The message is shared.
+        #[arg(long)]
+        shared: bool,
+        /// The message belongs to a group.
+        #[arg(long)]
+        groups: bool,
+        #[arg(long)]
+        item_id: String,
+        /// Save an upload from `file-upload`; may be repeated.
+        #[arg(long = "file-id")]
+        file_ids: Vec<String>,
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
+        #[arg(long)]
+        op_id: Option<Uuid>,
+    },
     DiscardUploads {
         #[arg(long)]
         file_id: String,
@@ -1264,6 +1294,7 @@ fn main() {
         | Command::ItemGet { .. }
         | Command::MessageEntries { .. }
         | Command::FileGet { .. }
+        | Command::TaskFiles { .. }
         | Command::Focus { follow: false } => run_device_read(&cli),
         _ => run_device_write(&cli),
     }
@@ -1653,6 +1684,9 @@ fn run_device_read(cli: &Cli) {
         Command::FileGet { shared, groups, .. } if *shared || *groups => {
             shared_client(client, "file-get", *groups)
         }
+        Command::TaskFiles { shared, groups, .. } if *shared || *groups => {
+            shared_client(client, "task-files", *groups)
+        }
         Command::Inbox { shared, groups, .. } if *shared || *groups => {
             shared_client(client, "inbox", *groups)
         }
@@ -1680,6 +1714,10 @@ fn run_device_read(cli: &Cli) {
         ),
         Command::Capabilities { .. } => ("capabilities", client.capabilities()),
         Command::Groups => ("groups", client.read(&["agent", "groups"], &[])),
+        Command::TaskFiles { item_id, .. } => (
+            "task-files",
+            client.read(&["agent", "messages", item_id, "files"], &[]),
+        ),
         Command::MessageGet {
             item_id: Some(id),
             revision,
@@ -1926,12 +1964,14 @@ fn run_device_write(cli: &Cli) {
         | Command::Acknowledge { groups: true, .. }
         | Command::BulkAcknowledge { groups: true, .. }
         | Command::Dismiss { groups: true, .. }
-        | Command::PersonReply { groups: true, .. } => client.with_groups(),
+        | Command::PersonReply { groups: true, .. }
+        | Command::TaskFileSave { groups: true, .. } => client.with_groups(),
         Command::Answer { shared: true, .. }
         | Command::Acknowledge { shared: true, .. }
         | Command::BulkAcknowledge { shared: true, .. }
         | Command::Dismiss { shared: true, .. }
-        | Command::PersonReply { shared: true, .. } => client.with_shared(),
+        | Command::PersonReply { shared: true, .. }
+        | Command::TaskFileSave { shared: true, .. } => client.with_shared(),
         Command::Retract { shared: true, .. } | Command::ChatClose { .. } => client.with_shared(),
         Command::Reply { shared: true, .. } => client.with_shared(),
         Command::Revise { shared: true, .. } => client.with_shared(),
@@ -2063,6 +2103,13 @@ fn run_device_write(cli: &Cli) {
             &["agent", "messages", item_id, "chat", "close"],
             serde_json::json!({}),
         ),
+        Command::TaskFileSave {
+            item_id,
+            file_ids,
+            files,
+            op_id,
+            ..
+        } => mutations::save_task_files(&client, &mut journal, item_id, file_ids, files, *op_id),
         Command::Reply {
             item_id,
             notify_person_id,
