@@ -5,6 +5,13 @@
 - `send --help` describes `--thread`, and the skill says how to use it: one UUID
   for each idea or piece of work, on every message about it.
 
+## 0.2.48
+
+- On a computer whose Tightbeam uses another base folder, replies now go to the
+  Tightbeam the message was sent from.
+- The Tightbeam skill tells agents to give each person's connection its own
+  name. Use it only once the Tightbeam switch is approved.
+
 ## 0.2.47
 
 - A send from a Tightbeam session that names another saved account with

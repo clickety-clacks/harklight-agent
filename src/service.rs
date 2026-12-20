@@ -142,7 +142,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
             kind: "tightbeam".into(),
             conversation,
             executable: PathBuf::from("tightbeam"),
-            home: None,
+            home: tightbeam_home(),
             cwd: None,
         }
     } else if cli.account.as_deref() == Some("claude-code") {
@@ -195,6 +195,14 @@ fn tightbeam_session() -> Option<String> {
     env::var("TIGHTBEAM_HARKLIGHT_SESSION")
         .ok()
         .filter(|session| !session.trim().is_empty())
+}
+
+/// The base folder of the sending session's Tightbeam, in the order the
+/// `tightbeam` command reads it. `None` leaves that command's default.
+fn tightbeam_home() -> Option<PathBuf> {
+    env::var_os("TIGHTBEAM_BASE_DIR")
+        .or_else(|| env::var_os("TIGHTBEAM_HOME"))
+        .map(PathBuf::from)
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -551,7 +559,11 @@ fn deliver_tightbeam(
         envelope["terminal"] = data.clone();
     }
     let bytes = serde_json::to_vec(&envelope)?;
-    let mut child = Command::new(&delivery.target.executable)
+    let mut command = Command::new(&delivery.target.executable);
+    if let Some(home) = &delivery.target.home {
+        command.env("TIGHTBEAM_BASE_DIR", home);
+    }
+    let mut child = command
         .args([
             "harklight-capture",
             "--session",

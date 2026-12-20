@@ -88,6 +88,7 @@ sys.exit(int(thread == "{broken}"))
     other_origin = "agent:fixture:main s_other"
     script("tightbeam", f'''#!/usr/bin/env python3
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -96,6 +97,7 @@ assert (operation, option) == ("harklight-capture", "--session")
 update = json.load(sys.stdin)
 captures = Path.home() / "tightbeam-captures"
 captures.mkdir(exist_ok=True)
+(captures / (update["itemId"] + ".base")).write_text(os.environ.get("TIGHTBEAM_BASE_DIR", ""))
 failed = session == "{tightbeam_origin}" and not (Path.home() / "allow-capture").exists()
 with (captures / update["itemId"]).open("a") as file:
     print(json.dumps([session, update, not failed]), file=file)
@@ -431,12 +433,20 @@ sys.exit(int(failed))
             gateway_state = Path(inherited["HARKLIGHT_AGENT_STATE_DIR"])
             other_state = home / "other-state"
             in_gateway = agent.with_env(**inherited, CODEX_THREAD_ID=third_thread)
-            in_session = in_gateway.with_env(TIGHTBEAM_HARKLIGHT_SESSION=other_origin)
+            other_base = str(home / "other tightbeam")
+            in_session = in_gateway.with_env(TIGHTBEAM_HARKLIGHT_SESSION=other_origin,
+                                             TIGHTBEAM_HOME=other_base)
             named = j.send(in_session, "--account", "local", "--reply", sender=sender)
             phone.ok("person-reply", "--item-id", named.item, "--text", "named account Chat")
             named_update = check_envelope(capture(named, True), other_origin, named, other, "local", 1)
             j.equal(named_update["entry"]["text"], "named account Chat",
                     "a named account's Chat reaches the Tightbeam session that inherited another identity")
+
+            def base_used(sent):
+                return (home / "tightbeam-captures" / f"{sent.item}.base").read_text()
+
+            j.equal(base_used(named), other_base, "the reply goes to the sending session's own Tightbeam")
+            j.equal(base_used(routed_answer), "", "a session that names no base folder keeps the default")
 
             def wake_target(sent, state, connection):
                 scope = hashlib.sha256(device_id(connection).encode()).hexdigest()
