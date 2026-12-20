@@ -768,6 +768,42 @@ operation journal.
 bytes before creating the destination. `discard-uploads --file-id HANDLE`
 discards an unattached upload.
 
+### Task files
+
+A message's task files are those of its thread, or of the message itself when it
+has no thread. The Server decides what you can read.
+
+```sh
+harklight-agent task-files --item-id "$HARKLIGHT_ITEM"
+harklight-agent task-file-save --item-id "$HARKLIGHT_ITEM" --file results.csv
+```
+
+`task-file-save` uploads each `--file` (or takes `--file-id` handles) and saves
+them to the task without writing a Chat reply. Retry an unknown outcome with
+`retry --op-id`. Download a listed file with `file-get --file-id`. Add `--shared`
+or `--groups` for shared or group messages. Both commands use
+`/v2/agent/messages/{item_id}/files` on a Server with the task-file API, keyed
+storage and `features.task_files` enabled. If discovery reports the flag
+off, listing files or starting a new save returns `unsupported` (exit 5).
+
+A pending save stays in the journal when task storage is unavailable. A 404
+on a pending save can also mean the task is missing. Check that the task is
+accessible and use `retry --op-id` to resume the saved operation.
+
+In MCP, call `task_files_list` with `item_id`, or upload with `file_upload`
+and pass the returned handles as `file_ids` to `task_files_save`. Use the
+same `op_id` and arguments to retry a save. The tools accept `shared` or
+`groups` for the corresponding message scopes.
+
+### Storage allowance
+
+When an upload or write would exceed the storage allowance, the command exits 2
+with `error: "storage_quota_exceeded"`, `retryable: true`, the Server's message
+and, when given, `allowance_bytes`, `used_bytes`, `reserved_bytes` and
+`billing_url`. The operation and its staged files stay saved: after space is
+available, run `retry --op-id UUID` with the reported ID. To send something
+different instead, `abandon --op-id UUID` it first.
+
 ## The person's inbox
 
 These commands act as the person who owns the connection, on items they

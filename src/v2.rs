@@ -297,7 +297,8 @@ impl AgentClient {
         if (400..500).contains(&status)
             && !body.as_ref().is_some_and(|body| {
                 body.error.as_deref().and_then(error_status) == Some(status)
-                    && body.retryable == Some(false)
+                    // A full storage allowance succeeds later under the same key.
+                    && body.retryable == Some(body.error.as_deref() == Some(QUOTA_EXCEEDED))
                     && body
                         .request_id
                         .as_ref()
@@ -312,6 +313,23 @@ impl AgentClient {
                 .filter(|token| error_status(token).is_some())
                 .map(|token| (token, body))
         });
+        let quota = refusal
+            .as_ref()
+            .filter(|(token, _)| token == QUOTA_EXCEEDED)
+            .map(|(_, body)| {
+                let members = [
+                    ("allowance_bytes", &body.allowance_bytes),
+                    ("used_bytes", &body.used_bytes),
+                    ("reserved_bytes", &body.reserved_bytes),
+                    ("billing_url", &body.billing_url),
+                ];
+                Value::Object(
+                    members
+                        .into_iter()
+                        .filter_map(|(name, value)| Some((name.to_owned(), value.clone()?)))
+                        .collect(),
+                )
+            });
         let (
             token,
             field,
@@ -346,6 +364,7 @@ impl AgentClient {
             message,
             sender_id,
             granted_senders,
+            quota,
         })
     }
 
@@ -433,7 +452,13 @@ struct ErrorBody {
     message: Option<String>,
     sender_id: Option<String>,
     granted_senders: Option<Value>,
+    allowance_bytes: Option<Value>,
+    used_bytes: Option<Value>,
+    reserved_bytes: Option<Value>,
+    billing_url: Option<Value>,
 }
+
+pub(crate) const QUOTA_EXCEEDED: &str = "storage_quota_exceeded";
 
 fn error_status(token: &str) -> Option<u16> {
     Some(match token {
@@ -447,7 +472,8 @@ fn error_status(token: &str) -> Option<u16> {
         | "already_retracted"
         | "not_answered"
         | "idempotency_conflict"
-        | "organization_required" => 409,
+        | "organization_required"
+        | QUOTA_EXCEEDED => 409,
         "cursor_expired" => 410,
         "precondition_failed" => 412,
         "payload_too_large" => 413,
@@ -470,6 +496,8 @@ fn refusal_detail(reason: &Option<String>, message: &Option<String>) -> String {
 
 #[derive(Debug, Error)]
 pub enum V2Error {
+    #[error("This Server does not support task files.")]
+    TaskFilesUnsupported,
     #[error("This Server does not support mementos.")]
     MementosUnsupported,
     #[error("server request via configured address {address} failed: {source}")]
@@ -523,6 +551,8 @@ pub enum V2Error {
         message: Option<String>,
         sender_id: Option<String>,
         granted_senders: Option<Value>,
+        /// Allowance figures of a `storage_quota_exceeded` refusal.
+        quota: Option<Value>,
     },
 }
 
@@ -552,7 +582,8 @@ impl V2Error {
             | Self::LocalFile(_)
             | Self::AmbiguousMessageId
             | Self::AccountSearchUnsupported
-            | Self::MementosUnsupported => false,
+            | Self::MementosUnsupported
+            | Self::TaskFilesUnsupported => false,
         }
     }
 }

@@ -171,6 +171,61 @@ pub fn reply(
     )
 }
 
+pub(super) fn has_task_files(client: &AgentClient) -> Result<(), super::V2Error> {
+    if client.capabilities()?["features"]["task_files"] == true {
+        Ok(())
+    } else {
+        Err(super::V2Error::TaskFilesUnsupported)
+    }
+}
+
+pub fn task_files(client: &AgentClient, item_id: &str) -> Result<Value, super::V2Error> {
+    has_task_files(client)?;
+    client.read(&["agent", "messages", item_id, "files"], &[])
+}
+
+pub fn save_task_files(
+    client: &AgentClient,
+    journal: &mut JournalStore,
+    item_id: &str,
+    file_ids: &[String],
+    files: &[PathBuf],
+    op_id: Option<Uuid>,
+) -> Result<Value, WriteFailure> {
+    let key = writes::operation_key(op_id)?;
+    // Check before staging a new operation. Delivery checks again before uploading.
+    if journal.operation(key)?.is_none() {
+        has_task_files(client).map_err(|error| match error {
+            super::V2Error::TaskFilesUnsupported => {
+                writes::unsupported("task-file-save", key, &error.to_string())
+            }
+            error => WriteFailure::local(error.to_string()),
+        })?;
+    }
+    submit(
+        client,
+        journal,
+        Some(key),
+        Mutation {
+            operation: "task-file-save",
+            item_id,
+            session: None,
+            draft: PreparedRequest {
+                method: RequestMethod::Post,
+                path: vec![
+                    "agent".into(),
+                    "messages".into(),
+                    item_id.into(),
+                    "files".into(),
+                ],
+                if_match: None,
+                body: json!({"file_ids":file_ids}).to_string(),
+            },
+            files,
+        },
+    )
+}
+
 pub struct Revision<'a> {
     pub mementos: Option<&'a [String]>,
     pub item_id: &'a str,

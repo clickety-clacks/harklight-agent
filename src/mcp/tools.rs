@@ -706,6 +706,21 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
             json!({"file_ids":[file_id],"op_id":output["op_id"]}).into()
         }
         "file_get" => file_get(call)?,
+        "task_files_list" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["task-files"]);
+            argv.field(a, "item_id", "--item-id").scope(a);
+            call.read(&argv)?.into()
+        }
+        "task_files_save" => {
+            let a = &call.args;
+            let mut argv = Argv::new(&["task-file-save"]);
+            argv.field(a, "item_id", "--item-id")
+                .each("--file-id", a.strings("file_ids")?)
+                .scope(a)
+                .op_id(a);
+            call.write(&argv)?.into()
+        }
         "discard_uploads" => {
             // One operation: each discard is keyed from the call's op_id, so
             // repeating the call with that op_id retries only what didn't finish.

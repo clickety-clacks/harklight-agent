@@ -744,6 +744,7 @@ fn deliver_operation(
                             .then(|| "This Server does not support mementos.".to_owned()),
                         sender_id: None,
                         granted_senders: None,
+                        quota: None,
                     },
                 )?);
             }
@@ -759,6 +760,11 @@ fn deliver_operation(
     };
     client.observe = operation.request["observe"] == true;
     let client = &client;
+
+    let task_file_save = operation.kind == "task-file-save";
+    if task_file_save && let Err(error) = super::mutations::has_task_files(client) {
+        return Err(unknown(&operation, &error.to_string(), None));
+    }
 
     if operation.kind == "file-upload" {
         let upload = operation
@@ -871,6 +877,21 @@ fn deliver_operation(
             request_id.as_deref(),
         )),
         Err(mut error) => {
+            // Task storage can turn off after discovery. Its 404 comes before
+            // receipt lookup and has the same wire shape as a missing item.
+            if task_file_save
+                && let V2Error::Http {
+                    status: 404,
+                    request_id,
+                    ..
+                } = &error
+            {
+                return Err(correlated_unknown(
+                    &operation,
+                    &error.to_string(),
+                    request_id.as_deref(),
+                ));
+            }
             // Feature refusal happens before receipt lookup, so it cannot
             // settle an operation whose earlier delivery may have committed.
             if was_unknown
@@ -985,6 +1006,11 @@ fn valid_write_response(kind: &str, request: &PreparedRequest, response: &Value)
     };
     if kind == "show" {
         return valid_show_response(&request_body, response);
+    }
+    if kind == "task-file-save" {
+        let files = &response["files"];
+        return super::reads::valid_files(files)
+            && files.as_array().map(Vec::len) == request_body["file_ids"].as_array().map(Vec::len);
     }
     if let Some(valid) = super::person::valid_response(kind, &request.path, &request_body, response)
     {
@@ -1164,6 +1190,7 @@ pub(super) fn record_failure(
         ref message,
         ref sender_id,
         ref granted_senders,
+        ref quota,
     } = error
     {
         if (400..500).contains(&status) {
@@ -1200,6 +1227,22 @@ pub(super) fn record_failure(
                 && let Some(ids) = organization_ids
             {
                 output["organization_ids"] = ids.clone();
+            }
+            if token.as_deref() == Some(super::QUOTA_EXCEEDED) {
+                // Not final: the operation and its staged files stay saved.
+                output["retryable"] = true.into();
+                if let Some(quota) = quota.as_ref().and_then(Value::as_object) {
+                    for (name, value) in quota {
+                        output[name] = value.clone();
+                    }
+                }
+                let mut failure = WriteFailure::from_saved_refusal(output);
+                failure.detail = format!(
+                    "{}. Nothing was lost: after making space, run `retry --op-id {}`, or `abandon` it.",
+                    failure.detail.trim_end_matches('.'),
+                    operation.op_id
+                );
+                return Ok(failure);
             }
             journal.reject_operation(operation.op_id, output.clone())?;
             files::cleanup_staged_uploads(&operation.uploads);

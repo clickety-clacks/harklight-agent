@@ -79,7 +79,7 @@ def run(j):
             "initialize negotiates the version")
     mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     tools = [t["name"] for t in mcp.request("tools/list")["result"]["tools"]]
-    j.equal(len(tools), 32, "tools/list offers 32 tools")
+    j.equal(len(tools), 34, "tools/list offers 34 tools")
     j.check("session_end" not in tools, "tools/list omits the legacy session end command")
     j.equal(mcp.request("no/such")["error"]["code"], -32601, "an unknown method is a JSON-RPC error")
 
@@ -279,6 +279,14 @@ def run(j):
         mcp.ok("send_feedback", feedback="The tool list is clear", intent="Report on Harklight")
     else:
         mcp.error("send_feedback", feedback="The tool list is clear")
+
+    for tool, args in [
+        ("task_files_list", {}),
+        ("task_files_save", {"file_ids": ["upload-from-disabled-server"]}),
+    ]:
+        result, refusal = mcp.tool(tool, item_id=item, **args)
+        j.equal((result.get("isError"), refusal["error"]), (True, "unsupported"),
+                f"{tool} reports that the feature is off")
 
     unused = sorted(set(tools) - mcp.calls - phone.calls)
     j.equal(unused, [], "every tool was called")
