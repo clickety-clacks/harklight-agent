@@ -254,6 +254,8 @@ the account name is also used by another harness.
 The reply service runs `tightbeam harklight-capture --session <session-key>`
 with the typed Harklight update on stdin. Its PATH must include a Tightbeam CLI
 that supports that command and has normal access to the receiving gateway.
+The service uses the sending session's `TIGHTBEAM_BASE_DIR` or
+`TIGHTBEAM_HOME`, so a reply goes to the Tightbeam the send came from.
 The service retries a failed capture. It marks the handoff only after the
 capture succeeds. Tightbeam handles the person's answer or result.
 
