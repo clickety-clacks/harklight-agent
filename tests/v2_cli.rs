@@ -532,7 +532,7 @@ fn legacy_message_files_does_not_enable_task_routes() {
 }
 
 #[test]
-fn task_save_retries_upload_and_commit_quota_refusals() {
+fn task_save_retries_quota_refusals_across_feature_disable() {
     use test_tls::FixtureResponse;
 
     let bytes = b"synthetic task file";
@@ -552,14 +552,28 @@ fn task_save_retries_upload_and_commit_quota_refusals() {
         }
     };
     let billing_url = "https://example.test/billing";
+    let availability = |enabled| {
+        FixtureResponse::json(json!({"features":{"task_files":enabled,"message_files":false}}))
+    };
     let (server, identity) = SlowServer::mutual_tls_sequence(vec![
-        FixtureResponse::json(json!({"features":{"task_files":true,"message_files":false}})),
+        availability(true),
         FixtureResponse::json(json!({"limits":{"upload_cap_bytes_per_file":"none"}})),
+        availability(true),
         quota(None),
+        availability(false),
+        availability(true),
         FixtureResponse::json(json!({
             "file_id":"staged","name":"fixture.txt","size":bytes.len(),"sha256":digest,
         })),
         quota(Some(billing_url)),
+        availability(true),
+        FixtureResponse {
+            status: "404 Not Found",
+            ..FixtureResponse::json(json!({
+                "error":"not_found","retryable":false,"request_id":"task-disabled",
+            }))
+        },
+        availability(true),
         FixtureResponse::json(json!({
             "files":[{"file_id":"saved","name":"fixture.txt","size":bytes.len(),"sha256":digest}],
         })),
@@ -593,25 +607,38 @@ fn task_save_retries_upload_and_commit_quota_refusals() {
     fs::remove_file(file).unwrap();
 
     let retry = ["retry", "--op-id", &key];
+    let paused = fixture.run(&retry);
+    assert_eq!(paused.status.code(), Some(7), "{paused:?}");
     assert_eq!(check_quota(fixture.run(&retry))["billing_url"], billing_url);
+    let raced = fixture.run(&retry);
+    assert_eq!(raced.status.code(), Some(7), "{raced:?}");
+    let result: Value = serde_json::from_slice(&raced.stdout).unwrap();
+    assert_eq!(result["request_id"], "task-disabled");
+    assert_eq!(result["op_id"], key);
     let output = fixture.run(&retry);
     assert!(output.status.success(), "{output:?}");
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["response"]["files"][0]["file_id"], "saved");
 
     let requests = server.requests();
-    assert_eq!(requests.len(), 6);
-    for request in &requests[2..4] {
+    assert_eq!(requests[4].line.trim_end(), "GET /v2/me HTTP/1.1");
+    assert_eq!(requests[5].line.trim_end(), "GET /v2/me HTTP/1.1");
+    let requests: Vec<_> = requests
+        .iter()
+        .filter(|request| request.line.starts_with("POST "))
+        .collect();
+    assert_eq!(requests.len(), 5);
+    for request in &requests[..2] {
         assert_eq!(request.line.trim_end(), "POST /v2/files HTTP/1.1");
         assert_eq!(request.body, bytes);
     }
-    let upload_key = requests[2]
+    let upload_key = requests[0]
         .headers
         .iter()
         .find(|(name, _)| name == "idempotency-key")
         .unwrap();
-    assert!(requests[3].headers.contains(upload_key));
-    for request in &requests[4..] {
+    assert!(requests[1].headers.contains(upload_key));
+    for request in &requests[2..] {
         assert_eq!(
             request.line.trim_end(),
             "POST /v2/agent/messages/item/files HTTP/1.1"

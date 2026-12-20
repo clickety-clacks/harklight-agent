@@ -761,6 +761,11 @@ fn deliver_operation(
     client.observe = operation.request["observe"] == true;
     let client = &client;
 
+    let task_file_save = operation.kind == "task-file-save";
+    if task_file_save && let Err(error) = super::mutations::has_task_files(client) {
+        return Err(unknown(&operation, &error.to_string(), None));
+    }
+
     if operation.kind == "file-upload" {
         let upload = operation
             .uploads
@@ -872,6 +877,21 @@ fn deliver_operation(
             request_id.as_deref(),
         )),
         Err(mut error) => {
+            // Task storage can turn off after discovery. Its 404 comes before
+            // receipt lookup and has the same wire shape as a missing item.
+            if task_file_save
+                && let V2Error::Http {
+                    status: 404,
+                    request_id,
+                    ..
+                } = &error
+            {
+                return Err(correlated_unknown(
+                    &operation,
+                    &error.to_string(),
+                    request_id.as_deref(),
+                ));
+            }
             // Feature refusal happens before receipt lookup, so it cannot
             // settle an operation whose earlier delivery may have committed.
             if was_unknown

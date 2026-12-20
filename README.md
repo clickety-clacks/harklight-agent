@@ -784,7 +784,11 @@ them to the task without writing a Chat reply. Retry an unknown outcome with
 or `--groups` for shared or group messages. Both commands use
 `/v2/agent/messages/{item_id}/files` on a Server with the task-file API, keyed
 storage and `features.task_files` enabled. If discovery reports the flag
-off, the commands return `unsupported` (exit 5).
+off, listing files or starting a new save returns `unsupported` (exit 5).
+
+A pending save stays in the journal when task storage is unavailable. A 404
+on a pending save can also mean the task is missing. Check that the task is
+accessible and use `retry --op-id` to resume the saved operation.
 
 In MCP, call `task_files_list` with `item_id`, or upload with `file_upload`
 and pass the returned handles as `file_ids` to `task_files_save`. Use the

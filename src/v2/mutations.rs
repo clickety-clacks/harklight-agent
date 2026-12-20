@@ -171,7 +171,7 @@ pub fn reply(
     )
 }
 
-fn has_task_files(client: &AgentClient) -> Result<(), super::V2Error> {
+pub(super) fn has_task_files(client: &AgentClient) -> Result<(), super::V2Error> {
     if client.capabilities()?["features"]["task_files"] == true {
         Ok(())
     } else {
@@ -193,7 +193,7 @@ pub fn save_task_files(
     op_id: Option<Uuid>,
 ) -> Result<Value, WriteFailure> {
     let key = writes::operation_key(op_id)?;
-    // A saved operation goes straight to the Server again.
+    // Check before staging a new operation. Delivery checks again before uploading.
     if journal.operation(key)?.is_none() {
         has_task_files(client).map_err(|error| match error {
             super::V2Error::TaskFilesUnsupported => {
