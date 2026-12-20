@@ -198,6 +198,9 @@ enum Command {
         by_when: Option<String>,
         #[arg(long)]
         stake: Option<String>,
+        /// The user's ask in a few plain words, so the person can see what request led to this message.
+        #[arg(long)]
+        ask: Option<String>,
         /// Mark the messages about one idea or piece of work: make one UUID for it and pass that
         /// value on every message about it, with the same sender ID. Use a new value for a new
         /// idea. Not a memento, and not a Codex thread ID.
@@ -293,7 +296,7 @@ enum Command {
         #[arg(long, requires = "op_id", conflicts_with_all = [
             "prepare", "session", "sender_id", "display_name", "title", "body", "choices",
             "message_type", "message_kind", "importance", "clear_alarm", "reply", "supersedes", "supersedes_local", "by_when",
-            "stake", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
+            "stake", "ask", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note", "blocked", "next_update_due", "progress_plan_json",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
             "choice_groups_json", "mementos"
@@ -715,7 +718,7 @@ enum Command {
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
             "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
-            "reply", "importance", "by_when", "stake", "default_choice", "default_at",
+            "reply", "importance", "by_when", "stake", "ask", "default_choice", "default_at",
             "clear_default", "choice_styles", "clear_alarm"
         ])]
         message_json: Option<PathBuf>,
@@ -767,6 +770,9 @@ enum Command {
         by_when: Option<String>,
         #[arg(long)]
         stake: Option<String>,
+        /// The user's ask in a few plain words, so the person can see what request led to this message.
+        #[arg(long)]
+        ask: Option<String>,
         #[arg(long = "default")]
         default_choice: Option<String>,
         #[arg(long = "default-at")]
@@ -1946,6 +1952,7 @@ fn run_device_write(cli: &Cli) {
             supersedes_local,
             by_when,
             stake,
+            ask,
             thread,
             default_choice,
             default_at,
@@ -1986,6 +1993,7 @@ fn run_device_write(cli: &Cli) {
                 clear_alarm: *clear_alarm,
                 by_when: by_when.clone(),
                 stake: stake.clone(),
+                ask: ask.clone(),
                 thread: thread.clone(),
                 display_name: display_name.clone(),
                 default_choice: default_choice.clone(),
@@ -2121,6 +2129,7 @@ fn run_device_write(cli: &Cli) {
             clear_alarm,
             by_when,
             stake,
+            ask,
             default_choice,
             default_at,
             clear_default,
@@ -2140,6 +2149,7 @@ fn run_device_write(cli: &Cli) {
                 clear_alarm: *clear_alarm,
                 by_when: by_when.clone(),
                 stake: stake.clone(),
+                ask: ask.clone(),
                 default_choice: default_choice.clone(),
                 default_at: default_at.clone(),
                 clear_default: *clear_default,

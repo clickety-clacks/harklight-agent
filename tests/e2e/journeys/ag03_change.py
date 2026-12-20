@@ -19,6 +19,19 @@ def run(j):
         terminal = j.item(phone, item).get("terminal")
         return terminal["state"] if terminal else "open"
 
+    # The sender's summary of the user's ask survives a revision and answer.
+    summary = "Help me choose a release date"
+    tracked = j.send(agent, "--reply", "--ask", summary, sender=sender)
+    agent.ok("revise", "--item-id", tracked.item, "--base-revision", "1", "--title", tracked.title + " revised")
+    phone.ok("answer", "--item-id", tracked.item, "--request-revision", "2", "--comment", "Next week")
+    j.equal(j.item(phone, tracked.item)["message"]["ask"], summary, "person read keeps ask after answer")
+    got = agent.ok("message-get", "--item-id", tracked.item)["message"]
+    j.equal(got["message"]["ask"], summary, "agent read keeps ask after answer")
+    replaced = j.send(agent, "--reply", "--ask", summary, sender=sender)
+    agent.ok("revise", "--item-id", replaced.item, "--base-revision", "1", "--title", replaced.title,
+             "--ask", "Choose another date")
+    j.equal(j.item(phone, replaced.item)["message"]["ask"], "Choose another date", "revise can replace ask")
+
     # Revise in place.
     sent = j.send(agent, "--choice", "A", "--choice", "B", "--body", "first", "--stake", "money", sender=sender)
     title = j.unique("Revised")

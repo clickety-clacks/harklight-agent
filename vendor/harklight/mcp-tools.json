@@ -146,6 +146,10 @@
             "type": "string",
             "description": "RFC 3339 time."
           },
+          "ask": {
+            "type": "string",
+            "description": "The user's ask in a few plain words, so the person can see what request led to this message. Omission on revise keeps it."
+          },
           "stake": {
             "type": "string"
           },
@@ -791,6 +795,10 @@
           "by_when": {
             "type": "string",
             "description": "RFC 3339 time."
+          },
+          "ask": {
+            "type": "string",
+            "description": "The user's ask in a few plain words, so the person can see what request led to this message. Omission on revise keeps it."
           },
           "stake": {
             "type": "string"
