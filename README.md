@@ -768,6 +768,38 @@ operation journal.
 bytes before creating the destination. `discard-uploads --file-id HANDLE`
 discards an unattached upload.
 
+### Place a file between paragraphs
+
+To show an image or document at a place in the text instead of only with the other
+attachments, put a Markdown reference in its own paragraph of `--body`, with
+`attachment:N` as the destination:
+
+```sh
+harklight-agent send --session new --sender-id app:build --type fyi --title 'Load test' \
+  --body 'Latency stayed flat.
+
+![Latency chart](attachment:1)
+
+The full numbers are in the report.
+
+[Load test report](attachment:2)' \
+  --file latency.png --file report.pdf
+```
+
+`N` counts from 1 in that message's own file list: every `--file-id` in the order
+given, then every `--file` in the order given. This holds for `send`, `revise`,
+`reply` and `person-reply`, and for the MCP `file_ids` and `files` arguments
+(`file_ids` first). Each revision and each Chat entry counts only its own list.
+
+On `revise`, giving no file keeps the current files in their order. Giving any
+`--file-id` or `--file` replaces the list, so pass each kept file's download ID
+(`file_id` from `message-get`) as `--file-id` and check that the body's numbers
+still match.
+
+Apps show the file in place on a Server that advertises `features.message_files`
+(see `harklight-agent capabilities`). Otherwise, or when `N` matches no file, the
+reference stays as readable text and the file remains an ordinary attachment.
+
 ## The person's inbox
 
 These commands act as the person who owns the connection, on items they

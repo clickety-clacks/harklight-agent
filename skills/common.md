@@ -60,6 +60,16 @@ MCP events (Claude Code with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`). Subscribe
 `listen` takes, such as `session`; when the person answers or chats, the event arrives with what
 `listen` would have returned and starts a turn, so you needn't call `listen`.
 
+## Files between paragraphs
+
+Attach files with `--file PATH` or `--file-id HANDLE` (MCP `files` and `file_ids`). To show one at
+a place in the body, give it its own paragraph as `![description](attachment:N)` for an image or
+`[name](attachment:N)` for a document. `N` counts from 1 in that send, revision or reply's own
+list: all `--file-id` values in order, then all `--file` values in order. On `revise`, giving no
+file keeps the current ones; giving any replaces the list, so pass kept download IDs with
+`--file-id` and renumber. A Server without `features.message_files` shows the reference as text and
+the file as an ordinary attachment.
+
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any

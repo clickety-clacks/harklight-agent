@@ -212,6 +212,9 @@ enum Command {
         default_at: Option<String>,
         #[arg(long = "choice-style", action = clap::ArgAction::Append)]
         choice_styles: Vec<String>,
+        /// Attach a file. To show it between body paragraphs, give a paragraph
+        /// ![description](attachment:N) or [name](attachment:N); N counts from 1,
+        /// --file-id values first, then --file values, each in the order given.
         #[arg(long = "file", action = clap::ArgAction::Append)]
         files: Vec<PathBuf>,
         /// Attach an upload from `file-upload`; may be repeated.
@@ -628,6 +631,9 @@ enum Command {
         /// Attach an upload from `file-upload`; may be repeated.
         #[arg(long = "file-id")]
         file_ids: Vec<String>,
+        /// Attach a file. To show it between body paragraphs, give a paragraph
+        /// ![description](attachment:N) or [name](attachment:N); N counts from 1,
+        /// --file-id values first, then --file values, each in the order given.
         #[arg(long = "file")]
         files: Vec<PathBuf>,
         #[arg(long)]
@@ -686,6 +692,9 @@ enum Command {
         body: Option<String>,
         #[arg(long = "file-id")]
         file_ids: Vec<String>,
+        /// Attach a file. To show it between body paragraphs, give a paragraph
+        /// ![description](attachment:N) or [name](attachment:N); N counts from 1,
+        /// --file-id values first, then --file values, each in the order given.
         #[arg(long = "file")]
         files: Vec<PathBuf>,
         #[arg(long)]
@@ -787,6 +796,9 @@ enum Command {
         file_ids: Vec<String>,
         #[arg(long, conflicts_with_all = ["file_ids","files"])]
         clear_files: bool,
+        /// Attach a file. To show it between body paragraphs, give a paragraph
+        /// ![description](attachment:N) or [name](attachment:N); N counts from 1,
+        /// --file-id values first, then --file values, each in the order given.
         #[arg(long = "file", action = clap::ArgAction::Append)]
         files: Vec<PathBuf>,
         #[arg(long)]
