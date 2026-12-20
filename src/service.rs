@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Cli, identity_dir};
+use crate::{Cli, identity_dir, selection};
 use readiness::WaitFor;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -131,10 +131,13 @@ fn setup_retry_hint(cli: &Cli) -> String {
 }
 
 pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
-    if !eligible(cli) {
+    let tightbeam = tightbeam_session();
+    // A Tightbeam session inherits its gateway's identity directory. Naming
+    // another account on the command line selects that account's own replies.
+    if !eligible(cli) && (tightbeam.is_none() || !selection::names_account(cli)) {
         return None;
     }
-    let target = if let Some(conversation) = tightbeam_session() {
+    let target = if let Some(conversation) = tightbeam {
         WakeTarget {
             kind: "tightbeam".into(),
             conversation,
