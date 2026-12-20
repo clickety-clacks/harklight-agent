@@ -5,8 +5,16 @@ conversations on their existing command and receipt path until they are
 transferred or complete. Tightbeam keeps its own authorization, custody and
 decision records.
 
-Set `ACCOUNT` to the enrolled Agent account selected for this conversation.
-Pass it with `--account` on every command.
+Before starting a new conversation, run `tightbeam user-accounts --user <userId>`
+for the person you want to reach, or `tightbeam user-accounts` to use your own
+user's account. The JSON result names the `userId` and lists `accounts`. Use
+the entry whose `service` is `harklight`. If several Harklight accounts are
+listed, use the one marked `default: true` unless the person specified another.
+If the list doesn't identify an account to use, ask which one.
+
+Set `ACCOUNT` to that entry's `account` value and pass it with `--account` on
+every command for this conversation. The list gives the Agent account name.
+The account still needs a Harklight connection on this computer.
 
 When you connect an account, give each person's connection its own name on
 this computer, such as `alex` rather than `personal`. Run
