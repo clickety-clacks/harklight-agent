@@ -23,9 +23,21 @@ use crate::{Cli, Command, fail};
 /// Connection options given on the command line rather than inherited.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Explicit {
+    account: bool,
     ca_file: bool,
     device_port: bool,
     state_dir: bool,
+}
+
+/// Whether the command line names a saved account and leaves its folders alone.
+/// An inherited identity directory then belongs to another connection.
+pub(crate) fn names_account(cli: &Cli) -> bool {
+    cli.explicit.account
+        && !cli.explicit.state_dir
+        && cli
+            .account
+            .as_deref()
+            .is_some_and(|name| name != account::DEFAULT)
 }
 
 /// The computer's first connection, the account named `default`.
@@ -41,6 +53,7 @@ pub(crate) struct First {
 pub(crate) fn select(cli: &mut Cli, matches: &ArgMatches) {
     let on_line = |id: &str| matches.value_source(id) == Some(ValueSource::CommandLine);
     cli.explicit = Explicit {
+        account: on_line("account"),
         ca_file: on_line("ca_file"),
         device_port: on_line("device_port"),
         state_dir: on_line("state_dir"),
@@ -55,14 +68,13 @@ pub(crate) fn select(cli: &mut Cli, matches: &ArgMatches) {
     let Some(name) = cli.account.clone() else {
         return;
     };
-    let account_on_line = on_line("account");
-    if account_on_line && on_line("identity_dir") {
+    if cli.explicit.account && on_line("identity_dir") {
         fail(
             "Use either --account or --identity-dir, not both.".into(),
             2,
         );
     }
-    if !account_on_line && cli.identity_dir.is_some() {
+    if !cli.explicit.account && cli.identity_dir.is_some() {
         // An explicit identity directory in the environment wins over
         // HARKLIGHT_ACCOUNT.
         cli.account = None;

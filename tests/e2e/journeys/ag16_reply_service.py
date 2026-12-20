@@ -425,6 +425,38 @@ sys.exit(int(failed))
             j.equal(pi_update["entry"]["text"], "Tightbeam through Pi",
                     "an explicit Pi account still captures through Tightbeam")
 
+            # Tightbeam sessions inherit their gateway's identity and state folders.
+            inherited = {key: value for key, value in first_identity.env.items()
+                         if key.startswith("HARKLIGHT_")}
+            gateway_state = Path(inherited["HARKLIGHT_AGENT_STATE_DIR"])
+            other_state = home / "other-state"
+            in_gateway = agent.with_env(**inherited, CODEX_THREAD_ID=third_thread)
+            in_session = in_gateway.with_env(TIGHTBEAM_HARKLIGHT_SESSION=other_origin)
+            named = j.send(in_session, "--account", "local", "--reply", sender=sender)
+            phone.ok("person-reply", "--item-id", named.item, "--text", "named account Chat")
+            named_update = check_envelope(capture(named, True), other_origin, named, other, "local", 1)
+            j.equal(named_update["entry"]["text"], "named account Chat",
+                    "a named account's Chat reaches the Tightbeam session that inherited another identity")
+
+            def wake_target(sent, state, connection):
+                scope = hashlib.sha256(device_id(connection).encode()).hexdigest()
+                with closing(sqlite3.connect(state / scope / "journal.sqlite3")) as db:
+                    (payload,) = db.execute("SELECT payload FROM operations WHERE op_id = ?", (sent.op,)).fetchone()
+                return json.loads(payload)["prepared_send"].get("wake_target")
+
+            for client, flags, state, connection, what in (
+                    (in_gateway, ["--account", "local"], base.parent, other,
+                     "a named account without a Tightbeam session"),
+                    (in_session, [], gateway_state, first_identity, "the inherited connection"),
+                    (in_session, ["--account", "default"], gateway_state, first_identity,
+                     "the inherited connection named as default"),
+                    (in_session.with_env(HARKLIGHT_ACCOUNT="local"), [], gateway_state, first_identity,
+                     "an account named only in the environment"),
+                    (in_session, ["--account", "local", "--state-dir", str(other_state)], other_state, other,
+                     "a named account with its own state folder")):
+                sent = j.send(client, *flags, "--reply", sender=sender)
+                j.equal(wake_target(sent, state, connection), None, f"{what} records no reply route")
+
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.
             _, faulty = j.through_proxy(main)

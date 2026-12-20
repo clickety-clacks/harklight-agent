@@ -6,12 +6,17 @@ transferred or complete. Tightbeam keeps its own authorization, custody and
 decision records.
 
 Set `ACCOUNT` to the enrolled Agent account selected for this conversation.
-Tightbeam supplies `TIGHTBEAM_HARKLIGHT_SESSION` with the originating session
-key. An explicit `--account` selects the connection. Start a new conversation
-from the Tightbeam session that owns the work:
+Pass it with `--account` on every command.
+
+Run `tightbeam identity current` in your Tightbeam work directory and set
+`TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`,
+including the sends shown later in this guide. Replies come back to that
+session. Without it, the send goes out but its replies don't wake you. Start
+a new conversation from the Tightbeam session that owns the work:
 
 ```sh
-harklight-agent --account "$ACCOUNT" send --session new --sender-id "Tightbeam" \
+TIGHTBEAM_HARKLIGHT_SESSION="<sessionKey>" \
+  harklight-agent --account "$ACCOUNT" send --session new --sender-id "Tightbeam" \
   --type request --title "Proceed with the change?" --choice Proceed --choice Defer
 ```
 

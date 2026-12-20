@@ -242,9 +242,11 @@ Export the standard Tightbeam skill with
 `harklight-agent skill --harness tightbeam`. It prints the complete Markdown
 file to stdout without enrolling a connection or starting setup.
 
-When a Tightbeam integration sets `TIGHTBEAM_HARKLIGHT_SESSION` to the
-originating session key, a send with `--session new` or an existing Harklight
-session handle records that route automatically. Use the selected Agent account
+When `TIGHTBEAM_HARKLIGHT_SESSION` is set to the originating session key, as
+the Tightbeam skill tells the agent to do, a send with `--session new` or an
+existing Harklight session handle records that route automatically. This also
+works where `HARKLIGHT_IDENTITY_DIR` is inherited from the gateway, when the
+send names another account with `--account`. Use the selected Agent account
 for the whole conversation. Hosted and self-hosted connections can use separate
 account names. An explicit `--account` selects the connection, including when
 the account name is also used by another harness.
