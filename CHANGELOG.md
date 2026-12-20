@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The skill says how to use threads: mint one UUID for each idea or piece of
+  work and pass it as `--thread` on every message that belongs to it. Wording
+  only.
+
 ## 0.2.47
 
 - A send from a Tightbeam session that names another saved account with

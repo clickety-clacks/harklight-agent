@@ -583,6 +583,17 @@ and may lose to an already committed terminal response. This operation records
 a response; it neither executes the source action nor proves phone display. It
 is not the originating device's request/listen/reply procedure.
 
+## Threads
+
+Mint one UUID for each idea or piece of work, and put it on every message that
+belongs to it: `--thread <uuid>` on `send`, or `thread` with the MCP `send`
+tool. Harklight groups open messages from the same sender in the
+same thread. A message keeps its thread for good, also after it is answered or
+retracted, and every read returns it as `thread`. Revising without a thread
+keeps it, and a replacement sent without one takes the thread of the open
+message it supersedes. Threads are not mementos: a memento is your own private
+tracking string.
+
 ## Message mementos
 
 A memento is a string an agent attaches to a message so it can track the
