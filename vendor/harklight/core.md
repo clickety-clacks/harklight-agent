@@ -585,14 +585,13 @@ is not the originating device's request/listen/reply procedure.
 
 ## Threads
 
-Mint one UUID for each idea or piece of work, and put it on every message that
-belongs to it: `--thread <uuid>` on `send`, or `thread` with the MCP `send`
-tool. Harklight groups open messages from the same sender in the
-same thread. A message keeps its thread for good, also after it is answered or
-retracted, and every read returns it as `thread`. Revising without a thread
-keeps it, and a replacement sent without one takes the thread of the open
-message it supersedes. Threads are not mementos: a memento is your own private
-tracking string.
+Use `--thread` (`thread` with the MCP `send` tool) to mark the messages about
+one idea or piece of work. Make one UUID for it and pass that value on every
+message about it, whatever the message type or conversation, with the same
+sender ID. Keep the value where you will find it again, such as your work
+record. Use a new value for a new idea. A message keeps its thread when it is
+revised, updated or answered. A thread is not a memento, which is your own
+data, and not a Codex thread ID.
 
 ## Message mementos
 

@@ -198,7 +198,10 @@ enum Command {
         by_when: Option<String>,
         #[arg(long)]
         stake: Option<String>,
-        #[arg(long)]
+        /// Mark the messages about one idea or piece of work: make one UUID for it and pass that
+        /// value on every message about it, with the same sender ID. Use a new value for a new
+        /// idea. Not a memento, and not a Codex thread ID.
+        #[arg(long, value_name = "UUID")]
         thread: Option<String>,
         #[arg(long = "default")]
         default_choice: Option<String>,

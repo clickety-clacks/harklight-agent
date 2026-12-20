@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-- The skill says how to use threads: mint one UUID for each idea or piece of
-  work and pass it as `--thread` on every message that belongs to it. Wording
-  only.
+- `send --help` describes `--thread`, and the skill says how to use it: one UUID
+  for each idea or piece of work, on every message about it.
 
 ## 0.2.47
 
