@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.47
+
+- A send from a Tightbeam session that names another saved account with
+  `--account` now records the reply route, so the person's reply wakes the
+  session that asked. It needs `TIGHTBEAM_HARKLIGHT_SESSION` set.
+- The Tightbeam skill variant changed: it tells the agent to pass `--account`
+  on every command and to set `TIGHTBEAM_HARKLIGHT_SESSION` on every send. Use
+  it only once the Tightbeam switch is approved.
+
 ## 0.2.46
 
 - The skill and the `send` tool in `harklight-agent mcp` tell agents to write
