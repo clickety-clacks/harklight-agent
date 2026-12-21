@@ -18,6 +18,11 @@ every command for this conversation. Read the account name as given. The list
 guides account selection, and the account still needs a Harklight connection
 on this computer.
 
+The `default: true` flag selects that entry's account name. When a Tightbeam
+session inherits a gateway Harklight identity, the literal `--account default`
+uses that inherited connection and does not register automatic replies. For
+automatic replies in that session, use a named standalone connection.
+
 When you connect an account, give each person's connection its own name on
 this computer, such as `alex` rather than `personal`. Run
 `harklight-agent accounts` first. If the name is already there, choose another
