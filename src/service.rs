@@ -5,6 +5,7 @@ pub(crate) use pi::available_profile as pi_profile;
 
 mod platform;
 mod readiness;
+mod tightbeam;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -41,6 +42,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(15);
 
 enum Delivery {
     Done,
+    Skipped,
     Waiting(WaitFor),
 }
 
@@ -50,7 +52,7 @@ pub(crate) enum Action {
     Install,
     /// Run the reply service in the foreground.
     ///
-    /// Tightbeam delivery calls tightbeam harklight-capture on the service's PATH.
+    /// Tightbeam delivery uses the reply route saved when the conversation started.
     Run,
     /// Show the reply service status.
     Status,
@@ -138,13 +140,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
         return None;
     }
     let target = if let Some(conversation) = tightbeam {
-        WakeTarget {
-            kind: "tightbeam".into(),
-            conversation,
-            executable: PathBuf::from("tightbeam"),
-            home: tightbeam_home(),
-            cwd: None,
-        }
+        tightbeam::target(conversation, tightbeam_home())
     } else if cli.account.as_deref() == Some("claude-code") {
         claude_channel::send_target()?
     } else if expects_pi(cli) {
@@ -201,7 +197,8 @@ fn tightbeam_session() -> Option<String> {
 /// `tightbeam` command reads it. `None` leaves that command's default.
 fn tightbeam_home() -> Option<PathBuf> {
     env::var_os("TIGHTBEAM_BASE_DIR")
-        .or_else(|| env::var_os("TIGHTBEAM_HOME"))
+        .filter(|path| !path.is_empty())
+        .or_else(|| env::var_os("TIGHTBEAM_HOME").filter(|path| !path.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -437,8 +434,33 @@ fn deliver_and_confirm(
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            if let Delivery::Waiting(wait) = deliver(base, connection, account, delivery)? {
-                return Ok(Delivery::Waiting(wait));
+            if delivery.target.kind == "tightbeam-wake" {
+                match delivery.update["data"]["terminal"]["state"].as_str() {
+                    Some("retracted") => {
+                        // Retraction is an action of the message's origin.
+                        journal.finish_wake(&delivery.event, false)?;
+                        return Ok(Delivery::Done);
+                    }
+                    Some("superseded") => {
+                        let (own, settling) = journal.wake_replacement(delivery)?;
+                        if own {
+                            journal.finish_wake(&delivery.event, false)?;
+                            return Ok(Delivery::Done);
+                        }
+                        if settling {
+                            return Err("A Harklight replacement is still settling".into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match deliver(base, connection, account, delivery)? {
+                Delivery::Waiting(wait) => return Ok(Delivery::Waiting(wait)),
+                Delivery::Skipped => {
+                    journal.finish_wake(&delivery.event, false)?;
+                    return Ok(Delivery::Done);
+                }
+                Delivery::Done => {}
             }
             let Some(op_id) = journal.finish_wake(&delivery.event, delivery.has_receipt())? else {
                 return Ok(Delivery::Done);
@@ -482,6 +504,7 @@ fn deliver(
 ) -> Result<Delivery> {
     match delivery.target.kind.as_str() {
         "tightbeam" => deliver_tightbeam(connection, account, delivery).map(|()| Delivery::Done),
+        "tightbeam-wake" => tightbeam::wake(connection, account, delivery),
         "codex" => {
             let target = &delivery.target;
             let mut start = if cfg!(target_os = "linux") {
@@ -693,7 +716,7 @@ fn run(base: &Path) -> Result<()> {
         while let Ok(delivery) = outcomes.try_recv() {
             working.remove(&delivery.target);
             match delivery.result {
-                Ok(Delivery::Done) => {}
+                Ok(Delivery::Done | Delivery::Skipped) => {}
                 Ok(Delivery::Waiting(signal)) => {
                     waiting.insert(
                         (delivery.device, delivery.session),

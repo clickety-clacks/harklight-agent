@@ -92,6 +92,29 @@ import os
 from pathlib import Path
 import sys
 
+if sys.argv[1:] == ["gateway-version"]:
+    features = ["wake-successor-v1"] if (Path.home() / "keyed-wake").exists() else []
+    print(json.dumps({{"features": features}}))
+    sys.exit(0)
+if sys.argv[1] == "wake":
+    operation, option, session, stdin, key_option, key, caller, process = sys.argv[1:]
+    assert (option, stdin, key_option, caller, process) == (
+        "--session", "--prompt-stdin", "--key", "--as-process", "harklight-agent"
+    )
+    _, payload = sys.stdin.read().split("\\n", 1)
+    update = json.loads(payload)
+    allowed = (Path.home() / "allow-keyed-wake").exists()
+    with (Path.home() / "tightbeam-wakes").open("a") as file:
+        print(json.dumps([session, key, os.environ.get("TIGHTBEAM_BASE_DIR"), update]), file=file)
+    if update["update"]["data"].get("text") == "retired target Chat":
+        print(json.dumps({{"error": {{"code": "session_retired"}}}}), file=sys.stderr)
+        sys.exit(1)
+    if not allowed:
+        print("temporary failure", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({{"wakeId": "w_fixture"}}))
+    sys.exit(0)
+
 operation, option, session = sys.argv[1:]
 assert (operation, option) == ("harklight-capture", "--session")
 update = json.load(sys.stdin)
@@ -466,6 +489,66 @@ sys.exit(int(failed))
                      "a named account with its own state folder")):
                 sent = j.send(client, *flags, "--reply", sender=sender)
                 j.equal(wake_target(sent, state, connection), None, f"{what} records no reply route")
+
+            (home / "keyed-wake").touch()
+            legacy = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                            session=named.session)
+            phone.ok("person-reply", "--item-id", legacy.item, "--text", "legacy route stays pinned")
+            capture(legacy, True)
+
+            keyed = j.send(in_session, "--account", "local", "--reply", sender=sender)
+            j.equal(wake_target(keyed, base.parent, other)["executable"], str(bin_dir / "tightbeam"),
+                    "the send saves the executable from its PATH")
+            phone.ok("person-reply", "--item-id", keyed.item, "--text", "keyed wake Chat")
+            wake_log = home / "tightbeam-wakes"
+            wait_until(wake_log.exists, "the first ordinary wake was attempted")
+            wait_until(lambda: wake_log.stat().st_size > 0, "the first attempt was written")
+            first_wake = json_lines(wake_log.read_text())[0]
+            session_key, wake_key, used_base, payload = first_wake
+            j.equal((session_key, used_base), (other_origin, other_base),
+                    "the keyed wake uses the saved session and base directory")
+            j.equal(json.loads(wake_key), [device_id(other), payload["event"]],
+                    "the key pairs the connection and event IDs")
+            j.equal(payload["update"]["data"]["text"], "keyed wake Chat", "the wake contains the Chat")
+            (home / "keyed-wake").unlink()
+            (home / "allow-keyed-wake").touch()
+            handed_chat(phone, keyed.item, "keyed wake Chat")
+            j.equal(json_lines(wake_log.read_text())[-1], first_wake,
+                    "the service retries the identical wake after a transient failure")
+            j.check(not (home / "tightbeam-captures" / keyed.item).exists(),
+                    "a failed ordinary wake never falls back to capture")
+
+            retired = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                             session=keyed.session)
+            phone.ok("person-reply", "--item-id", retired.item, "--text", "retired target Chat")
+
+            def recorded(item):
+                with closing(sqlite3.connect(journal_for(other))) as db:
+                    return db.execute(
+                        "SELECT delivered FROM wake_updates WHERE item = ?", (item,)
+                    ).fetchone() == (1,)
+
+            wait_until(lambda: recorded(retired.item), "retirement settles without retry")
+            entries = phone.ok("item-get", "--item-id", retired.item, "--entries")["entries"]["entries"]
+            chat = next(entry for entry in entries if entry.get("text") == "retired target Chat")
+            j.check(not chat["delivery"].get("delivered"), "retirement records no Server handoff")
+
+            peer = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                          session=keyed.session)
+            secondary.ok("lifecycle", "--item-id", peer.item, "--action", "cleared")
+            wait_until(lambda: recorded(peer.item), "an independently cleared request wakes the asking session")
+            peer_wake = next((update for _, _, _, update in json_lines(wake_log.read_text())
+                              if update["update"]["data"]["item_id"] == peer.item), None)
+            j.check(peer_wake is not None, "the peer closure was delivered through an ordinary wake")
+
+            own = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                         session=keyed.session)
+            j.send(in_session, "--account", "local", "--reply", "--supersedes", own.item,
+                   sender=sender, session=keyed.session)
+            wait_until(lambda: recorded(own.item), "the asking session's own replacement settles")
+            j.check(not any(update["update"]["data"]["item_id"] == own.item
+                            for _, _, _, update in json_lines(wake_log.read_text())),
+                    "the asking session's own replacement creates no wake")
 
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.
