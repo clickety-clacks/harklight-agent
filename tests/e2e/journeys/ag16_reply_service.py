@@ -541,6 +541,22 @@ sys.exit(int(failed))
                               if update["update"]["data"]["item_id"] == peer.item), None)
             j.check(peer_wake is not None, "the peer closure was delivered through an ordinary wake")
 
+            peer_retract = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                                  session=keyed.session)
+            tightbeam.with_env(HARKLIGHT_ACCOUNT="local").ok("retract", "--item-id", peer_retract.item)
+            wait_until(lambda: recorded(peer_retract.item), "a peer retraction settles")
+            j.check(any(update["update"]["data"]["item_id"] == peer_retract.item
+                        for _, _, _, update in json_lines(wake_log.read_text())),
+                    "a peer sharing the same Harklight account wakes the asking session on retract")
+
+            own_retract = j.send(in_session, "--account", "local", "--reply", sender=sender,
+                                 session=keyed.session)
+            in_session.ok("retract", "--account", "local", "--item-id", own_retract.item)
+            wait_until(lambda: recorded(own_retract.item), "the asking session's own retraction settles")
+            j.check(not any(update["update"]["data"]["item_id"] == own_retract.item
+                            for _, _, _, update in json_lines(wake_log.read_text())),
+                    "the asking session's own retraction creates no wake")
+
             own = j.send(in_session, "--account", "local", "--reply", sender=sender,
                          session=keyed.session)
             j.send(in_session, "--account", "local", "--reply", "--supersedes", own.item,
@@ -549,6 +565,15 @@ sys.exit(int(failed))
             j.check(not any(update["update"]["data"]["item_id"] == own.item
                             for _, _, _, update in json_lines(wake_log.read_text())),
                     "the asking session's own replacement creates no wake")
+
+            for value in ("", "relative-base"):
+                (home / "keyed-wake").touch()
+                selected = in_session.with_env(TIGHTBEAM_BASE_DIR=value)
+                sent = j.send(selected, "--account", "local", "--reply", sender=sender)
+                target = wake_target(sent, base.parent, other)
+                j.equal(target["home"], str(Path.cwd() / value),
+                        "explicit Tightbeam base takes precedence and is resolved before delivery")
+            (home / "keyed-wake").unlink()
 
             # Lose a committed send response, then let the reply reach the
             # service before the original sender learns its operation settled.

@@ -196,10 +196,10 @@ fn tightbeam_session() -> Option<String> {
 /// The base folder of the sending session's Tightbeam, in the order the
 /// `tightbeam` command reads it. `None` leaves that command's default.
 fn tightbeam_home() -> Option<PathBuf> {
-    env::var_os("TIGHTBEAM_BASE_DIR")
-        .filter(|path| !path.is_empty())
-        .or_else(|| env::var_os("TIGHTBEAM_HOME").filter(|path| !path.is_empty()))
-        .map(PathBuf::from)
+    env::var("TIGHTBEAM_BASE_DIR")
+        .or_else(|_| env::var("TIGHTBEAM_HOME"))
+        .ok()
+        .and_then(|path| env::current_dir().ok().map(|cwd| cwd.join(path)))
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -435,23 +435,13 @@ fn deliver_and_confirm(
         Some(op_id) => op_id,
         None => {
             if delivery.target.kind == "tightbeam-wake" {
-                match delivery.update["data"]["terminal"]["state"].as_str() {
-                    Some("retracted") => {
-                        // Retraction is an action of the message's origin.
-                        journal.finish_wake(&delivery.event, false)?;
-                        return Ok(Delivery::Done);
-                    }
-                    Some("superseded") => {
-                        let (own, settling) = journal.wake_replacement(delivery)?;
-                        if own {
-                            journal.finish_wake(&delivery.event, false)?;
-                            return Ok(Delivery::Done);
-                        }
-                        if settling {
-                            return Err("A Harklight replacement is still settling".into());
-                        }
-                    }
-                    _ => {}
+                let (own, settling) = journal.own_wake_closure(delivery)?;
+                if own {
+                    journal.finish_wake(&delivery.event, false)?;
+                    return Ok(Delivery::Done);
+                }
+                if settling {
+                    return Err("A Harklight closure is still settling".into());
                 }
             }
             match deliver(base, connection, account, delivery)? {
