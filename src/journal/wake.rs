@@ -59,7 +59,10 @@ pub(super) fn bind_send(
     let session = operation.session_handle.to_string();
     tx.execute(
         "INSERT INTO wake_routes (session, target) VALUES (?1, ?2)
-         ON CONFLICT(session) DO UPDATE SET target = excluded.target",
+         ON CONFLICT(session) DO UPDATE SET target = excluded.target
+         WHERE json_extract(wake_routes.target, '$.kind') NOT IN ('tightbeam', 'tightbeam-wake')
+            OR (json_extract(wake_routes.target, '$.kind') = 'tightbeam'
+                AND json_extract(excluded.target, '$.kind') = 'tightbeam')",
         params![session, serde_json::to_string(target)?],
     )?;
     tx.execute(
@@ -82,6 +85,49 @@ fn record_activity(db: &rusqlite::Connection, session: &str) -> Result<(), Journ
 }
 
 impl JournalStore {
+    /// An in-flight closure may reach the feed before its local receipt.
+    pub fn own_wake_closure(&self, wake: &WakeDelivery) -> Result<(bool, bool), JournalError> {
+        let item = &wake.update["data"]["item_id"];
+        let terminal = &wake.update["data"]["terminal"];
+        let (Some(item), Some(at)) = (item.as_str(), terminal["at_ms"].as_i64()) else {
+            return Ok((false, false));
+        };
+        let query = match terminal["state"].as_str() {
+            Some("retracted") => {
+                "SELECT
+                     COALESCE(MAX(state = 'committed'
+                         AND json_extract(payload, '$.response.message.terminal.at_ms') = ?3), 0),
+                     COALESCE(MAX(state = 'unknown'), 0)
+                 FROM operations
+                 WHERE kind = 'retract'
+                   AND json_extract(payload, '$.wake_origin') = ?1
+                   AND json_extract(payload, '$.request.path[2]') = ?2"
+            }
+            Some("superseded") => {
+                "SELECT
+                     COALESCE(MAX(state = 'committed'
+                         AND json_extract(payload, '$.response.message.created_at_ms') = ?3), 0),
+                     COALESCE(MAX(state = 'unknown'), 0)
+                 FROM operations
+                 WHERE kind = 'send'
+                   AND json_extract(payload, '$.prepared_send.wake_target.conversation') = ?1
+                   AND EXISTS (
+                       SELECT 1 FROM json_each(COALESCE(
+                           json_extract(payload, '$.request._resolved_supersedes'),
+                           json_extract(payload, '$.request.supersedes')))
+                       WHERE value = ?2
+                   )"
+            }
+            _ => return Ok((false, false)),
+        };
+        self.with_read(|db| {
+            db.query_row(query, params![wake.target.conversation, item, at], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(Into::into)
+        })
+    }
+
     pub fn note_wake_activity(&self, session: Uuid) -> Result<(), JournalError> {
         self.with_transaction(|tx| record_activity(tx, &session.to_string()))
     }
@@ -160,13 +206,13 @@ impl JournalStore {
                  WHERE EXISTS (
                         SELECT 1 FROM wake_items i JOIN wake_routes r ON r.session = i.session
                         WHERE i.item = ?2
-                          AND (NOT ?4 OR json_extract(r.target, '$.kind') = 'tightbeam')
+                          AND (NOT ?4 OR json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake'))
                     )
                     OR EXISTS (
                         SELECT 1 FROM operations
                         WHERE state IN ('prepared', 'unknown')
                           AND json_type(payload, '$.prepared_send.wake_target') = 'object'
-                          AND (NOT ?4 OR json_extract(payload, '$.prepared_send.wake_target.kind') = 'tightbeam')
+                          AND (NOT ?4 OR json_extract(payload, '$.prepared_send.wake_target.kind') IN ('tightbeam', 'tightbeam-wake'))
                     )",
                 params![event, item, serde_json::to_string(update)?, tightbeam_only],
             )?;
@@ -190,7 +236,7 @@ impl JournalStore {
                  WHERE (u.delivered = 0 OR h.op_id IS NOT NULL)
                    AND (json_extract(r.target, '$.kind') != 'claude-channel'
                         OR NOT EXISTS (SELECT 1 FROM wake_channel_offers WHERE event = u.event))
-                   AND (json_extract(r.target, '$.kind') = 'tightbeam'
+                   AND (json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake')
                         OR (u.event NOT LIKE 'terminal:%' AND u.event NOT LIKE 'acknowledged:%'))
                  ORDER BY u.rowid",
             )?;

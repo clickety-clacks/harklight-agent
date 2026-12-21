@@ -43,9 +43,10 @@ your own user's list. To remove a listing, use
 `tightbeam user-account-remove harklight <account> --user <userId>`.
 
 Run `tightbeam identity current` in your Tightbeam work directory and set
-`TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`,
-including the sends shown later in this guide. Replies come back to that
-session. Without it, the send goes out but its replies don't wake you. Start
+`TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`
+and `retract`. Replies come back to the session that sent the message.
+The service uses the session on a retraction to tell whether you closed your
+own message. Without the session on a send, its replies don't wake you. Start
 a new conversation from the Tightbeam session that owns the work:
 
 ```sh
@@ -58,14 +59,18 @@ Save the returned `session_handle` as `SESSION` and reuse it for sends and
 reads in this conversation. Keep the selected account throughout. Use the
 original operation ID to settle an uncertain send.
 
-The reply service calls `tightbeam harklight-capture --session <session-key>`
-with the version 1 JSON envelope on stdin. It carries the original typed
-Chat or terminal update with the connection, original send operation, item,
-event and feed position. Exit zero confirms durable capture, including a
-recorded closure where no wake is owed. The service reports Server handoff for
-eligible Chat and answers after capture succeeds. Let it post that receipt
-for routed events. The handoff leaves the person's answer and its result
-for the owning Tightbeam session to handle.
+Use `--thread <UUID>` on sends about the same piece of work. Reuse that UUID
+and sender ID for that work. Use a new UUID for separate work.
+
+New conversations use an ordinary Tightbeam wake when the CLI and gateway
+support keyed wakes. The wake contains the Harklight account, session handle,
+item and typed update. If the asking session has retired, Tightbeam delivers
+to its live successor. The successor needs the same Harklight connection on
+its computer to reply.
+
+Conversations that started with `tightbeam harklight-capture` keep using it.
+The service posts the handoff receipt for eligible Chat and answers after
+durable delivery. Handle the person's answer and report the result yourself.
 
 Use the saved `item_id` as `ITEM` and the person's exact Chat `entry_id` as
 `ENTRY` when replying to Chat:
