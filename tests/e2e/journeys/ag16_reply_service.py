@@ -571,7 +571,7 @@ sys.exit(int(failed))
                 selected = in_session.with_env(TIGHTBEAM_BASE_DIR=value)
                 sent = j.send(selected, "--account", "local", "--reply", sender=sender)
                 target = wake_target(sent, base.parent, other)
-                j.equal(target["home"], str(Path.cwd() / value),
+                j.equal(Path(target["home"]), Path.cwd() / value,
                         "explicit Tightbeam base takes precedence and is resolved before delivery")
             (home / "keyed-wake").unlink()
 
