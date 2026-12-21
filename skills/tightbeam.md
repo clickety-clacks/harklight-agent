@@ -5,8 +5,23 @@ conversations on their existing command and receipt path until they are
 transferred or complete. Tightbeam keeps its own authorization, custody and
 decision records.
 
-Set `ACCOUNT` to the enrolled Agent account selected for this conversation.
-Pass it with `--account` on every command.
+If the person specified an Agent account, use it. Otherwise, before starting
+a new conversation, run `tightbeam user-accounts --user <userId>`
+for the person you want to reach, or `tightbeam user-accounts` to use your own
+user's account. The JSON result names the `userId` and lists `accounts`. Use
+the entry whose `service` is `harklight`. If several Harklight accounts are
+listed, use the one marked `default: true`. If the list doesn't identify an
+account to use, ask which one.
+
+Set `ACCOUNT` to that entry's `account` value and pass it with `--account` on
+every command for this conversation. Read the account name as given. The list
+guides account selection, and the account still needs a Harklight connection
+on this computer.
+
+The `default: true` flag selects that entry's account name. When a Tightbeam
+session inherits a gateway Harklight identity, the literal `--account default`
+uses that inherited connection and does not register automatic replies. For
+automatic replies in that session, use a named standalone connection.
 
 When you connect an account, give each person's connection its own name on
 this computer, such as `alex` rather than `personal`. Run
@@ -20,6 +35,12 @@ the reply service:
 env -u HARKLIGHT_IDENTITY_DIR -u HARKLIGHT_AGENT_STATE_DIR \
   harklight-agent setup --account alex
 ```
+
+To list a connected account for a user, use
+`tightbeam user-account-add harklight <account> --user <userId>`. Add
+`--default` to select it as that user's default, or omit `--user` to update
+your own user's list. To remove a listing, use
+`tightbeam user-account-remove harklight <account> --user <userId>`.
 
 Run `tightbeam identity current` in your Tightbeam work directory and set
 `TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`,
