@@ -49,6 +49,8 @@ pub enum JournalError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperationRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_origin: Option<String>,
     pub op_id: Uuid,
     pub session_handle: Uuid,
     pub kind: String,
@@ -362,6 +364,9 @@ impl JournalStore {
             }
             let now = now_ms();
             let operation = OperationRecord {
+                wake_origin: (kind == "retract")
+                    .then(|| std::env::var("TIGHTBEAM_HARKLIGHT_SESSION").ok())
+                    .flatten(),
                 op_id,
                 session_handle,
                 kind,
@@ -405,6 +410,7 @@ impl JournalStore {
             }
             let now = now_ms();
             let operation = OperationRecord {
+                wake_origin: None,
                 op_id,
                 session_handle: session,
                 kind: "send".into(),

@@ -22,9 +22,10 @@ env -u HARKLIGHT_IDENTITY_DIR -u HARKLIGHT_AGENT_STATE_DIR \
 ```
 
 Run `tightbeam identity current` in your Tightbeam work directory and set
-`TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`,
-including the sends shown later in this guide. Replies come back to that
-session. Without it, the send goes out but its replies don't wake you. Start
+`TIGHTBEAM_HARKLIGHT_SESSION` to the `sessionKey` it prints on every `send`
+and `retract`. Replies come back to the session that sent the message.
+The service uses the session on a retraction to tell whether you closed your
+own message. Without the session on a send, its replies don't wake you. Start
 a new conversation from the Tightbeam session that owns the work:
 
 ```sh

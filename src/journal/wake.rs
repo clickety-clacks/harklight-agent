@@ -85,32 +85,45 @@ fn record_activity(db: &rusqlite::Connection, session: &str) -> Result<(), Journ
 }
 
 impl JournalStore {
-    /// A replacement in flight may reach the feed before its local receipt.
-    /// Defer the wake until we can distinguish our own replacement from a peer's.
-    pub fn wake_replacement(&self, wake: &WakeDelivery) -> Result<(bool, bool), JournalError> {
+    /// An in-flight closure may reach the feed before its local receipt.
+    pub fn own_wake_closure(&self, wake: &WakeDelivery) -> Result<(bool, bool), JournalError> {
         let item = &wake.update["data"]["item_id"];
         let terminal = &wake.update["data"]["terminal"];
         let (Some(item), Some(at)) = (item.as_str(), terminal["at_ms"].as_i64()) else {
             return Ok((false, false));
         };
-        self.with_read(|db| {
-            db.query_row(
+        let query = match terminal["state"].as_str() {
+            Some("retracted") => {
+                "SELECT
+                     COALESCE(MAX(state = 'committed'
+                         AND json_extract(payload, '$.response.message.terminal.at_ms') = ?3), 0),
+                     COALESCE(MAX(state = 'unknown'), 0)
+                 FROM operations
+                 WHERE kind = 'retract'
+                   AND json_extract(payload, '$.wake_origin') = ?1
+                   AND json_extract(payload, '$.request.path[2]') = ?2"
+            }
+            Some("superseded") => {
                 "SELECT
                      COALESCE(MAX(state = 'committed'
                          AND json_extract(payload, '$.response.message.created_at_ms') = ?3), 0),
                      COALESCE(MAX(state = 'unknown'), 0)
                  FROM operations
-                 WHERE json_extract(payload, '$.kind') = 'send'
+                 WHERE kind = 'send'
                    AND json_extract(payload, '$.prepared_send.wake_target.conversation') = ?1
                    AND EXISTS (
                        SELECT 1 FROM json_each(COALESCE(
                            json_extract(payload, '$.request._resolved_supersedes'),
                            json_extract(payload, '$.request.supersedes')))
                        WHERE value = ?2
-                   )",
-                params![wake.target.conversation, item, at],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+                   )"
+            }
+            _ => return Ok((false, false)),
+        };
+        self.with_read(|db| {
+            db.query_row(query, params![wake.target.conversation, item, at], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .map_err(Into::into)
         })
     }
