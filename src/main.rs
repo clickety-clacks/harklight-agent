@@ -458,7 +458,7 @@ enum Command {
         #[arg(long)]
         follow: bool,
     },
-    /// Ask a Harklight client to open a message, its chat, or a URL.
+    /// Ask a Harklight client to open a message, its chat, its thread, or a URL.
     #[command(group(ArgGroup::new("show-target").required(true).args(["item_id", "url"])))]
     Show {
         /// Open the message with this item ID.
@@ -470,6 +470,10 @@ enum Command {
         /// Open Chat for the selected item.
         #[arg(long, requires = "item_id", conflicts_with = "url")]
         chat: bool,
+        /// Open the thread that contains the selected item. Older Harklight
+        /// clients open the message instead.
+        #[arg(long, requires = "item_id", conflicts_with_all = ["url", "chat"])]
+        thread: bool,
         #[arg(long, conflicts_with = "device_id")]
         device: Option<String>,
         #[arg(long)]
@@ -2390,6 +2394,7 @@ fn run_device_write(cli: &Cli) {
             item_id,
             url,
             chat,
+            thread,
             device,
             device_id,
             op_id,
@@ -2403,6 +2408,7 @@ fn run_device_write(cli: &Cli) {
                     None => writes::ShowTarget::Item {
                         item_id: item_id.as_deref().expect("show requires a target"),
                         chat: *chat,
+                        thread: *thread,
                     },
                 },
                 device_name: device.as_deref(),

@@ -972,7 +972,9 @@ feed as a hear-only reader that owns no conversations, so it never marks Chat
 or answers Delivered and leaves them pending for their owner. A live
 `listen --follow` feed includes those focus lines only with `--focus`; without
 it, the Server sends no focus events to the feed.
-Use `show --item-id ID [--chat]` to open a message or its chat on a device.
+Use `show --item-id ID [--chat | --thread]` to open a message, its chat or
+the thread that contains it on a device. Older Harklight clients open the
+message for `--thread`.
 Use `show --url URL` to open an absolute URL. Both forms accept
 `--device NAME` or `--device-id ID` and an optional `--op-id ID`.
 URL shows require a Server and a receiving app that support them.

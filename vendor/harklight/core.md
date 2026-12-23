@@ -401,7 +401,9 @@ including No comment. Use `--not-handed REASON` when the handoff
 failed. Feed fetch, server Delivered, journal persistence and stdout are not
 this receipt. A receipt means handed, not acted. If already delivered and acted,
 do not repeat the effect. For a person chat turn, reply to its exact item and
-entry; the server derives the current request revision:
+entry; the server derives the current request revision. A reply may target a chat
+turn from an earlier revision of the same item and marks that turn acted;
+correlated revise and retract retain their existing revision checks:
 
 ```sh
 harklight-agent reply --item-id "$HARKLIGHT_ITEM" \
@@ -558,7 +560,9 @@ harklight-agent item-get --item-id "$ITEM_ID" --entries
 harklight-agent item-get --sender-id "Claude Code" --message-id request-1
 ```
 
-Search (`GET /v2/search`) also accepts `--message-id`, `--state`, `--limit`
+A `--q` that is an item ID the person was shown also finds that item: an
+`i` ID such as `i1313` (either case), or, for a client that reads shared
+items, a shared or group item's exact `shared_` ID. Search (`GET /v2/search`) also accepts `--message-id`, `--state`, `--limit`
 and `--page` with a previous response's `next_page`. `item-get`
 (`GET /v2/items/{item_id}`) reads the person's item by `--item-id`, or the
 item an exact `--sender-id` and `--message-id` name; `--entries` adds its
@@ -624,3 +628,17 @@ itself: what is confusing, broken or wished for. This returns an acknowledgement
 and creates no message, digest or notification. Every tool accepts optional
 `intent` (CLI: `--intent`) explaining why you are making the call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server. These are separate admin-only logs. Older Servers ignore
 intent and do not support feedback; a feedback 404 means it is unsupported.
+
+
+When Server discovery reports `features.message_files: true`, a standalone
+Markdown image `![description](attachment:1)` or document link
+`[description](attachment:1)` between body paragraphs places the first file from
+that revision or Chat entry's ordered manifest. Indices start at one; keep files
+and references on the same entry. For recipient items, resolve against the
+revision-specific files from `GET /v2/items/{item_id}/revisions/{request_revision}`;
+the combined `Item.files` list can also include earlier UI/1 files and is only
+for forms and downloads. An out-of-range marker must not reach that inherited
+tail. Use the existing file upload and message/Chat
+commands. Missing or unsupported placements leave normal attachment access.
+HTML remains a download. When discovery is absent or false, use normal file
+attachments. This capability does not imply task-file APIs or quota enforcement.
