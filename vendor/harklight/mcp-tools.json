@@ -1440,7 +1440,7 @@
     },
     {
       "name": "show",
-      "description": "Show a message, its Chat, or a URL on a device, like `harklight-agent show`.",
+      "description": "Show a message, its Chat, its thread, or a URL on a device, like `harklight-agent show`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1455,6 +1455,10 @@
           "chat": {
             "type": "boolean",
             "description": "Open Chat for the item_id."
+          },
+          "thread": {
+            "type": "boolean",
+            "description": "Open the thread that contains the item_id. Older Harklight clients open the message."
           },
           "device_id": {
             "type": "string",

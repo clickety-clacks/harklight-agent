@@ -815,6 +815,7 @@ pub fn call(context: &Context<'_>, name: &str, arguments: &Map<String, Value>) -
             argv.field(a, "item_id", "--item-id")
                 .field(a, "url", "--url")
                 .flag("--chat", a.flag("chat"))
+                .flag("--thread", a.flag("thread"))
                 .field(a, "device_id", "--device-id")
                 .field(a, "device_name", "--device")
                 .op_id(a);
