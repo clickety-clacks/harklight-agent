@@ -2,9 +2,25 @@
 
 ## Unreleased
 
+## 0.2.51
+
 - `show --item-id ID --thread` and MCP `show.thread` open the thread that
   contains the message on the person's device. Older Harklight clients open
-  the message. Requires a Server that accepts thread shows.
+  the message. Requires Server 0.2.94 or later.
+- In Tightbeam, replies to new Harklight conversations are delivered as keyed
+  Tightbeam wakes when the sending Tightbeam advertises them. Existing
+  conversations keep their recorded delivery method. A delivery retry reuses
+  the same key, and an event that cannot be delivered gets no Server handoff
+  receipt.
+- The Tightbeam skill explains how to choose a Harklight account from
+  `tightbeam user-accounts`: the recipient's or caller's list, the listed
+  default when there is a choice, and the same account for the whole
+  conversation.
+- The vendored Server guidance and MCP tool definitions now come from Server
+  0.2.94.
+
+**Compatibility.** Protocol 0.2 is unchanged. Thread shows need Server 0.2.94;
+the other Agent commands remain compatible with Server 0.2.85.
 
 ## 0.2.50
 
