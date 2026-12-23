@@ -104,7 +104,11 @@ pub enum ControlWrite<'a> {
 }
 
 pub enum ShowTarget<'a> {
-    Item { item_id: &'a str, chat: bool },
+    Item {
+        item_id: &'a str,
+        chat: bool,
+        thread: bool,
+    },
     Url(&'a str),
 }
 
@@ -231,8 +235,17 @@ pub fn control(
             device_id,
         } => {
             let mut body = match target {
-                ShowTarget::Item { item_id, chat } => {
-                    json!({"item_id":item_id,"target":if chat { "chat" } else { "message" }})
+                ShowTarget::Item {
+                    item_id,
+                    chat,
+                    thread,
+                } => {
+                    let target = match (chat, thread) {
+                        (true, _) => "chat",
+                        (_, true) => "thread",
+                        _ => "message",
+                    };
+                    json!({"item_id":item_id,"target":target})
                 }
                 ShowTarget::Url(url) => json!({"target":"url","url":url}),
             };
@@ -1732,6 +1745,7 @@ mod tests {
                 target: ShowTarget::Item {
                     item_id: "item",
                     chat: true,
+                    thread: false,
                 },
                 device_name: Some("agent's desk"),
                 device_id: None,
@@ -1744,6 +1758,34 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Value>(&request.body).unwrap(),
             json!({"item_id":"item","target":"chat","device_name":"agent's desk"})
+        );
+    }
+
+    #[test]
+    fn show_thread_sends_the_thread_target() {
+        let mut journal = TestJournal::new();
+        let server = SlowServer::answer_after(
+            Duration::ZERO,
+            r#"{"show_id":"s","device_id":"d","device_name":"Desk","state":"sent"}"#,
+        );
+        control(
+            &client_for(&server),
+            &mut journal.store,
+            None,
+            ControlWrite::Show {
+                target: ShowTarget::Item {
+                    item_id: "item",
+                    chat: false,
+                    thread: true,
+                },
+                device_name: None,
+                device_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&server.request().body).unwrap(),
+            json!({"item_id":"item","target":"thread"})
         );
     }
 

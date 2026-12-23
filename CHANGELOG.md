@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `show --item-id ID --thread` and MCP `show.thread` open the thread that
+  contains the message on the person's device. Older Harklight clients open
+  the message. Requires a Server that accepts thread shows.
+
 ## 0.2.50
 
 - `send --ask <text>` and MCP `send.ask` carry the user's request that led to
