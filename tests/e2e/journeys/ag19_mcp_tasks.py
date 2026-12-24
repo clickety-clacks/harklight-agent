@@ -60,7 +60,7 @@ def run(j):
     j.equal(on.request("tools/list", version="1900-01-01")["error"]["code"], -32022,
             "an unknown revision is an unsupported protocol version error")
     listed = on.request("tools/list")["result"]
-    j.check(listed["resultType"] == "complete" and len(listed["tools"]) == 32, "tools/list answers modern requests")
+    j.check(listed["resultType"] == "complete" and len(listed["tools"]) == 34, "tools/list answers modern requests")
     listen_tool = next(t for t in listed["tools"] if t["name"] == "listen")
     j.check("MCP tasks" in listen_tool["description"], "listen's description says it can run as a task")
     old = Modern(j, agent)

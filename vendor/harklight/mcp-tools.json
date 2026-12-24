@@ -1873,6 +1873,10 @@
           "groups": {
             "type": "boolean",
             "description": "Use existing groups and shared-message capability headers."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
@@ -1908,6 +1912,10 @@
           "op_id": {
             "type": "string",
             "description": "Optional UUIDv4 operation ID; same request/key replays."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Optional free text explaining why you are making this call. Harklight records this text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server."
           }
         },
         "required": [
