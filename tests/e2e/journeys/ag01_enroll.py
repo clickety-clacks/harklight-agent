@@ -165,7 +165,7 @@ def refresh_after_upgrade(j):
     os.makedirs(elsewhere)
     phone = j.device().with_env(HOME=elsewhere, XDG_DATA_HOME=f"{elsewhere}/.local/share",
                                 XDG_STATE_HOME=f"{elsewhere}/.local/state", CODEX_HOME=f"{elsewhere}/.codex")
-    old = j.client(name="old computer", binary=old_agent, env={"HARKLIGHT_HARNESS": "pi"})
+    old = j.client(name="old computer", binary=old_agent)
     os.makedirs(f"{j.home}/.claude")
     os.makedirs(f"{j.home}/.codex")
     os.makedirs(f"{j.home}/.pi/agent")
@@ -181,6 +181,7 @@ def refresh_after_upgrade(j):
 
     setup_and_connect(j, old, ["setup", "--account", "default", "--label", j.unique("Computer")])
     before = read_bytes(claude_skill)
+    before_codex = read_bytes(codex_skill)
     version_file = f"{j.home}/.local/state/harklight-agent/skill-version"
     previous_version = read_bytes(version_file)
     # Obtain the exact candidate text through its ordinary setup path, then
@@ -197,7 +198,6 @@ def refresh_after_upgrade(j):
         env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
                "XDG_CONFIG_HOME": str(Path(j.home) / "config")}
         j.stands_in.append("systemd and logind")
-    env["HARKLIGHT_HARNESS"] = "pi"
     new = j.client(name="new computer", env=env)
     j.equal(new.run("setup").code, 0, "candidate setup supplies the expected owned skill")
     harness_skills = {
@@ -234,10 +234,10 @@ def refresh_after_upgrade(j):
     # A real earlier unmarked skill is recognized by its released hash.
     legacy = Path(__file__).resolve().parents[2] / "fixtures/unmarked-skill.md"
     Path(pi_skill).write_bytes(legacy.read_bytes())
-    Path(agy_skill).write_bytes(before)
-    # The person replaces the Codex Harklight skill with their own.
-    Path(codex_skill).write_text("---\nname: harklight\n---\nMy own Harklight notes.\n")
-    custom = {path: read_bytes(path) for path in (codex_skill, other_skill)}
+    # Codex keeps the earlier release's setup-owned copy; the person replaced Antigravity's with their own.
+    Path(codex_skill).write_bytes(before_codex)
+    Path(agy_skill).write_text("---\nname: harklight\n---\nMy own Harklight notes.\n")
+    custom = {path: read_bytes(path) for path in (agy_skill, other_skill)}
     with open(claude_skill, "wb") as f:
         f.write(before)
     with open(version_file, "wb") as f:
@@ -251,18 +251,18 @@ def refresh_after_upgrade(j):
     after = read_bytes(claude_skill)
     j.equal(after, expected, "the upgraded skill exactly matches candidate setup, even when unchanged")
     j.equal(read_bytes(pi_skill), expected_pi, "automatic refresh replaces the earlier unmarked skill")
-    j.equal(read_bytes(agy_skill), expected_agy, "automatic refresh gives Antigravity its matching guide")
+    j.equal(read_bytes(codex_skill), expected_codex, "automatic refresh gives Codex its matching guide")
+    j.equal(read_bytes(agy_skill), custom[agy_skill], "the person's own Antigravity Harklight skill is kept")
     j.check(b"installed-by: harklight-agent setup" in after, "the skill remains Agent-owned")
     j.equal(read_bytes(version_file), candidate_version, "automatic refresh records the candidate version")
     j.check(candidate_version != previous_version, "the fixture upgrades distinct Agent versions")
     stale = before + b"\nAgent-owned stale fixture text.\n"
-    # Setup-owned copies for every harness refresh; Codex was the person's own above.
-    with open(codex_skill, "wb") as f:
-        f.write(expected_codex + b"\nAgent-owned stale fixture text.\n")
+    # An Antigravity copy setup installed is refreshed too.
+    custom.pop(agy_skill)
+    Path(agy_skill).write_bytes(expected_agy + b"\nAgent-owned stale fixture text.\n")
     os.remove(version_file)
-    j.equal(new.run("journal-id").code, 0, "a command refreshes the stale setup-owned Codex skill")
-    j.equal(read_bytes(codex_skill), expected_codex, "Codex's setup-owned copy is refreshed")
-    custom.pop(codex_skill)
+    j.equal(new.run("journal-id").code, 0, "a command refreshes the stale setup-owned Antigravity skill")
+    j.equal(read_bytes(agy_skill), expected_agy, "Antigravity's setup-owned copy is refreshed")
     with open(claude_skill, "wb") as f:
         f.write(stale)
     os.remove(version_file)
