@@ -437,9 +437,11 @@ def real_service(j):
         j.equal(recorded, [origin], f"the answer {when} wakes the originating session exactly once")
 
     try:
-        j.equal(linger(), "yes", "lingering is on for this user")
+        j.equal(run("loginctl", "disable-linger").returncode, 0, "start with lingering off")
+        j.equal(linger(), "no", "lingering is off before setup")
         setup = agent.run("setup")
         j.equal(setup.code, 0, "setup finishes with no input and no terminal")
+        j.equal(linger(), "yes", "setup turns lingering on by itself")
         unit = f"{j.home}/.config/systemd/user/{REPLY_UNIT}"
         j.check(os.path.isfile(unit), "setup installs the systemd user unit")
         j.equal(run("systemctl", "--user", "is-enabled", REPLY_UNIT).stdout.strip(), "enabled",
