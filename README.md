@@ -475,10 +475,13 @@ the client reconnects or restarts, and a completed task keeps its result for sev
 
 The server also offers one MCP event, `harklight.activity`
 (extension `io.modelcontextprotocol/events`, push delivery over the stdio stream). A client
-that supports MCP events, such as Claude Code v2.1.349 or later started with
-`CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` in an interactive terminal session, can subscribe with
-the arguments `listen` takes (for example `session`), sit idle, and start a turn when the
-person answers or chats. The event's data is what `listen` returns, and delivering it advances
+that supports MCP events can subscribe with the arguments `listen` takes (for example
+`session`), sit idle, and start a turn when the person answers or chats. In Claude Code, MCP
+events are a public beta: they need Claude Code v2.1.349 or later in an interactive terminal
+session, started with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` and with Code Mode off
+(`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0`), and a claude.ai sign-in on a Pro, Max or Ultra plan.
+Signed in any other way, for example with an API key, Claude Code offers no event; for live
+replies there, use the [Claude Code plugin](https://github.com/clickety-clacks/harklight-claude-plugin). The event's data is what `listen` returns, and delivering it advances
 the cursor and marks Delivered exactly as `listen` does. Claude Code `claude -p`
 runs need `CLAUDE_AUTO_BACKGROUND_TASKS=1` and `--input-format stream-json` with input
 kept open until the task ends.
