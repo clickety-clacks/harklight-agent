@@ -1304,7 +1304,7 @@ pub(super) fn record_failure(
 
 pub(super) fn committed(operation: &OperationRecord, response: Value) -> Value {
     let mut output = json!({
-        "kind":"committed","operation":operation.kind,"op_id":operation.op_id,"response":response,
+        "kind":"committed","operation":operation.kind,"op_id":operation.op_id,"response":&response,
     });
     if !operation.session_handle.is_nil() {
         output["session_handle"] = operation.session_handle.to_string().into();
@@ -1314,9 +1314,26 @@ pub(super) fn committed(operation: &OperationRecord, response: Value) -> Value {
         output["item_id"] = output["response"]["message"]["item_id"].clone();
         if let Some(prepared) = &operation.prepared_send {
             output["prepared"] = super::sends::prepared_metadata(prepared);
+            if let Some(thread) = assigned_thread(&prepared.request["message"], &response) {
+                output["thread"] = thread.into();
+                output["thread_reminder"] =
+                    format!("auto-assigned; pass --thread {thread} on follow-ups about this topic")
+                        .into();
+            }
         }
     }
     output
+}
+
+/// The thread the Server gave a sent message whose request carried none.
+pub fn assigned_thread<'a>(request_message: &Value, response: &'a Value) -> Option<&'a str> {
+    let requested = request_message["thread"]
+        .as_str()
+        .is_some_and(|t| !t.is_empty());
+    let thread = response["message"]["thread"]
+        .as_str()
+        .filter(|t| !t.is_empty())?;
+    (!requested).then_some(thread)
 }
 
 pub(super) fn unknown(
