@@ -13,6 +13,7 @@ from contextlib import closing
 import hashlib
 import json
 import os
+import shlex
 from pathlib import Path
 import shutil
 import sqlite3
@@ -20,7 +21,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from claude_code import ClaudeCode, missing, prompts, tool_commands
+from claude_code import ClaudeCode, missing, prompts, tool_commands, turn_ran
 from harness import Failed, wait_until
 
 from . import Journey, NotRun
@@ -81,7 +82,7 @@ def run(j, server="main"):
         if not journal.exists():
             return False
         with closing(sqlite3.connect(journal)) as db:
-            return db.execute("SELECT COUNT(*) FROM wake_updates WHERE item = ?", (item,)).fetchone()[0] > 0
+            return db.execute("SELECT COUNT(*) FROM wake_updates WHERE item = ? AND delivered = 0", (item,)).fetchone()[0] > 0
 
     claude = ClaudeCode(j, "ag21b", f"{j.work}/cwd", env=env)
     j.check(claude.command("plugin", "marketplace", "add", plugin).returncode == 0,
@@ -100,7 +101,8 @@ def run(j, server="main"):
             return prompts(claude.transcripts().get(conversation, []), *parts)
 
         wait_until(arrived, f"{what} to start a turn in the conversation that sent it", 180)
-        wait_until(claude.idle, f"Claude to finish the turn {what} started", 180)
+        wait_until(lambda: turn_ran(claude.transcripts().get(conversation, []), *parts) and claude.idle(),
+                   f"Claude to finish the turn {what} started", 180)
         claude.save(what)
         events.append((what, parts))
 
@@ -187,10 +189,10 @@ def run(j, server="main"):
             j.equal({cid: n for cid, n in turns.items() if n}, {conversation: 1},
                     f"{what} started exactly one turn, in the conversation that sent the message")
         ran = [each for entries in transcripts.values() for each in tool_commands(entries)]
-        polled = [each for each in ran if "harklight-agent" in each and any(f" {verb} " in f"{each} " for verb in POLLING)]
+        polled = [each for each in ran if POLLING & set(agent_subcommands(each))]
         j.equal(polled, [], "Claude ran no Agent listen or read command")
         called = commands.read_text().splitlines() if commands.exists() else []
-        j.equal([line for line in called if subcommand(line) in POLLING], [],
+        j.equal([line for line in called if subcommand(line.split()) in POLLING], [],
                 "the Agent log shows no listen or read command from Claude Code")
     except Failed:
         claude.save("failure")
@@ -208,13 +210,33 @@ def run(j, server="main"):
             shutil.rmtree(f"/tmp/harklight-claude-{cid}", ignore_errors=True)
 
 
-def subcommand(line):
-    """The Agent subcommand in a logged command line, after any options and their values."""
-    words = line.split()
+def subcommand(words):
+    """The Agent subcommand in its arguments, after any options and their values."""
     at = 0
     while at < len(words) and words[at].startswith("--"):
         at += 1 if "=" in words[at] else 2
     return words[at] if at < len(words) else None
+
+
+def agent_subcommands(command):
+    """The subcommand of each `harklight-agent` a shell command runs. Quoted text, such
+    as a reply's body, is one word, so its wording is never read as a subcommand."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        words = list(lexer)
+    except ValueError:
+        words = command.split()
+    found, part = [], []
+    for word in words + [";"]:
+        if word and all(c in "();<>|&" for c in word):
+            for at, each in enumerate(part):
+                if each.rsplit("/", 1)[-1] == "harklight-agent":
+                    found.append(subcommand(part[at + 1:]))
+            part = []
+        else:
+            part.append(word)
+    return found
 
 
 JOURNEYS = [Journey("AG-21b the Claude Code plugin brings each reply to the conversation that asked, as one turn",

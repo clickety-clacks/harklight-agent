@@ -130,12 +130,22 @@ def prompts(entries, *parts):
 
 
 def tool_commands(entries):
-    """Every command Claude ran with its Bash or Monitor tool."""
+    """Every shell command Claude ran with its Bash or Monitor tool."""
     found = []
     for entry in entries:
         if entry.get("type") != "assistant":
             continue
         for block in entry.get("message", {}).get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
-                found.append(json.dumps(block.get("input", {})))
+                command = (block.get("input") or {}).get("command")
+                if isinstance(command, str):
+                    found.append(command)
     return found
+
+
+def turn_ran(entries, *parts):
+    """A user prompt holding every one of parts has an assistant reply after it."""
+    for at, entry in enumerate(entries):
+        if prompts([entry], *parts):
+            return any(later.get("type") == "assistant" for later in entries[at + 1:])
+    return False
