@@ -11,6 +11,14 @@ def reminder(thread, flag="--thread"):
     return f"auto-assigned; pass {flag} {thread} on follow-ups about this topic"
 
 
+JSON = {"accept": "application/json"}
+
+
+def person_thread(item):
+    """The thread a person's client would use: the item's, or its message's."""
+    return item.get("thread") or (item.get("message") or {}).get("thread")
+
+
 def is_uuid4(value):
     try:
         return isinstance(value, str) and str(uuid.UUID(value)) == value and uuid.UUID(value).version == 4
@@ -33,17 +41,29 @@ def run(j):
     j.check(is_uuid4(auto), "a send without --thread is given a new UUID thread")
     j.equal((first.output.get("thread"), first.output.get("thread_reminder")), (auto, reminder(auto)),
             "the send output shows the thread and reminds the agent to pass it on follow-ups")
-    j.equal(j.item(phone, first.item)["message"].get("thread"), auto, "the person's item carries the thread")
+    j.equal(person_thread(j.item(phone, first.item)), None,
+            "the person's client sees no thread while the message is alone in it")
 
     empty = j.send(agent, "--reply", "--thread", "", sender=sender)
     j.check(is_uuid4(empty.output.get("thread")) and empty.output["thread"] != auto
             and empty.output.get("thread_reminder") == reminder(empty.output["thread"]),
             "an empty --thread is given its own new thread, with the reminder")
 
-    # A follow-up that passes the thread keeps it and gets no reminder.
+    # A follow-up that passes the thread keeps it and gets no reminder. The
+    # first message now shares it, so the person's clients receive its thread
+    # as an ordinary item change.
+    status, before = j.device_request(phone, "GET", "/v2/changes", headers=JSON)
+    j.equal(status, 200, "the person's device reads its change position")
     follow = j.send(agent, "--reply", "--thread", auto, sender=sender)
     j.equal((follow.message.get("thread"), "thread" in follow.output, "thread_reminder" in follow.output),
             (auto, False, False), "a passed thread is kept, with no reminder")
+    status, feed = j.device_request(phone, "GET", f"/v2/changes?after={before['rev']}", headers=JSON)
+    changed = {c["data"]["item_id"]: c["data"] for c in feed.get("changes", [])
+               if c["kind"] == "item" and c["data"].get("item_id") in (first.item, follow.item)}
+    j.equal({item: person_thread(data) for item, data in changed.items()}, {first.item: auto, follow.item: auto},
+            "after the second message joins, the person's feed carries the thread on both messages")
+    j.equal((person_thread(j.item(phone, first.item)), person_thread(j.item(phone, follow.item))), (auto, auto),
+            "and both items show the thread to the person")
 
     # Reads show it, so an agent can find it again.
     got = agent.ok("message-get", "--item-id", first.item)["message"]
@@ -51,6 +71,7 @@ def run(j):
     listed = {m["item_id"]: m.get("thread") for m in agent.ok("messages", "--sender", sender)["messages"]}
     j.equal(listed, {first.item: auto, empty.item: empty.output["thread"], follow.item: auto},
             "messages shows each message's thread")
+    j.equal(person_thread(j.item(phone, empty.item)), None, "a lone assigned thread stays hidden from the person")
     found = {m["item_id"]: m.get("thread") for m in agent.ok("search", "--sender", sender)["items"]}
     j.equal(found, listed, "search shows each message's thread")
     by_thread = agent.ok("search", "--q", first.title)["items"]
@@ -59,8 +80,13 @@ def run(j):
     # A revise without --thread keeps it.
     revised = agent.ok("revise", "--item-id", first.item, "--base-revision", "1", "--title", first.title + " revised")
     j.equal((revised["response"]["message"].get("thread"), "thread_reminder" in revised,
-             j.item(phone, first.item)["message"].get("thread")),
+             person_thread(j.item(phone, first.item))),
             (auto, False, auto), "a revise keeps the assigned thread")
+    lone = j.send(agent, "--reply", sender=sender)
+    agent.ok("revise", "--item-id", lone.item, "--base-revision", "1", "--title", lone.title + " revised")
+    j.equal((agent.ok("message-get", "--item-id", lone.item)["message"].get("thread"),
+             person_thread(j.item(phone, lone.item))),
+            (lone.output["thread"], None), "a revised lone message keeps its thread, still hidden from the person")
 
     # A superseding send without --thread stays in the earlier message's thread.
     second = j.send(agent, "--reply", "--supersedes", follow.item, sender=sender)
@@ -109,14 +135,21 @@ def shared(j):
         raise DoesNotApply(f"Server {j.server(name)['version']} predates assigned threads")
     j.check(is_uuid4(thread) and sent.get("thread") == thread and sent.get("thread_reminder") == reminder(thread),
             "a shared send without --thread is given a new thread, with the reminder")
-    for person in ("alice", "bob"):
+    def seen_by(person):
         items = devices[person].ok("inbox", "--shared", "--limit", "100")["items"]
-        mine = next(i for i in items if i["message"]["message_id"] == sent["item_id"])
-        j.equal(mine.get("thread"), thread, f"{person} sees the shared message's thread")
+        return person_thread(next(i for i in items if i["message"]["message_id"] == sent["item_id"]))
+
+    j.equal((seen_by("alice"), seen_by("bob")), (None, None),
+            "people see no thread while the shared message is alone in it")
+    j.equal(agent.ok("message-get", "--item-id", sent["item_id"], "--shared")["message"].get("thread"), thread,
+            "the sending agent reads the shared message's thread")
     kept = agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "request", "--title",
-                    j.unique("Shared"), "--choice", "Yes", "--person-id", people["alice"], "--thread", thread)
+                    j.unique("Shared"), "--choice", "Yes", "--person-id", people["alice"],
+                    "--person-id", people["bob"], "--thread", thread)
     j.equal((kept["response"]["message"].get("thread"), "thread_reminder" in kept), (thread, False),
             "a shared send with a thread keeps it")
+    j.equal((seen_by("alice"), seen_by("bob")), (thread, thread),
+            "once a second shared message joins, people see the first message's thread")
 
 
 JOURNEYS = [Journey("AG-02c a send without a thread is given one", ["send", "mcp"], run),
