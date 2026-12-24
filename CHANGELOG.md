@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The README and the shipped skill now say what Claude Code needs for the
+  `harklight.activity` MCP event: it is a public beta in Claude Code, needing
+  `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, Code Mode off, and a claude.ai sign-in
+  on a Pro, Max or Ultra plan. Claude Code signed in with an API key or another
+  plan offers no event; the Claude Code plugin brings live replies there.
+
 ## 0.2.51
 
 - `show --item-id ID --thread` and MCP `show.thread` open the thread that
