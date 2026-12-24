@@ -24,6 +24,7 @@ service, since it restarts the user manager).
 import hashlib
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -382,6 +383,28 @@ print(json.dumps({"wakeId": "w_%d" % os.getpid()}))
 """
 
 
+def log_in_again(j):
+    """A new login session for this user: SSH to this machine with a throwaway key."""
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    key = j.path("login-key")
+    command(j, ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], clean_env(home))
+    with open(key + ".pub") as f:
+        public = f.read()
+    os.makedirs(f"{home}/.ssh", mode=0o700, exist_ok=True)
+    authorized = f"{home}/.ssh/authorized_keys"
+    with open(authorized, "a") as f:
+        f.write(public)
+    os.chmod(authorized, 0o600)
+    try:
+        return command(j, ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                           "-o", "UserKnownHostsFile=/dev/null", "localhost", "true"], clean_env(home)).returncode == 0
+    finally:
+        with open(authorized) as f:
+            kept = [line for line in f if line != public]
+        with open(authorized, "w") as f:
+            f.writelines(kept)
+
+
 def real_service(j):
     """The Agent's reply service under the real systemd user manager with lingering."""
     if os.environ.get("HARKLIGHT_E2E_REAL_SERVICE") != "1":
@@ -455,11 +478,11 @@ def real_service(j):
 
         answered_once("before the restart")
 
-        # Restart the user session: the user manager exits, and lingering brings it back.
+        # Restart the user session: the user manager exits, and a new login starts it again.
         before = manager()
         run("systemctl", "--user", "exit")
         wait_until(lambda: manager() != before and not os.path.exists(f"/proc/{pid}"), "the user manager stops")
-        j.equal(run("loginctl", "enable-linger").returncode, 0, "lingering starts the user manager again")
+        j.check(log_in_again(j), "the user logs in again")
         wait_until(lambda: manager() not in (0, before), "the user manager starts again")
         wait_until(lambda: service_pid() not in (0, pid), "the reply service starts with the user manager")
         answered_once("after the restart")
