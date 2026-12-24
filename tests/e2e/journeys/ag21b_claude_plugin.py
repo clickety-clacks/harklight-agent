@@ -175,7 +175,8 @@ def run(j, server="main"):
         delivered(*chat(items["no-comment"], "after Claude Code restarted"))
 
         # 5. Seen and No comment.
-        phone.ok("acknowledge", "--item-id", items["seen"])
+        # An FYI's Seen is its answer (as in AG-04).
+        phone.ok("answer", "--item-id", items["seen"], "--request-revision", "1", "--choice", "seen")
         delivered("Seen on the FYI", "Answer: Seen", f"item {items['seen']}")
         phone.ok("answer", "--item-id", items["no-comment"], "--request-revision", "1")
         delivered("No comment on the last request", "Answer: No comment", f"item {items['no-comment']}")
