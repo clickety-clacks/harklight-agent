@@ -15,6 +15,7 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
 | `HARKLIGHT_E2E_CLAUDE` | Optional absolute path to a Claude Code CLI (v2.1.319 or later), for AG-20, AG-21 and AG-21b. AG-21 and AG-21b start it in tmux from a clean profile in the journey's home; a test key in `ANTHROPIC_API_KEY` is approved there |
 | `HARKLIGHT_E2E_CLAUDE_PLUGIN` | Optional checkout of `clickety-clacks/harklight-claude-plugin` at the revision under test, for AG-21b |
+| `HARKLIGHT_E2E_HOSTED_STACK` | Optional path to the Hosted repository's `e2e/stack/hosted-stack`, with `--stack` naming a Hosted stack's `stack.json`: AG-21b then runs on Hosted (cross-system journey XJ-6), with a fresh Hosted account, an Agent connected to it through the Hosted connect page, and the person answering and Chatting in the Hosted Web inbox (`hosted-stack person`) |
 | `HARKLIGHT_E2E_PI` | Optional absolute path to a Pi CLI, to check real open and closed sessions in AG-16 with a local fixture model |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
 | `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01, UP-01) |
