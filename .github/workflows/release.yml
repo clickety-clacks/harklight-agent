@@ -198,8 +198,8 @@ jobs:
           [ "$installed" = "harklight-agent $VERSION" ]
           brew uninstall harklight-agent
 
-  # The built x86_64 Linux binary against Tightbeam {current, previous} and Harklight Server
-  # current. A failing cell stops publication.
+  # The built x86_64 Linux binary against Tightbeam {previous, current} x Harklight Server
+  # {previous, current}. Only a failing cell against the current Tightbeam and current Server stops publication.
   compat:
     needs: [validate, formula]
     uses: ./.github/workflows/compat.yml
