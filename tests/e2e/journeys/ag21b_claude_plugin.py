@@ -8,7 +8,8 @@ person answers and chats around `/clear`, `/resume` and a restart of Claude Code
 comes while the conversation is closed arrives when it is open again.
 
 Set HARKLIGHT_E2E_CLAUDE to the `claude` binary and HARKLIGHT_E2E_CLAUDE_PLUGIN to a checkout of
-the plugin at the revision under test; tmux is needed. `run` takes the stack Server to use."""
+the plugin at the revision under test; tmux is needed. `run` takes the stack Server to use.
+With HARKLIGHT_E2E_HOSTED_STACK set it runs on a Hosted stack instead (see `Journey.hosted`)."""
 from contextlib import closing
 import hashlib
 import json
@@ -42,7 +43,11 @@ def run(j, server="main"):
     commit = subprocess.run(["git", "-C", plugin, "rev-parse", "HEAD"], capture_output=True,
                             text=True).stdout.strip() or "unknown"
 
-    enrolled, phone = j.agent("claude", server=server), j.device(server=server)
+    if os.environ.get("HARKLIGHT_E2E_HOSTED_STACK"):
+        # The Hosted leg: a fresh Hosted account, the person in its Web inbox.
+        enrolled, phone = j.hosted("claude")
+    else:
+        enrolled, phone = j.agent("claude", server=server), j.device(server=server)
     home = Path(j.home)
     bin_dir = home / "bin"
     bin_dir.mkdir()

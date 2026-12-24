@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import queue
+import shlex
 import shutil
 import socket
 import ssl
@@ -196,6 +197,13 @@ class Client:
         return stream
 
 
+class HostedPerson(Client):
+    """The person on a Hosted stack, through the Web inbox; a browser step takes longer."""
+
+    def run(self, *args, deadline=180, stdin=None):
+        return super().run(*args, deadline=deadline, stdin=stdin)
+
+
 class Suite:
     """One run of the suite against one stack."""
 
@@ -315,6 +323,39 @@ class Journey:
     def device(self, name="phone", **kw):
         """The person's own client, used through the Agent's person commands."""
         return self.identity("device", name, **kw)
+
+    def hosted(self, name="agent"):
+        """A fresh account on a Hosted stack, an Agent connected to it, and the account's
+        person, for a journey's Hosted leg. HARKLIGHT_E2E_HOSTED_STACK names the Hosted
+        repository's `hosted-stack`, and --stack is that Hosted stack's stack.json.
+
+        The person answers and Chats in the Hosted Web inbox through `hosted-stack person`,
+        which takes the same person commands (inbox, person-reply, answer) as a device."""
+        tool = os.environ["HARKLIGHT_E2E_HOSTED_STACK"]
+        root = self.suite.root
+
+        def stack(*args):
+            argv = [tool, *args[:1], "--root", root, *args[1:]]
+            self.log(f"$ hosted-stack {' '.join(argv[1:])}")
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+            self.log(f"  exit {done.returncode}\n  {done.stdout[-2000:]}{done.stderr[-2000:]}")
+            if done.returncode != 0:
+                raise Failed(f"hosted-stack {args[0]} failed: {(done.stdout + done.stderr)[-600:]}")
+            return json_lines(done.stdout)[-1]
+
+        self._count += 1
+        email = stack("account")["email"]
+        connected = stack("connect-agent", "--email", email, "--name", f"{name}-{self.token}-{self._count}",
+                          "--agent", self.suite.agent)
+        enrolled = Client(self, self.suite.agent,
+                          {k: v for k, v in connected["env"].items() if k != "HOME"}, name)
+        # hosted-stack runs a browser, so it keeps this process's own HOME.
+        person = self.path(f"person-{self._count}")
+        with open(person, "w") as f:
+            f.write(f'#!/bin/sh\nHOME={shlex.quote(os.environ["HOME"])} exec {shlex.quote(tool)} person '
+                    f'--root {shlex.quote(root)} --email {shlex.quote(email)} -- "$@"\n')
+        os.chmod(person, 0o700)
+        return enrolled, HostedPerson(self, person, {}, "person")
 
     def client(self, env=None, name="bare", binary=None):
         """The Agent with no identity of the stack's (setup, enrolment)."""
