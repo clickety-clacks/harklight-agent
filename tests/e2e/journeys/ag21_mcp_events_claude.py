@@ -5,6 +5,7 @@ reports the person's Chat when it arrives.
 Set HARKLIGHT_E2E_CLAUDE to the `claude` binary; tmux is needed. Claude Code starts from a clean
 profile and gets only the stack identity's connection, never another Harklight setting."""
 import json
+import os
 import time
 
 from claude_code import ClaudeCode, missing
@@ -17,6 +18,11 @@ def run(j):
     why = missing()
     if why:
         raise NotRun(why)
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        # Claude Code offers MCP event subscriptions (public beta) only to a claude.ai sign-in on a
+        # Pro, Max or Ultra plan; signed in with an API key it has no subscribe tool.
+        raise NotRun("Claude Code is signed in with an API key; MCP event subscriptions need a claude.ai "
+                     "sign-in on a Pro, Max or Ultra plan")
     agent, phone = j.agent(), j.device()
     sent = j.send(agent, "--choice", "Yes", "--choice", "No")
     data = f"{j.home}/.local/share"
