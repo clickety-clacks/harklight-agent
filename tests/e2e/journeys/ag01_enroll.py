@@ -165,7 +165,7 @@ def refresh_after_upgrade(j):
     os.makedirs(elsewhere)
     phone = j.device().with_env(HOME=elsewhere, XDG_DATA_HOME=f"{elsewhere}/.local/share",
                                 XDG_STATE_HOME=f"{elsewhere}/.local/state", CODEX_HOME=f"{elsewhere}/.codex")
-    old = j.client(name="old computer", binary=old_agent)
+    old = j.client(name="old computer", binary=old_agent, env={"HARKLIGHT_HARNESS": "pi"})
     os.makedirs(f"{j.home}/.claude")
     os.makedirs(f"{j.home}/.codex")
     os.makedirs(f"{j.home}/.pi/agent")
@@ -197,6 +197,7 @@ def refresh_after_upgrade(j):
         env = {"PATH": f"{bin_dir}:{os.environ['PATH']}",
                "XDG_CONFIG_HOME": str(Path(j.home) / "config")}
         j.stands_in.append("systemd and logind")
+    env["HARKLIGHT_HARNESS"] = "pi"
     new = j.client(name="new computer", env=env)
     j.equal(new.run("setup").code, 0, "candidate setup supplies the expected owned skill")
     harness_skills = {
@@ -228,6 +229,7 @@ def refresh_after_upgrade(j):
     expected = read_bytes(claude_skill)
     expected_pi = read_bytes(pi_skill)
     expected_agy = read_bytes(agy_skill)
+    expected_codex = read_bytes(codex_skill)
     candidate_version = read_bytes(version_file)
     # A real earlier unmarked skill is recognized by its released hash.
     legacy = Path(__file__).resolve().parents[2] / "fixtures/unmarked-skill.md"
@@ -254,6 +256,13 @@ def refresh_after_upgrade(j):
     j.equal(read_bytes(version_file), candidate_version, "automatic refresh records the candidate version")
     j.check(candidate_version != previous_version, "the fixture upgrades distinct Agent versions")
     stale = before + b"\nAgent-owned stale fixture text.\n"
+    # Setup-owned copies for every harness refresh; Codex was the person's own above.
+    with open(codex_skill, "wb") as f:
+        f.write(expected_codex + b"\nAgent-owned stale fixture text.\n")
+    os.remove(version_file)
+    j.equal(new.run("journal-id").code, 0, "a command refreshes the stale setup-owned Codex skill")
+    j.equal(read_bytes(codex_skill), expected_codex, "Codex's setup-owned copy is refreshed")
+    custom.pop(codex_skill)
     with open(claude_skill, "wb") as f:
         f.write(stale)
     os.remove(version_file)
