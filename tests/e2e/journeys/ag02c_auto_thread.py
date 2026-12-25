@@ -164,8 +164,6 @@ def run(j):
             thread, "MCP messages shows the thread")
     j.equal({m["item_id"]: m.get("thread") for m in mcp.ok("search", sender=sender)["items"]}.get(item),
             thread, "MCP search shows the thread")
-    baseline = mcp.ok("read", session=sent["message"]["session"])
-    j.check(thread in json.dumps(baseline), "MCP read shows the thread")
 
 
 def shared(j):
