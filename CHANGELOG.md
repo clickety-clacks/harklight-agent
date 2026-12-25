@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.2.53
+
+- One computer can share its Harklight connection with trusted computers on a
+  private network. `harklight-agent service expose [--listen ADDR:PORT]` on the
+  connection host serves the Agent's text operations (`send`, `read`, `reply`,
+  `message-get`, `receipt`, `result`, `retract`, `retry`, `accounts`) to clients
+  that set `HARKLIGHT_REMOTE` or pass `--remote <url>`; `--local` keeps a
+  client's own login. Remote reads can be repeated after a lost response, and
+  uncertain writes use the existing operation journal on the host.
+- With `--tightbeam-base` (or `--tightbeam-profile name=base`), the host's reply
+  service wakes the original Tightbeam session, or its successor, with the
+  account and conversation handle; the client then reads the reply from the
+  shared Agent and reports handoff.
+- The vendored Server guidance now comes from Server 0.2.96, whose skill
+  describes the plan step saved on each Progress report.
+
+**Compatibility.** Protocol 0.2 is unchanged. Commands without `--remote` or
+`HARKLIGHT_REMOTE` behave as in 0.2.52. File transfers, continuous listeners
+and native Claude Code and Codex wakes use local connections.
+
 ## 0.2.52
 
 - When a send carries no thread and the Server assigns one, `send` output and
