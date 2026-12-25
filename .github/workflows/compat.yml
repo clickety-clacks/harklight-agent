@@ -1,17 +1,16 @@
 name: Compatibility
 
-# The built x86_64 Linux Agent against Tightbeam {current, previous} and Harklight Server current,
-# using the matrix cell workflow and harness in the public tightbeam repository (compat/harklight).
+# The built x86_64 Linux Agent against Tightbeam {previous, current} x Harklight Server {previous, current},
+# using the harness in the public tightbeam repository (compat/harklight). Each cell checks out that harness at
+# its own Tightbeam release tag, so the harness always matches the Tightbeam it runs; the support window and the
+# compatibility statement come from the harness at the current Tightbeam release tag.
 # Every input is checked against its SHA256SUMS; failures name the operation that failed.
 #
-# The Release workflow calls this with its built artifacts. Only the cell against the current Tightbeam
-# (with the current Server) stops publication when it fails; the cell against the previous Tightbeam always
-# runs and feeds only the compatibility line and compatibility.json.
+# The Release workflow calls this with its built artifacts. Only the cell against the current Tightbeam and the
+# current Server stops publication when it fails; every other cell always runs and feeds only the compatibility
+# line and compatibility.json.
 # Run it alone with workflow_dispatch: it builds the Linux binary from the selected ref first.
 # Pull requests that change it run it too.
-#
-# The tightbeam commit below is pinned in four places (the window and declare checkouts, the cell workflow and
-# its harness_ref); move them together.
 
 on:
   workflow_call:
@@ -85,12 +84,20 @@ jobs:
       cancel-in-progress: true
     outputs:
       tightbeam: ${{ steps.window.outputs.tightbeam }}
+      server: ${{ steps.window.outputs.server }}
       current: ${{ steps.window.outputs.current }}
+      current_tag: ${{ steps.window.outputs.current_tag }}
+      current_server: ${{ steps.window.outputs.current_server }}
     steps:
+      - name: Find the current Tightbeam release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh api repos/clickety-clacks/tightbeam/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: clickety-clacks/tightbeam
-          ref: 91cd03679f8fd5fff812e6beac09f6c36b633325
+          ref: ${{ steps.latest.outputs.tag }}
           sparse-checkout: compat/harklight
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -102,26 +109,58 @@ jobs:
         run: |
           set -euo pipefail
           window=$(node compat/harklight/window.mjs tightbeam)
+          server=$(node compat/harklight/window.mjs harklight-server)
           echo "tightbeam=$window" >> "$GITHUB_OUTPUT"
+          echo "server=$server" >> "$GITHUB_OUTPUT"
           echo "current=$(jq -r '.[-1].version' <<<"$window")" >> "$GITHUB_OUTPUT"
+          echo "current_tag=$(jq -r '.[-1].tag' <<<"$window")" >> "$GITHUB_OUTPUT"
+          echo "current_server=$(jq -r '.[-1].version' <<<"$server")" >> "$GITHUB_OUTPUT"
 
   cell:
     needs: [build, window]
     if: ${{ !cancelled() && needs.window.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    name: Tightbeam ${{ matrix.tightbeam.version }} × Harklight Server ${{ matrix.server.version }}
     strategy:
       fail-fast: false
       matrix:
         tightbeam: ${{ fromJSON(needs.window.outputs.tightbeam) }}
-    uses: clickety-clacks/tightbeam/.github/workflows/harklight-compat.yml@91cd03679f8fd5fff812e6beac09f6c36b633325
-    with:
-      harness_ref: 91cd03679f8fd5fff812e6beac09f6c36b633325
-      label: agent-tightbeam-${{ matrix.tightbeam.version }}-server-current
-      tightbeam_release: ${{ matrix.tightbeam.tag }}
-      agent_artifact: ${{ inputs.artifact || 'compat-agent-build' }}
-      server_release: latest
-      # The publish decision is made below from the cell results, so a red cell against the previous
-      # Tightbeam does not fail this workflow.
-      report_only: true
+        server: ${{ fromJSON(needs.window.outputs.server) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The publish decision is made below from the cell results, so a red cell other than the current
+    # Tightbeam with the current Server does not fail this workflow.
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The harness at this cell's Tightbeam release tag, never a fixed commit.
+      - uses: actions/checkout@v4
+        with:
+          repository: clickety-clacks/tightbeam
+          ref: ${{ matrix.tightbeam.tag }}
+          sparse-checkout: compat/harklight
+          persist-credentials: false
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact || 'compat-agent-build' }}
+          path: inputs/harklight-agent
+      - name: Run the cell
+        id: cell
+        uses: ./harness/compat/harklight
+        with:
+          label: agent-tightbeam-${{ matrix.tightbeam.version }}-server-${{ matrix.server.version }}
+          tightbeam-release: ${{ matrix.tightbeam.tag }}
+          agent-dir: ${{ github.workspace }}/inputs/harklight-agent
+          server-release: ${{ matrix.server.tag }}
+      - name: Fail when any operation failed
+        if: steps.cell.outputs.passed != 'true'
+        run: |
+          echo "The failing operations are named in the annotations and the job summary." >&2
+          exit 1
 
   declare:
     needs: [build, window, cell]
@@ -133,7 +172,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: clickety-clacks/tightbeam
-          ref: 91cd03679f8fd5fff812e6beac09f6c36b633325
+          ref: ${{ needs.window.outputs.current_tag }}
           sparse-checkout: compat/harklight
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -160,29 +199,32 @@ jobs:
           path: compatibility/compatibility.json
           overwrite: true
           if-no-files-found: error
-      - name: Stop publication when the cell against the current Tightbeam failed
+      - name: Stop publication when the cell against the current Tightbeam and current Server failed
         shell: bash
         env:
           CURRENT: ${{ needs.window.outputs.current }}
+          CURRENT_SERVER: ${{ needs.window.outputs.current_server }}
         run: |
           set -euo pipefail
           blocked=false found=false
           for cell in $(find compat-results -name cell.json | sort); do
             version=$(jq -r '.versions.tightbeam' "$cell")
+            server=$(jq -r '.versions.harklightServer' "$cell")
             passed=$(jq -r '.passed' "$cell")
-            if [[ "$version" == "$CURRENT" ]]; then
+            result="Tightbeam $version × Harklight Server $server: $([[ $passed == true ]] && echo passed || echo FAILED)"
+            if [[ "$version" == "$CURRENT" && "$server" == "$CURRENT_SERVER" ]]; then
               found=true
               [[ "$passed" == true ]] || blocked=true
-              echo "current Tightbeam $version: $([[ $passed == true ]] && echo passed || echo FAILED)"
+              echo "$result"
             else
-              echo "previous Tightbeam $version: $([[ $passed == true ]] && echo passed || echo FAILED) (reported in the compatibility line only)"
+              echo "$result (reported in the compatibility line only)"
             fi
           done
           if [[ $found != true ]]; then
-            echo "::error::No result for the cell against the current Tightbeam $CURRENT"
+            echo "::error::No result for the cell against the current Tightbeam $CURRENT and current Harklight Server $CURRENT_SERVER"
             exit 1
           fi
           if [[ $blocked == true ]]; then
-            echo "::error::The cell against the current Tightbeam $CURRENT failed; publication stops. Its annotations name the failing operations."
+            echo "::error::The cell against the current Tightbeam $CURRENT and current Harklight Server $CURRENT_SERVER failed; publication stops. Its annotations name the failing operations."
             exit 1
           fi

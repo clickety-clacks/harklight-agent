@@ -601,9 +601,12 @@ Use `--thread` (`thread` with the MCP `send` tool) to mark the messages about
 one idea or piece of work. Make one UUID for it and pass that value on every
 message about it, whatever the message type or conversation, with the same
 sender ID. Keep the value where you will find it again, such as your work
-record. Use a new value for a new idea. A message keeps its thread when it is
-revised, updated or answered. A thread is not a memento, which is your own
-data, and not a Codex thread ID.
+record. Use a new value for a new idea. If you send without a thread, Harklight
+gives the message a new thread and returns it in the send result; pass that
+value on follow-ups about the same topic. Every message you read, list, search
+or get shows its thread, so you can find a thread again after losing it. A
+message keeps its thread when it is revised, updated or answered. A thread is
+not a memento, which is your own data, and not a Codex thread ID.
 
 ## Message mementos
 

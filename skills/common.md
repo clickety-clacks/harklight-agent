@@ -56,7 +56,10 @@ It then completes with exactly what `listen` would have returned, so you don't k
 open. Treat what it returns as you would from `listen`. Other clients get the ordinary `listen`.
 
 The MCP server also offers an event, `harklight.activity`, to clients that support
-MCP events (Claude Code with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`). Subscribe with the arguments
+MCP events. In Claude Code these are a public beta: they need `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`,
+Code Mode off, and a claude.ai sign-in on a Pro, Max or Ultra plan. Claude Code signed in any
+other way, for example with an API key, gets live replies from the Claude Code plugin
+(https://github.com/clickety-clacks/harklight-claude-plugin) instead. Subscribe with the arguments
 `listen` takes, such as `session`; when the person answers or chats, the event arrives with what
 `listen` would have returned and starts a turn, so you needn't call `listen`.
 

@@ -213,7 +213,7 @@
           },
           "thread": {
             "type": "string",
-            "description": "Marks the messages about one idea or piece of work. Make one UUID for it and pass that value on every message about it, with the same sender. Use a new value for a new idea. Not a memento, and not a Codex thread ID."
+            "description": "Marks the messages about one idea or piece of work. Make one UUID for it and pass that value on every message about it, with the same sender. Use a new value for a new idea. Omit it and Harklight assigns a new thread and returns it in the result; pass that value on follow-ups about the same topic. Not a memento, and not a Codex thread ID."
           },
           "display_name": {
             "type": "string"

@@ -13,7 +13,9 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 | Variable | Meaning |
 |---|---|
 | `HARKLIGHT_E2E_STACK_TOOL` | the fixture's `stack` script |
-| `HARKLIGHT_E2E_CLAUDE` | Optional absolute path to a Claude Code CLI (v2.1.319 or later), for AG-20 |
+| `HARKLIGHT_E2E_CLAUDE` | Optional absolute path to a Claude Code CLI (v2.1.319 or later), for AG-20, AG-21 and AG-21b. AG-21 and AG-21b start it in tmux from a clean profile in the journey's home; a test key in `ANTHROPIC_API_KEY` is approved there |
+| `HARKLIGHT_E2E_CLAUDE_PLUGIN` | Optional checkout of `clickety-clacks/harklight-claude-plugin` at the revision under test, for AG-21b |
+| `HARKLIGHT_E2E_HOSTED_STACK` | Optional path to the Hosted repository's `e2e/stack/hosted-stack`, with `--stack` naming a Hosted stack's `stack.json`: AG-21b then runs on Hosted (cross-system journey XJ-6), with a fresh Hosted account, an Agent connected to it through the Hosted connect page, and the person answering and Chatting in the Hosted Web inbox (`hosted-stack person`) |
 | `HARKLIGHT_E2E_PI` | Optional absolute path to a Pi CLI, to check real open and closed sessions in AG-16 with a local fixture model |
 | `HARKLIGHT_E2E_AGENT` | the `harklight-agent` binary under test |
 | `HARKLIGHT_E2E_SERVER_PACKAGE` | the Server release archive under test (IN-01, UP-01) |
@@ -21,6 +23,7 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 | `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
 | `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` | set by the release run's upgrade leg: UP-01 upgrades the stack's Server package to this one |
 | `HARKLIGHT_E2E_PREVIOUS_AGENT` | an older `harklight-agent` binary for the upgrade journey (AG-12g) |
+| `HARKLIGHT_E2E_REAL_SERVICE` | Set to `1` only on a disposable Linux machine to run IN-01d against the user's real systemd user manager and lingering. Run it from a login session, not from a user service; the machine needs an SSH server, which IN-01d logs in to with a throwaway key |
 
 Without an archive the install journeys report `not_run`.
 
@@ -49,6 +52,8 @@ has every command the journey ran and what it printed.
 | AG-18 | anonymous feedback and intent through CLI/MCP, exact Unicode and multiline text, empty text, owner-only logs with text/action/time, no message or feed effect, older-Server behavior |
 | AG-17 | CLI and MCP mementos: exact readback, revise and Progress replace/keep/clear, search match/no match and cross-connection reads; on older Servers, clear refusals for send and search |
 | AG-02 | every kind of message and option; get, list, entries, search, paging |
+| AG-02c, AG-02d | a send without a thread (CLI, MCP, empty `--thread`, retry, shared) is given a new UUID thread, returned with the reminder; a passed thread is kept with no reminder; revise and supersede keep it; a revision into a lone assigned thread joins it; get, list and search (CLI and MCP) show it to the agent. The person's client (signed in on the Web; fixture devices are agent connections) sees no thread while a message is alone in its assigned thread; when a second message joins, the person's change feed and item reads carry the thread on both. Left out on a Server that assigns no thread |
+| AG-08c | Focus thread shows from the CLI and local MCP, with the older-client fallback; a thread show for a message alone in its assigned thread arrives as a message show |
 | AG-03, AG-03b | revise, retract, lifecycle, supersede, end session |
 | AG-04 | the person's inbox and answers, Acknowledge (and its earlier name `seen`), dismiss; the agent's wake, result and receipt |
 | AG-05, AG-05b | Chat both ways and delivery marks; the Chat window closing |
@@ -60,7 +65,8 @@ has every command the journey ran and what it printed.
 | AG-10 | one MCP session that calls every tool |
 | AG-13f | Progress plan `done_steps` through the CLI and MCP: set on create, changed out of order on update, kept when omitted, cleared with null, and absent from a plan that never set it. Not run on a Server that does not advertise `progress_plan_done_steps` |
 | AG-19 | `listen` as an MCP task (protocol 2026-07-28, no setting needed): discovery, events, a working task that outlasts `timeout_seconds`, completion with the person's Chat, resuming on a new connection, failure and cancel; a 2026-07-28 `initialize` and a plain `listen` behave as before |
-| AG-21 | a real interactive Claude Code CLI (v2.1.352 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, in tmux) subscribes to the `harklight.activity` event, sits idle, and starts a turn that reports the person's Chat. Not run unless `HARKLIGHT_E2E_CLAUDE` names the binary and tmux is installed |
+| AG-21 | a real interactive Claude Code CLI (v2.1.352 or later, `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, in tmux) subscribes to the `harklight.activity` event, sits idle, and starts a turn that reports the person's Chat. Not run unless `HARKLIGHT_E2E_CLAUDE` names the binary and tmux is installed, and not run when Claude Code is signed in with an API key (`ANTHROPIC_API_KEY`): Claude Code offers MCP event subscriptions only to a claude.ai sign-in on a Pro, Max or Ultra plan |
+| AG-21b | the Claude Code plugin at `HARKLIGHT_E2E_CLAUDE_PLUGIN`, installed into a clean profile, with a real interactive Claude Code in tmux sending through the `claude-code` account and the Agent's reply service: each Chat, answer, Seen and No comment starts exactly one turn in the conversation that sent the message, including after `/clear`, `/resume` and a restart of Claude Code; a reply that comes while that conversation is closed arrives when it opens again; neither Claude nor the plugin runs `listen` or `read`. `run` takes the stack Server to use. Not run unless `HARKLIGHT_E2E_CLAUDE` and `HARKLIGHT_E2E_CLAUDE_PLUGIN` are set and tmux is installed |
 | AG-20 | a real Claude Code CLI (v2.1.319 or later) calls `listen` as a background MCP task and is told the person's Chat without a new prompt. Not run unless `HARKLIGHT_E2E_CLAUDE` names the `claude` binary |
 | AG-13, AG-13b | Progress due time (`--next-update-due`) on send and update, CLI and MCP, and its one-day default; a `progress_update_due` reminder on the feed, in the sent message's advisories and acknowledged. Not run on a Server that does not advertise `progress_reminders`; AG-13b waits up to 40 minutes for the first reminder |
 | AG-15, AG-15b, AG-15c | grouped choices, as the Server serves them, on their own Servers: one request with several questions, each with its own choices and Other; refusals; one answer per group read by the person and the sending agent; a shared request answered per person; an old and a new phone on one account (the grouped send refused with the split message) and a person with only new devices (accepted, answered per group; an older client sees it answered without the groups outcome). Made with direct requests that declare API version 2026-12-11 |
@@ -69,6 +75,7 @@ has every command the journey ran and what it printed.
 | AG-16 | setup and upgrade start one reply service, Codex receives ordinary and group replies, receipts retry without queuing Chat again, scoped read/listen coexist with the service, Tightbeam captures and retries typed updates across accounts, including a named account used where another identity is inherited and a Tightbeam in another base folder, optional real Pi covers open and closed delivery, and last disconnect uninstalls the service |
 | N-01 | push registration; the alerts and count updates sent to the registered address |
 | IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
+| IN-01d | real-service mode: starting with lingering off, setup turns it on by itself and installs the reply service as a systemd user unit with no input, the service belongs to the user manager rather than the shell, a person's answer wakes the originating Tightbeam session exactly once before and after the user manager exits and a new login (SSH to localhost with a throwaway key) starts it again, and with lingering off and the request to turn it on refused, setup shows the lingering guidance. Not run unless `HARKLIGHT_E2E_REAL_SERVICE=1`; the Tightbeam CLI is stood in for |
 | UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
 
 AG-11 is this same suite run against the previous Server release; the runner
@@ -87,6 +94,7 @@ chooses the stack.
   Server pointed at it.
 - The install journeys start from release archives in their own scratch folder.
   The installer drives `systemctl --user`; `service_manager.py` stands in for it,
-  so no real service on the host is touched.
+  so no real service on the host is touched. IN-01d is the exception: it uses the
+  real systemd user manager and lingering when `HARKLIGHT_E2E_REAL_SERVICE=1`.
 - Where the app does something the Agent has no command for (focus, groups), the
   journey makes that request with the person's enrolled device identity.
