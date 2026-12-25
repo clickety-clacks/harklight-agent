@@ -23,6 +23,7 @@ fixture in harklight-server (`scripts/e2e-stack/`). Set:
 | `HARKLIGHT_E2E_AGENT_PACKAGE` | the Agent release archive under test (IN-01) |
 | `HARKLIGHT_E2E_UPGRADE_SERVER_PACKAGE` | set by the release run's upgrade leg: UP-01 upgrades the stack's Server package to this one |
 | `HARKLIGHT_E2E_PREVIOUS_AGENT` | an older `harklight-agent` binary for the upgrade journey (AG-12g) |
+| `HARKLIGHT_E2E_REAL_SERVICE` | Set to `1` only on a disposable Linux machine to run IN-01d against the user's real systemd user manager and lingering. Run it from a login session, not from a user service; the machine needs an SSH server, which IN-01d logs in to with a throwaway key |
 
 Without an archive the install journeys report `not_run`.
 
@@ -72,6 +73,7 @@ has every command the journey ran and what it printed.
 | AG-16 | setup and upgrade start one reply service, Codex receives ordinary and group replies, receipts retry without queuing Chat again, scoped read/listen coexist with the service, Tightbeam captures and retries typed updates across accounts, including a named account used where another identity is inherited and a Tightbeam in another base folder, optional real Pi covers open and closed delivery, and last disconnect uninstalls the service |
 | N-01 | push registration; the alerts and count updates sent to the registered address |
 | IN-01, IN-01b, IN-01c | install from the release archives; the installer's upgrade; a release that fails to start. Not the installer's rollback or a store-check refusal |
+| IN-01d | real-service mode: starting with lingering off, setup turns it on by itself and installs the reply service as a systemd user unit with no input, the service belongs to the user manager rather than the shell, a person's answer wakes the originating Tightbeam session exactly once before and after the user manager exits and a new login (SSH to localhost with a throwaway key) starts it again, and with lingering off and the request to turn it on refused, setup shows the lingering guidance. Not run unless `HARKLIGHT_E2E_REAL_SERVICE=1`; the Tightbeam CLI is stood in for |
 | UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
 
 AG-11 is this same suite run against the previous Server release; the runner
@@ -90,6 +92,7 @@ chooses the stack.
   Server pointed at it.
 - The install journeys start from release archives in their own scratch folder.
   The installer drives `systemctl --user`; `service_manager.py` stands in for it,
-  so no real service on the host is touched.
+  so no real service on the host is touched. IN-01d is the exception: it uses the
+  real systemd user manager and lingering when `HARKLIGHT_E2E_REAL_SERVICE=1`.
 - Where the app does something the Agent has no command for (focus, groups), the
   journey makes that request with the person's enrolled device identity.

@@ -14,17 +14,26 @@ real release packages do not do on demand) and the store check refusing a store.
 The installer drives `systemctl --user`. It gets a stand-in for that service
 manager, which runs the installed launcher as an ordinary child process, so no
 real service on the host is ever touched.
+
+IN-01d is the real-service mode. It installs the Agent's reply service under the
+machine's real systemd user manager, with lingering, so it changes the user's
+services and lingering setting. It runs only on a disposable Linux machine where
+HARKLIGHT_E2E_REAL_SERVICE=1 is set, from a login session (not from a user
+service, since it restarts the user manager).
 """
 import hashlib
+import json
 import os
+import pwd
 import re
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tarfile
 
-from harness import Client, wait_until
+from harness import Client, json_lines, wait_until
 
 from . import Journey, NotRun
 
@@ -358,8 +367,141 @@ def failed_start(j):
         managed.stop()
 
 
+REPLY_UNIT = "harklight-agent-replies.service"
+LINGER_GUIDANCE = "Linux could not enable lingering. The Harklight reply service can start at sign-in."
+# Records each wake the reply service gives Tightbeam, so a test can count them.
+TIGHTBEAM = """#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:] == ["gateway-version"]:
+    print(json.dumps({"features": ["wake-successor-v1"]}))
+    sys.exit(0)
+assert sys.argv[1:3] == ["wake", "--session"], sys.argv
+_, payload = sys.stdin.read().split("\\n", 1)
+with open(os.environ["HOME"] + "/tightbeam-wakes", "a") as f:
+    print(json.dumps([sys.argv[3], json.loads(payload)]), file=f)
+print(json.dumps({"wakeId": "w_%d" % os.getpid()}))
+"""
+
+
+def log_in_again(j):
+    """A new login session for this user: SSH to this machine with a throwaway key."""
+    home = pwd.getpwuid(os.getuid()).pw_dir
+    key = j.path("login-key")
+    command(j, ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], clean_env(home))
+    with open(key + ".pub") as f:
+        public = f.read()
+    os.makedirs(f"{home}/.ssh", mode=0o700, exist_ok=True)
+    authorized = f"{home}/.ssh/authorized_keys"
+    with open(authorized, "a") as f:
+        f.write(public)
+    os.chmod(authorized, 0o600)
+    try:
+        return command(j, ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                           "-o", "UserKnownHostsFile=/dev/null", "localhost", "true"], clean_env(home)).returncode == 0
+    finally:
+        with open(authorized) as f:
+            kept = [line for line in f if line != public]
+        with open(authorized, "w") as f:
+            f.writelines(kept)
+
+
+def real_service(j):
+    """The Agent's reply service under the real systemd user manager with lingering."""
+    if os.environ.get("HARKLIGHT_E2E_REAL_SERVICE") != "1":
+        raise NotRun("set HARKLIGHT_E2E_REAL_SERVICE=1 on a disposable Linux machine to use its systemd user manager")
+    if sys.platform != "linux":
+        raise NotRun("the real-service mode drives the Linux systemd user manager")
+    origin = "agent:fixture:main s_origin"
+    wakes = f"{j.home}/tightbeam-wakes"
+    tools = j.path("service-tools")
+    os.makedirs(tools)
+    with open(f"{tools}/tightbeam", "w") as f:
+        f.write(TIGHTBEAM)
+    os.chmod(f"{tools}/tightbeam", 0o755)
+    j.stands_in.append("Tightbeam CLI")
+    host = clean_env(j.home)
+
+    def run(*argv, env=None):
+        return command(j, argv, env or host)
+
+    def manager():
+        uid = os.getuid()
+        return int(run("systemctl", "show", f"user@{uid}.service", "--property=MainPID", "--value").stdout.strip() or 0)
+
+    def service_pid():
+        done = run("systemctl", "--user", "show", REPLY_UNIT, "--property=MainPID", "--value")
+        return int(done.stdout.strip() or 0) if done.returncode == 0 else 0
+
+    def linger():
+        return run("loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value").stdout.strip()
+
+    sender_identity = j.agent("service")
+    phone = j.device()
+    data = f"{j.home}/.local/share/harklight-agent/identity"
+    shutil.copytree(sender_identity.env["HARKLIGHT_IDENTITY_DIR"], data)
+    shutil.copyfile(sender_identity.env["HARKLIGHT_CA_FILE"], f"{data}/invitation-ca.pem")
+    with open(f"{data}/server.json") as f:
+        server = json.load(f)
+    server["device_port"] = int(sender_identity.env["HARKLIGHT_DEVICE_PORT"])
+    with open(f"{data}/server.json", "w") as f:
+        json.dump(server, f)
+    agent = j.client(env={"PATH": f"{tools}:{os.environ['PATH']}"}, name="service")
+
+    def answered_once(when):
+        sent = j.send(agent.with_env(TIGHTBEAM_HARKLIGHT_SESSION=origin), "--choice", "Proceed", "--choice", "Defer")
+        phone.ok("answer", "--item-id", sent.item, "--request-revision", "1", "--choice", "choice-1")
+
+        def outcome():
+            message = agent.ok("message-get", "--item-id", sent.item).get("message") or {}
+            return ((message.get("terminal") or {}).get("delivery") or {}).get("outcome")
+        wait_until(lambda: outcome() == "handed", f"the answer {when} is handed to the session")
+        recorded = [session for session, update in json_lines(open(wakes).read())
+                    if update["session_handle"] == sent.session]
+        j.equal(recorded, [origin], f"the answer {when} wakes the originating session exactly once")
+
+    try:
+        j.equal(run("loginctl", "disable-linger").returncode, 0, "start with lingering off")
+        j.equal(linger(), "no", "lingering is off before setup")
+        setup = agent.run("setup")
+        j.equal(setup.code, 0, "setup finishes with no input and no terminal")
+        j.equal(linger(), "yes", "setup turns lingering on by itself")
+        unit = f"{j.home}/.config/systemd/user/{REPLY_UNIT}"
+        j.check(os.path.isfile(unit), "setup installs the systemd user unit")
+        j.equal(run("systemctl", "--user", "is-enabled", REPLY_UNIT).stdout.strip(), "enabled",
+                "the unit starts with the user manager")
+        pid = service_pid()
+        j.check(pid, "the reply service is running under systemd")
+        with open(f"/proc/{pid}/cgroup") as f:
+            cgroup = f.read()
+        j.check(f"/user@{os.getuid()}.service/" in cgroup and os.getsid(pid) != os.getsid(0),
+                "the service belongs to the user manager, not to the shell that ran setup")
+
+        answered_once("before the restart")
+
+        # Restart the user session: the user manager exits, and a new login starts it again.
+        before = manager()
+        run("systemctl", "--user", "exit")
+        wait_until(lambda: manager() != before and not os.path.exists(f"/proc/{pid}"), "the user manager stops")
+        j.check(log_in_again(j), "the user logs in again")
+        wait_until(lambda: manager() not in (0, before), "the user manager starts again")
+        wait_until(lambda: service_pid() not in (0, pid), "the reply service starts with the user manager")
+        answered_once("after the restart")
+
+        # Without lingering, and with a refused request to turn it on, setup says so.
+        j.equal(run("loginctl", "disable-linger").returncode, 0, "lingering can be turned off")
+        j.equal(linger(), "no", "lingering is off")
+        refused = agent.with_env(DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent").run("setup")
+        j.check(refused.code == 0 and LINGER_GUIDANCE in refused.err,
+                "with lingering off, setup shows the lingering guidance instead of failing silently")
+        j.check(os.path.isfile(unit) and service_pid(), "the service is still installed and running")
+    finally:
+        run("loginctl", "enable-linger")
+        agent.run("service", "uninstall")
+
+
 JOURNEYS = [
     Journey("IN-01 install and start from the packages", ["install"], from_package),
     Journey("IN-01b the installer upgrades a running install", ["install"], upgrade),
     Journey("IN-01c a release that fails to start keeps the state", ["install"], failed_start),
+    Journey("IN-01d the Agent's reply service runs under the real systemd user manager", ["install"], real_service),
 ]
