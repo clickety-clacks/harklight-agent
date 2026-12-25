@@ -132,6 +132,26 @@ def run(j):
              person_thread(person.item(lone.item))),
             (lone.output["thread"], None), "a revised lone message keeps its thread, still hidden from the person")
 
+    # A revision that moves a message into a lone assigned thread joins it: the
+    # earlier message reaches the person with the thread as an item change.
+    alone = j.send(agent, "--reply", sender=sender)
+    mover = j.send(agent, "--reply", sender=sender)
+    joined = alone.output["thread"]
+    before = person.get("/v2/changes")
+    whole = j.path(f"{j.unique('join')}.json", json.dumps({
+        "title": mover.title + " joined", "message_type": "request", "created_at": 1796000000000,
+        "thread": joined,
+        "answer_ui": {"schema": "attention-client.actions/1",
+                      "actions": [{"id": "reply", "kind": "text", "label": "Reply"}]}}))
+    agent.ok("revise", "--item-id", mover.item, "--base-revision", "1", "--message-json", whole)
+    feed = person.get(f"/v2/changes?after={before['rev']}")
+    changed = {c["data"]["item_id"]: person_thread(c["data"]) for c in feed.get("changes", [])
+               if c["kind"] == "item" and c["data"].get("item_id") in (alone.item, mover.item)}
+    j.equal(changed, {alone.item: joined, mover.item: joined},
+            "after a revision joins the thread, the person's feed carries it on both messages")
+    j.equal((person_thread(person.item(alone.item)), person_thread(person.item(mover.item))), (joined, joined),
+            "and both items show the thread to the person")
+
     # A superseding send without --thread stays in the earlier message's thread.
     second = j.send(agent, "--reply", "--supersedes", follow.item, sender=sender)
     j.equal(second.message.get("thread"), auto, "a superseding send keeps the superseded message's thread")
