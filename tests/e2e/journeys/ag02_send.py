@@ -36,6 +36,8 @@ def run(j):
     j.equal(labels(shown)[:3], ["Ship", "Hold", "--not-yet"], "choices keep their order and exact text")
     j.equal(shown["by_when"], 1925085845000, "an RFC 3339 by-when arrives as the same instant")
     j.equal((shown["stake"], shown["thread"]), ("the release", "release-1"), "stake and thread arrive")
+    j.equal(("thread" in request.output, "thread_reminder" in request.output), (False, False),
+            "a passed thread is not reported as assigned")
     j.equal(shown["urgency"], "high", "the importance estimate arrives")
     j.equal(shown["display_name"], "Release bot", "the display name arrives")
     j.equal(shown["default"], {"value": "Ship", "at": 1925089445000}, "the default and when it applies arrive")
@@ -88,8 +90,11 @@ def run(j):
     got = read_back(request)
     j.equal((got["item_id"], got["message"]["title"], got["revision"]), (request.item, request.title, 1),
             "message-get returns the sent message")
+    j.equal(got.get("thread"), "release-1", "message-get shows the thread")
     mine = agent.ok("messages", "--sender", sender)["messages"]
     expected = [item, written.item, named.item, request.item, fyi.item]
+    j.equal(next(m for m in mine if m["item_id"] == request.item).get("thread"), "release-1",
+            "messages shows the thread")
     j.equal([m["item_id"] for m in mine], expected, "messages lists this sender's messages, newest first")
     one = agent.ok("messages", "--session", request.session)["messages"]
     j.equal([m["item_id"] for m in one], [request.item], "messages filters by session")
