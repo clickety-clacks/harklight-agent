@@ -109,6 +109,16 @@ def run(j):
     j.equal((person_thread(person.item(first.item)), person_thread(person.item(follow.item))), (auto, auto),
             "and both items show the thread to the person")
 
+    # The thread stays together in the person's inbox order: the unrelated
+    # message sent between the first and the follow-up does not sit between them.
+    inbox = {i["item_id"]: i["rank"] for i in person.get("/v2/inbox?limit=100")["items"]}
+    ranks = [inbox[item] for item in (first.item, empty.item, follow.item)]
+    j.check(len({(r.get("section"), r.get("group"), r.get("level")) for r in ranks}) == 1,
+            f"the three messages rank in one section, group and priority: {ranks}")
+    order = sorted((first.item, empty.item, follow.item), key=lambda item: inbox[item]["key"])
+    j.check(abs(order.index(first.item) - order.index(follow.item)) == 1,
+            "in the person's inbox order the thread's two messages are next to each other, the unrelated one outside them")
+
     # Reads show it, so an agent can find it again.
     got = agent.ok("message-get", "--item-id", first.item)["message"]
     j.equal(got.get("thread"), auto, "message-get shows the assigned thread")
