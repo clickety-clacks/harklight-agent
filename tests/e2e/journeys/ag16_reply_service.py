@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import fcntl
+import http.client
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ from threading import Event, Thread
 import time
 from uuid import uuid4
 
-from harness import json_lines, wait_until
+from harness import Sent, json_lines, wait_until
 from proxy import DROP_REQUESTS, PASS
 
 from . import DoesNotApply, Journey
@@ -101,7 +102,13 @@ if sys.argv[1] == "wake":
     assert (option, stdin, key_option, caller, process) == (
         "--session", "--prompt-stdin", "--key", "--as-process", "harklight-agent"
     )
-    _, payload = sys.stdin.read().split("\\n", 1)
+    prompt = sys.stdin.read().strip()
+    if prompt.startswith("A Harklight update is ready."):
+        with (Path.home() / "tightbeam-references").open("a") as file:
+            print(json.dumps([session, key, os.environ.get("TIGHTBEAM_BASE_DIR"), prompt]), file=file)
+        print(json.dumps({{"wakeId": "w_reference"}}))
+        sys.exit(0)
+    _, payload = prompt.split("\\n", 1)
     update = json.loads(payload)
     allowed = (Path.home() / "allow-keyed-wake").exists()
     with (Path.home() / "tightbeam-wakes").open("a") as file:
@@ -533,6 +540,9 @@ sys.exit(int(failed))
             chat = next(entry for entry in entries if entry.get("text") == "retired target Chat")
             j.check(not chat["delivery"].get("delivered"), "retirement records no Server handoff")
 
+            (home / "keyed-wake").touch()
+            remote_round_trip(j, agent, phone, main, other, other_origin, other_base, sender)
+
             peer = j.send(in_session, "--account", "local", "--reply", sender=sender,
                           session=keyed.session)
             secondary.ok("lifecycle", "--item-id", peer.item, "--action", "cleared")
@@ -662,6 +672,24 @@ sys.exit(int(failed))
     j.equal(status, 200, "the sending connection's owner joins the group")
     through, faulty = j.through_proxy(shared, server=name)
     grouped = enroll_as("grouped", through)
+    shared_port = free_port()
+    with expose(j, agent, shared_port):
+        client = j.client(name="group-satellite", env={
+            "HARKLIGHT_REMOTE": f"http://127.0.0.1:{shared_port}",
+            "HARKLIGHT_ACCOUNT": "grouped",
+        })
+        remote_group = j.send(client, "--group-id", group, "--choice", "Yes", "--choice", "No")
+        flags = ("--session", remote_group.session, "--groups", "--pending")
+        place = client.ok("read", *flags, "--prepare")
+        remote_group_item = theirs(devices["alice"], remote_group.item, "--groups")
+        devices["alice"].ok("person-reply", "--item-id", remote_group_item, "--groups",
+                            "--text", "Chat in a group through the shared Agent")
+        resumed = client.lines("read", *flags, "--resume", place["token"])
+        changes = client.lines("read", "--session", remote_group.session, "--groups", "--ack2",
+                               "--after", str(place["rev"]), "--continuation", place["continuation"])
+        j.equal(resumed[-1]["kind"], "baseline_complete", "remote reads can resume a shared baseline")
+        j.check("Chat in a group through the shared Agent" in json.dumps(resumed + changes),
+                "the shared Agent returns group Chat through the caller's feed")
     group_thread = str(uuid4())
     grouped_sender = grouped.with_env(CODEX_THREAD_ID=group_thread)
     sent = j.send(grouped_sender, "--group-id", group, "--choice", "Yes", "--choice", "No")
@@ -925,5 +953,155 @@ def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat, stop_service,
             thread.join()
 
 
+
+def free_port():
+    with closing(socket.socket()) as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        return reserved.getsockname()[1]
+
+
+@contextmanager
+def expose(j, daemon, port, *flags):
+    with Path(j.path("shared-agent.log")).open("a+") as log:
+        process = subprocess.Popen([
+            daemon.binary, "service", "expose", "--listen", f"127.0.0.1:{port}", *flags,
+        ], env=daemon.environ(), stdout=log, stderr=log)
+        try:
+            def listening():
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1):
+                        return True
+                except OSError:
+                    return False
+            wait_until(listening, "the shared Agent is reachable")
+            yield
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+def remote_round_trip(j, daemon, phone, local_connection, connection, session, gateway_base, sender):
+    first_home = Path(j.path("satellite-one"))
+    second_home = Path(j.path("satellite-two"))
+    first_home.mkdir()
+    second_home.mkdir()
+
+    def satellite(home, origin):
+        return j.client(name=home.name, env={
+            "HOME": str(home),
+            "XDG_DATA_HOME": str(home / "data"),
+            "XDG_STATE_HOME": str(home / "state"),
+            "HARKLIGHT_REMOTE": origin,
+            "HARKLIGHT_ACCOUNT": "local",
+            "HARKLIGHT_REMOTE_WAKE_PROFILE": "team",
+            "TIGHTBEAM_HARKLIGHT_SESSION": session,
+        })
+
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    first = satellite(first_home, origin)
+    second = satellite(second_home, origin)
+    reply_text = j.unique("Reply fetched directly through Harklight")
+    title = j.unique("Shared connection")
+
+    class LoseResponse(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10)) as forward:
+                forward.request("POST", self.path, payload, {"Content-Type": "application/json"})
+                response = forward.getresponse()
+                self.server.outcome = json.loads(response.read())
+            self.close_connection = True
+
+    @contextmanager
+    def dropped_response():
+        with ThreadingHTTPServer(("127.0.0.1", 0), LoseResponse) as proxy:
+            worker = Thread(target=proxy.serve_forever, daemon=True)
+            worker.start()
+            try:
+                yield proxy, f"http://127.0.0.1:{proxy.server_port}"
+            finally:
+                proxy.shutdown()
+                worker.join(timeout=5)
+
+    profile = ["--tightbeam-profile", f"team={gateway_base}"]
+    with expose(j, daemon, port, *profile), dropped_response() as (proxy, dropped_url):
+        lost = first.run("--remote", dropped_url, "send",
+                         "--session", "new", "--type", "request", "--title", title,
+                         "--sender-id", sender, "--reply", "--choice", "One", "--choice", "Two")
+        j.equal(lost.code, 7, "a lost Agent response reports an uncertain write")
+        op = lost.json["op_id"]
+        committed = json_lines(proxy.outcome["stdout"])[-1]
+        j.equal(committed["op_id"], op, "the client retains the daemon's exact write key")
+    with expose(j, daemon, port, *profile):
+        settled = second.ok("retry", "--op-id", op)
+        j.equal(settled["item_id"], committed["item_id"],
+                "another client settles the same remote send after restart")
+        sent = Sent(settled, title)
+        phone.ok("person-reply", "--item-id", sent.item, "--text", reply_text)
+
+        wakes = Path(j.home) / "tightbeam-references"
+        wait_until(lambda: wakes.exists() and wakes.stat().st_size > 0,
+                   "the Agent queues a generic Tightbeam wake")
+        records = json_lines(wakes.read_text())
+        j.equal(len(records), 1, "the remote Chat produces one generic wake")
+        wake_session, wake_key, wake_base, prompt = records[0]
+        j.equal((wake_session, wake_base), (session, gateway_base),
+                "the shared Agent uses the satellite session and configured gateway")
+        j.equal(json.loads(wake_key)[0], device_id(connection),
+                "the wake retry key is scoped to the daemon's connection")
+        j.check(sent.session in prompt and reply_text not in prompt,
+                "Tightbeam receives a conversation reference without the Chat text")
+        entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+        chat = next(entry for entry in entries if entry.get("text") == reply_text)
+        j.check(not chat["delivery"].get("delivered"), "a reference alone is not a handoff")
+        phone.ok("answer", "--item-id", sent.item, "--request-revision", "1",
+                 "--choice", "choice-1", "--comment", "Answer after the first Chat")
+        phone.ok("person-reply", "--item-id", sent.item, "--text", "Chat after the answer")
+
+    with expose(j, daemon, port, *profile):
+        with dropped_response() as (proxy, dropped_url):
+            lost_read = first.run("--remote", dropped_url, "read", "--session", sent.session, "--ack2")
+            j.check(lost_read.code != 0 and reply_text in proxy.outcome["stdout"],
+                    "a connection drop can lose a reply after the daemon finished reading")
+        expected = second.ok("journal-id")["journal_id"]
+        absent = second.run("retry", "--op-id", str(uuid4()), "--journal-id", expected)
+        j.equal(absent.json["kind"], "operation_absent",
+                "a client can prove a missing operation in the intact journal")
+        received = second.run("read", "--session", sent.session, "--ack2")
+        j.check(received.code == 0 and all(text in received.out for text in (
+                    reply_text, "Answer after the first Chat", "Chat after the answer")),
+                "repeating a lost remote read returns the answer and both pending Chat entries")
+        snapshot = second.run("read", "--session", sent.session, "--snapshot")
+        j.check(snapshot.code == 0 and "Chat after the answer" in snapshot.out,
+                "an explicit remote snapshot gives a fresh pending baseline")
+        position = json_lines(received.out)[-1]["rev"]
+        incremental_text = "Chat after the saved remote position"
+        phone.ok("person-reply", "--item-id", sent.item, "--text", incremental_text)
+        incremental = ("read", "--session", sent.session, "--after", str(position))
+        with dropped_response() as (proxy, dropped_url):
+            lost_incremental = first.run("--remote", dropped_url, *incremental)
+            j.check(lost_incremental.code != 0 and incremental_text in proxy.outcome["stdout"],
+                    "a dropped incremental read had fetched the new Chat")
+        entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+        pending = next(entry for entry in entries if entry.get("text") == incremental_text)
+        j.check(not pending["delivery"].get("delivered"),
+                "a dropped incremental read without --ack2 records no Server handoff")
+        repeated = second.run(*incremental)
+        j.check(repeated.code == 0 and incremental_text in repeated.out,
+                "an incremental read can be repeated from the caller's saved position")
+        second.ok("receipt", "--item-id", sent.item, "--entry-id", chat["entry_id"])
+        second.ok("reply", "--item-id", sent.item, "--in-reply-to", chat["entry_id"],
+                  "--body", "Response from another machine")
+        entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+        j.check(any(entry.get("text") == "Response from another machine" for entry in entries),
+                "the person sees the second client's answer in the original conversation")
+        j.check(all(not (home / "data").exists() for home in (first_home, second_home)),
+                "remote clients created no local Harklight identity")
+        local = first.without_env("HARKLIGHT_ACCOUNT", "TIGHTBEAM_HARKLIGHT_SESSION").with_env(
+            **{**local_connection.env, "HARKLIGHT_AGENT_STATE_DIR": str(first_home / "local-state")})
+        own = j.send(local, "--local", sender=sender, kind="fyi")
+        j.equal(j.item(phone, own.item)["message"]["title"], own.title,
+                "the client can use its separate enrolled connection with --local")
 
 JOURNEYS = [Journey("AG-16 Agent reply service", ["feed"], run)]

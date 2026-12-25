@@ -54,6 +54,17 @@ pub(crate) enum Action {
     ///
     /// Tightbeam delivery uses the reply route saved when the conversation started.
     Run,
+    /// Share this computer's Agent connections on a trusted private network.
+    Expose {
+        #[arg(long, default_value = "127.0.0.1:8736")]
+        listen: std::net::SocketAddr,
+        /// Configured Tightbeam base on this computer for ordinary reply wakes.
+        #[arg(long)]
+        tightbeam_base: Option<PathBuf>,
+        /// Additional Tightbeam wake profile, as NAME=BASE_DIR. Repeat for each gateway.
+        #[arg(long, value_name = "NAME=BASE_DIR")]
+        tightbeam_profile: Vec<String>,
+    },
     /// Show the reply service status.
     Status,
     /// Remove the background service.
@@ -139,7 +150,16 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
     if !eligible(cli) && (tightbeam.is_none() || !selection::names_account(cli)) {
         return None;
     }
-    let target = if let Some(conversation) = tightbeam {
+    let target = if env::var_os("HARKLIGHT_REMOTE_CALL").is_some() {
+        let session = tightbeam?;
+        let Some(base) = env::var_os("HARKLIGHT_REMOTE_WAKE_BASE") else {
+            eprintln!(
+                "No Tightbeam wake profile is configured for this send. Read the conversation through the same Agent."
+            );
+            return None;
+        };
+        tightbeam::reference_target(session, base.into())?
+    } else if let Some(conversation) = tightbeam {
         tightbeam::target(conversation, tightbeam_home())
     } else if cli.account.as_deref() == Some("claude-code") {
         claude_channel::send_target()?
@@ -284,6 +304,11 @@ pub(crate) fn command(cli: &Cli, action: &Action) -> Result<()> {
             })
         }
         Action::Run => run(&base),
+        Action::Expose {
+            listen,
+            tightbeam_base,
+            tightbeam_profile,
+        } => crate::remote::serve(*listen, tightbeam_base.as_deref(), tightbeam_profile),
         Action::Status => status(&base, cli),
         Action::Uninstall => uninstall(&base),
     }
@@ -434,7 +459,10 @@ fn deliver_and_confirm(
     let op_id = match delivery.handoff {
         Some(op_id) => op_id,
         None => {
-            if delivery.target.kind == "tightbeam-wake" {
+            if matches!(
+                delivery.target.kind.as_str(),
+                "tightbeam-wake" | "tightbeam-reference"
+            ) {
                 let (own, settling) = journal.own_wake_closure(delivery)?;
                 if own {
                     journal.finish_wake(&delivery.event, false)?;
@@ -452,7 +480,10 @@ fn deliver_and_confirm(
                 }
                 Delivery::Done => {}
             }
-            let Some(op_id) = journal.finish_wake(&delivery.event, delivery.has_receipt())? else {
+            // Enqueuing a reference only tells the caller where to fetch the
+            // reply. The remote reader confirms handoff after it takes it.
+            let receipt = delivery.target.kind != "tightbeam-reference" && delivery.has_receipt();
+            let Some(op_id) = journal.finish_wake(&delivery.event, receipt)? else {
                 return Ok(Delivery::Done);
             };
             op_id
@@ -494,7 +525,7 @@ fn deliver(
 ) -> Result<Delivery> {
     match delivery.target.kind.as_str() {
         "tightbeam" => deliver_tightbeam(connection, account, delivery).map(|()| Delivery::Done),
-        "tightbeam-wake" => tightbeam::wake(connection, account, delivery),
+        "tightbeam-wake" | "tightbeam-reference" => tightbeam::wake(connection, account, delivery),
         "codex" => {
             let target = &delivery.target;
             let mut start = if cfg!(target_os = "linux") {

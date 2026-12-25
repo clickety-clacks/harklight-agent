@@ -630,7 +630,7 @@ fn run_inner(
     }
     // An observation baseline includes the pending shared turns and provides
     // the Server's continuation token for this connection and capability.
-    if client.observe && client.shared {
+    if client.observe && client.shared && uses_journal {
         cursor = None;
     }
     if focus_only {

@@ -26,6 +26,18 @@ pub(super) fn target(conversation: String, home: Option<PathBuf>) -> WakeTarget 
     target
 }
 
+pub(super) fn reference_target(conversation: String, home: PathBuf) -> Option<WakeTarget> {
+    let mut target = target(conversation, Some(home));
+    if target.kind != "tightbeam-wake" {
+        eprintln!(
+            "Automatic Tightbeam replies are unavailable for this remote send. Read the conversation through the same Agent."
+        );
+        return None;
+    }
+    target.kind = "tightbeam-reference".into();
+    Some(target)
+}
+
 fn command(target: &WakeTarget) -> Command {
     let mut command = Command::new(&target.executable);
     if let Some(home) = &target.home {
@@ -65,14 +77,26 @@ pub(super) fn wake(
 ) -> Result<Delivery> {
     let target = &delivery.target;
     let key = serde_json::to_string(&(&connection.device_id, &delivery.event))?;
-    let update = json!({
-        "account": account,
-        "session_handle": delivery.session,
-        "sender_id": delivery.sender,
-        "send_op": delivery.send_op,
-        "event": delivery.event,
-        "update": delivery.update,
-    });
+    let prompt = if target.kind == "tightbeam-reference" {
+        format!(
+            "A Harklight update is ready. Read it from your remote Agent using account {} and session {}.",
+            harklight_agent::account::shell_word(account),
+            delivery.session
+        )
+    } else {
+        let update = json!({
+            "account": account,
+            "session_handle": delivery.session,
+            "sender_id": delivery.sender,
+            "send_op": delivery.send_op,
+            "event": delivery.event,
+            "update": delivery.update,
+        });
+        format!(
+            "Harklight update for conversation {}:\n{}",
+            delivery.session, update
+        )
+    };
     let mut child = command(target)
         .args([
             "wake",
@@ -88,12 +112,7 @@ pub(super) fn wake(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let written = writeln!(
-        child.stdin.take().expect("piped wake stdin"),
-        "Harklight update for conversation {}:\n{}",
-        delivery.session,
-        update,
-    );
+    let written = writeln!(child.stdin.take().expect("piped wake stdin"), "{prompt}",);
     let output = child.wait_with_output()?;
     if output.status.success() {
         written?;
