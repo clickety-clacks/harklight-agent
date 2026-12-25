@@ -141,6 +141,75 @@ unknown account name is refused (exit 2). Named accounts live in
 `$XDG_DATA_HOME` when set) and `~/Library/Application Support/Harklight/Agent/accounts/<name>/identity`
 on macOS.
 
+## Share an Agent on a private network
+
+One computer can hold the Harklight connection and share it with trusted
+computers on a LAN or tailnet. Start with ordinary `harklight-agent setup` on
+the connection host. Use Hosted or pass `--server` for a self-hosted Server.
+Keep the reply service installed if you want automatic Tightbeam wakes. Then
+start the sharing listener on that computer:
+
+```sh
+harklight-agent service expose --listen 100.64.0.12:8736
+```
+
+Use the connection host's private address. Without `--listen` the listener
+binds to loopback. Every machine that can reach the listener can use the host's
+connected accounts, so bind it to a trusted network. The listener runs in
+the foreground and can be supervised by the host's service manager.
+
+On a trusted client computer, point the Agent at that address:
+
+```sh
+export HARKLIGHT_REMOTE=http://100.64.0.12:8736
+harklight-agent accounts
+harklight-agent --account team send --session new --sender-id "My Agent" \
+  --type request --title "Can I go ahead?" --reply
+harklight-agent --account team read --session "$SESSION" --ack2
+harklight-agent --account team reply --item-id "$ITEM" --in-reply-to "$ENTRY" \
+  --body "Thanks, I'll follow up."
+```
+
+Use `--remote <url>` to select the endpoint per command. The names shown by
+`accounts` belong to the connection host. A client can still use its own
+Harklight login by passing `--local`. Save the session handle returned by
+`send` to continue the conversation from any client using the same endpoint
+and account. For an unknown write outcome, keep the operation ID and retry it
+on the same endpoint and account. To distinguish a missing operation from an
+unavailable journal, save its ID with `journal-id` before sending and supply
+it to `retry --journal-id`. If retry confirms `operation_absent` in that
+journal, repeat the original command with the same `--op-id`.
+
+Remote mode supports text operations including `send`, `read`, `reply`,
+`message-get`, `receipt`, `result`, `retract`, and `retry`. A remote read
+without a cursor retrieves pending Chat and answers for an ordinary
+conversation without moving the shared cursor. Repeat the read if its
+response is lost. `--snapshot` requests the same fresh pending read.
+Use `--after` for incremental reads and keep the cursor yourself. If the
+Server reports that your cursor expired, start with a fresh pending read. Shared and group reads use the usual
+`read --pending --prepare` and `read --pending --resume <token>` workflow.
+Claude Code and
+Codex can use these commands from their shells. File transfers, continuous
+listeners, and native Claude Code and Codex wakes use local connections.
+
+### Tightbeam wakes for shared connections
+
+On the connection host, add `--tightbeam-base /path/to/configured/base` to
+`service expose`. The Tightbeam CLI there must be able to reach its gateway
+using that base and support `wake-successor-v1`. For more than one gateway, add
+`--tightbeam-profile name=/path/to/configured/base` for each gateway. Clients
+choose a named profile with `--remote-wake-profile name` or
+`HARKLIGHT_REMOTE_WAKE_PROFILE`. Without a name, the listener uses its
+`--tightbeam-base` if set.
+
+Set `TIGHTBEAM_HARKLIGHT_SESSION` to the session key from
+`tightbeam identity current` when sending from Tightbeam. Save the remote URL,
+account and conversation handle. The reply service wakes the original
+Tightbeam session or its successor with the account and conversation handle.
+Use `read` on the shared Agent to retrieve the reply text, then report
+handoff with `receipt` for a Chat or answer. When the configured gateway
+cannot queue these wakes, the conversation remains available via `read`.
+
 ## Claude Code
 
 Setup installs the Harklight skill at `~/.claude/skills/harklight/SKILL.md` when

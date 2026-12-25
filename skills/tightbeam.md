@@ -1,5 +1,27 @@
 ## Tightbeam replies
 
+### Shared Agent
+
+If the operator configured a shared Agent, use its URL with `--remote <url>`
+or `HARKLIGHT_REMOTE`. Keep the same endpoint and account for every command
+on that conversation, including retries. Use the configured wake profile
+(`--remote-wake-profile <name>` or `HARKLIGHT_REMOTE_WAKE_PROFILE`) when
+the operator supplied one. Check the connection host's names with
+`harklight-agent accounts` in remote mode. Only use local setup when the
+operator wants a separate login on this computer.
+
+Send with `TIGHTBEAM_HARKLIGHT_SESSION` from `tightbeam identity current`
+as below. A shared Agent wake gives the account and session handle. Retrieve
+the update with `harklight-agent --account "$ACCOUNT" read --session "$SESSION" --ack2`
+using the same remote endpoint, then send the exact handoff receipt for a
+Chat or answer. The wake itself carries no reply text. For ordinary
+conversations the read can be repeated if its response is lost. For shared
+or group conversations, use the pending baseline and continuation from the
+same remote Agent. If a wake is unavailable, the same read workflow works. Continue from a different trusted computer
+using the same endpoint, account and handle.
+
+### Account and session selection
+
 Use this procedure for conversations migrated to the Agent CLI. Keep legacy
 conversations on their existing command and receipt path until they are
 transferred or complete. Tightbeam keeps its own authorization, custody and
@@ -15,8 +37,8 @@ account to use, ask which one.
 
 Set `ACCOUNT` to that entry's `account` value and pass it with `--account` on
 every command for this conversation. Read the account name as given. The list
-guides account selection, and the account still needs a Harklight connection
-on this computer.
+guides account selection. The connection must exist on the local Agent or on
+the shared Agent selected by the operator.
 
 The `default: true` flag selects that entry's account name. When a Tightbeam
 session inherits a gateway Harklight identity, the literal `--account default`
@@ -62,7 +84,7 @@ original operation ID to settle an uncertain send.
 Use `--thread <UUID>` on sends about the same piece of work. Reuse that UUID
 and sender ID for that work. Use a new UUID for separate work.
 
-New conversations use an ordinary Tightbeam wake when the CLI and gateway
+New conversations sent through a local Agent use an ordinary Tightbeam wake when the CLI and gateway
 support keyed wakes. The wake contains the Harklight account, session handle,
 item and typed update. If the asking session has retired, Tightbeam delivers
 to its live successor. The successor needs the same Harklight connection on

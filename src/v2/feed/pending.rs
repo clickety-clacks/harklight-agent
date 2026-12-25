@@ -48,6 +48,17 @@ impl PendingError {
     }
 }
 
+/// Fetch a pending baseline without committing the caller's feed position.
+pub fn read_all(
+    client: &AgentClient,
+    session: Option<Uuid>,
+    output: impl FnMut(&Value) -> io::Result<()>,
+) -> Result<(), PendingError> {
+    let prepared = page(client, session, None)?;
+    let token = next_delivery_page(&prepared)?.ok_or(FeedError::InvalidSnapshot)?;
+    run(client, session, Some(token), output)
+}
+
 pub fn run(
     client: &AgentClient,
     session: Option<Uuid>,

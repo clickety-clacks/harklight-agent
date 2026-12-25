@@ -60,7 +60,7 @@ pub(super) fn bind_send(
     tx.execute(
         "INSERT INTO wake_routes (session, target) VALUES (?1, ?2)
          ON CONFLICT(session) DO UPDATE SET target = excluded.target
-         WHERE json_extract(wake_routes.target, '$.kind') NOT IN ('tightbeam', 'tightbeam-wake')
+         WHERE json_extract(wake_routes.target, '$.kind') NOT IN ('tightbeam', 'tightbeam-wake', 'tightbeam-reference')
             OR (json_extract(wake_routes.target, '$.kind') = 'tightbeam'
                 AND json_extract(excluded.target, '$.kind') = 'tightbeam')",
         params![session, serde_json::to_string(target)?],
@@ -206,13 +206,13 @@ impl JournalStore {
                  WHERE EXISTS (
                         SELECT 1 FROM wake_items i JOIN wake_routes r ON r.session = i.session
                         WHERE i.item = ?2
-                          AND (NOT ?4 OR json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake'))
+                          AND (NOT ?4 OR json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake', 'tightbeam-reference'))
                     )
                     OR EXISTS (
                         SELECT 1 FROM operations
                         WHERE state IN ('prepared', 'unknown')
                           AND json_type(payload, '$.prepared_send.wake_target') = 'object'
-                          AND (NOT ?4 OR json_extract(payload, '$.prepared_send.wake_target.kind') IN ('tightbeam', 'tightbeam-wake'))
+                          AND (NOT ?4 OR json_extract(payload, '$.prepared_send.wake_target.kind') IN ('tightbeam', 'tightbeam-wake', 'tightbeam-reference'))
                     )",
                 params![event, item, serde_json::to_string(update)?, tightbeam_only],
             )?;
@@ -236,7 +236,7 @@ impl JournalStore {
                  WHERE (u.delivered = 0 OR h.op_id IS NOT NULL)
                    AND (json_extract(r.target, '$.kind') != 'claude-channel'
                         OR NOT EXISTS (SELECT 1 FROM wake_channel_offers WHERE event = u.event))
-                   AND (json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake')
+                   AND (json_extract(r.target, '$.kind') IN ('tightbeam', 'tightbeam-wake', 'tightbeam-reference')
                         OR (u.event NOT LIKE 'terminal:%' AND u.event NOT LIKE 'acknowledged:%'))
                  ORDER BY u.rowid",
             )?;
@@ -257,7 +257,7 @@ impl JournalStore {
                 let (event, session, target, update, handoff, group, send_op, sender, activity) = row?;
                 let target: WakeTarget = serde_json::from_str(&target)?;
                 let mut update: Value = serde_json::from_str(&update)?;
-                if target.kind != "tightbeam" && update["kind"] == "entry" {
+                if !matches!(target.kind.as_str(), "tightbeam" | "tightbeam-reference") && update["kind"] == "entry" {
                     update["data"] = crate::v2::with_chat_notice(update["data"].take());
                 }
                 Ok(WakeDelivery {

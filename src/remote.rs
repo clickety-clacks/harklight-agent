@@ -1,0 +1,372 @@
+use std::{
+    collections::BTreeMap,
+    env, io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+};
+
+use clap::{Arg, ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::Cli;
+
+const PATH: &str = "/v1/operation";
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    operation: String,
+    account: Option<String>,
+    session: Option<String>,
+    wake_profile: Option<String>,
+    intent: Option<String>,
+    options: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Output {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+/// The remote surface exposes text operations, not arbitrary CLI commands or
+/// arguments that refer to files on the connection host.
+fn allowed(operation: &str, name: &str) -> bool {
+    match operation {
+        "send" => matches!(
+            name,
+            "session"
+                | "sender-id"
+                | "display-name"
+                | "type"
+                | "title"
+                | "body"
+                | "choice"
+                | "reply"
+                | "thread"
+                | "memento"
+                | "ask"
+                | "stake"
+                | "by-when"
+                | "op-id"
+                | "supersedes"
+                | "supersedes-local"
+                | "importance"
+                | "kind"
+                | "clear-alarm"
+                | "default"
+                | "default-at"
+                | "choice-style"
+                | "progress"
+                | "progress-stage"
+                | "progress-note"
+                | "progress-plan-json"
+                | "next-update-due"
+                | "blocked"
+                | "person-id"
+                | "group-id"
+                | "group-name"
+                | "organization"
+                | "decider-id"
+        ),
+        "read" => matches!(
+            name,
+            "session"
+                | "all-sessions"
+                | "after"
+                | "snapshot"
+                | "pending"
+                | "prepare"
+                | "resume"
+                | "shared"
+                | "groups"
+                | "continuation"
+                | "ack2"
+                | "owner"
+                | "filter-owner"
+        ),
+        "reply" => matches!(
+            name,
+            "item-id" | "in-reply-to" | "body" | "op-id" | "shared" | "groups" | "notify-person-id"
+        ),
+        "message-get" => matches!(
+            name,
+            "item-id" | "message-id" | "sender-id" | "revision" | "shared" | "groups"
+        ),
+        "retract" => matches!(
+            name,
+            "item-id" | "message-id" | "in-reply-to" | "op-id" | "shared" | "groups"
+        ),
+        "receipt" => matches!(
+            name,
+            "item-id"
+                | "entry-id"
+                | "answer-id"
+                | "op-id"
+                | "agent"
+                | "rerouted"
+                | "not-handed"
+                | "shared"
+                | "groups"
+        ),
+        "result" => matches!(name, "item-id" | "status" | "op-id"),
+        "retry" => matches!(name, "op-id" | "journal-id"),
+        _ => false,
+    }
+}
+
+fn supported(operation: &str) -> bool {
+    matches!(
+        operation,
+        "send"
+            | "read"
+            | "reply"
+            | "message-get"
+            | "retract"
+            | "receipt"
+            | "result"
+            | "retry"
+            | "journal-id"
+            | "accounts"
+    )
+}
+
+fn mutate(operation: &str) -> bool {
+    matches!(
+        operation,
+        "send" | "reply" | "retract" | "receipt" | "result"
+    )
+}
+
+fn option_value(arg: &Arg, matches: &ArgMatches) -> Result<Vec<String>, String> {
+    if matches!(arg.get_action(), ArgAction::SetTrue) {
+        return Ok(Vec::new());
+    }
+    matches
+        .get_raw(arg.get_id().as_str())
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            value
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{} must be UTF-8 in remote mode", arg.get_id()))
+        })
+        .collect()
+}
+
+fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
+    for (id, flag) in [
+        ("identity_dir", "--identity-dir"),
+        ("state_dir", "--state-dir"),
+        ("ca_file", "--ca-file"),
+        ("device_port", "--device-port"),
+    ] {
+        if matches.value_source(id) == Some(ValueSource::CommandLine) {
+            return Err(format!(
+                "{flag} applies to a local Agent connection. Use --local."
+            ));
+        }
+    }
+    let (operation, args) = matches.subcommand().ok_or("Missing Agent command")?;
+    if !supported(operation) {
+        return Err(format!(
+            "'{operation}' is unavailable through a shared Agent"
+        ));
+    }
+    let schema = Cli::command();
+    let schema = schema.find_subcommand(operation).expect("parsed command");
+    let mut options = BTreeMap::new();
+    for arg in schema.get_arguments() {
+        if arg.is_global_set()
+            || args.value_source(arg.get_id().as_str()) != Some(ValueSource::CommandLine)
+        {
+            continue;
+        }
+        let name = arg.get_long().ok_or("Unsupported positional argument")?;
+        if !allowed(operation, name) {
+            return Err(format!("--{name} is unavailable through a shared Agent"));
+        }
+        options.insert(name.to_owned(), option_value(arg, args)?);
+    }
+    if mutate(operation) && !options.contains_key("op-id") {
+        options.insert("op-id".into(), vec![Uuid::new_v4().to_string()]);
+    }
+    Ok(Request {
+        operation: operation.into(),
+        account: cli.account.clone(),
+        session: env::var("TIGHTBEAM_HARKLIGHT_SESSION")
+            .ok()
+            .filter(|session| !session.is_empty()),
+        wake_profile: cli.remote_wake_profile.clone(),
+        intent: cli.intent.clone(),
+        options,
+    })
+}
+
+pub(crate) fn run_client(origin: &str, cli: &Cli, matches: &ArgMatches) -> i32 {
+    let request = match request(cli, matches) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("{error}");
+            return 2;
+        }
+    };
+    let result = (|| -> Result<Output, reqwest::Error> {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
+            .post(format!("{}{PATH}", origin.trim_end_matches('/')))
+            .json(&request)
+            .send()?
+            .error_for_status()?
+            .json()
+    })();
+    match result {
+        Ok(output) => {
+            print!("{}", output.stdout);
+            eprint!("{}", output.stderr);
+            output.code
+        }
+        Err(error) => {
+            eprintln!("Could not get a response from the shared Agent at {origin}: {error}");
+            if let Some(key) = request
+                .options
+                .get("op-id")
+                .and_then(|values| values.first())
+            {
+                println!("{}", json!({"kind":"outcome_unknown","op_id":key}));
+                eprintln!("Keep this operation ID. Retry it on the same shared Agent.");
+                7
+            } else {
+                1
+            }
+        }
+    }
+}
+
+struct WakeProfiles {
+    default: Option<PathBuf>,
+    named: BTreeMap<String, PathBuf>,
+}
+
+impl WakeProfiles {
+    fn base(&self, name: Option<&str>) -> Option<&Path> {
+        match name {
+            Some(name) => self.named.get(name).map(PathBuf::as_path),
+            None => self.default.as_deref(),
+        }
+    }
+}
+
+pub(crate) fn serve(
+    listen: SocketAddr,
+    tightbeam_base: Option<&Path>,
+    tightbeam_profiles: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let cwd = env::current_dir()?;
+    let mut profiles = WakeProfiles {
+        default: tightbeam_base.map(|base| cwd.join(base)),
+        named: BTreeMap::new(),
+    };
+    for profile in tightbeam_profiles {
+        let (name, base) = profile
+            .split_once('=')
+            .filter(|(name, base)| !name.is_empty() && !base.is_empty())
+            .ok_or("Use --tightbeam-profile NAME=BASE_DIR")?;
+        profiles.named.insert(name.into(), cwd.join(base));
+    }
+    let profiles = Arc::new(profiles);
+    let executable = env::current_exe()?;
+    let server = tiny_http::Server::http(listen).map_err(io::Error::other)?;
+    eprintln!(
+        "Shared Harklight Agent listening on {}",
+        server.server_addr()
+    );
+    let executable = Arc::new(executable);
+    for mut request in server.incoming_requests() {
+        let executable = Arc::clone(&executable);
+        let profiles = Arc::clone(&profiles);
+        std::thread::spawn(move || {
+            let output = if request.method() == &tiny_http::Method::Post && request.url() == PATH {
+                match serde_json::from_reader(request.as_reader()) {
+                    Ok(input) => run(&executable, &profiles, input),
+                    Err(error) => refusal(format!("Invalid shared Agent request: {error}")),
+                }
+            } else {
+                let _ = request.respond(tiny_http::Response::empty(404));
+                return;
+            };
+            if let Ok(body) = serde_json::to_vec(&output) {
+                let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
+                    .expect("static content type");
+                let _ = request.respond(tiny_http::Response::from_data(body).with_header(header));
+            }
+        });
+    }
+    Ok(())
+}
+
+fn refusal(message: String) -> Output {
+    Output {
+        code: 2,
+        stdout: String::new(),
+        stderr: format!("{message}\n"),
+    }
+}
+
+fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
+    if !supported(&request.operation) {
+        return refusal("This command is unavailable through a shared Agent".into());
+    }
+    let mut command = Command::new(executable);
+    command
+        .arg("--local")
+        .env_remove("HARKLIGHT_REMOTE")
+        .env_remove("TIGHTBEAM_HARKLIGHT_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("PI_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("HARKLIGHT_REMOTE_WAKE_BASE")
+        .env("HARKLIGHT_REMOTE_CALL", "1");
+    if let Some(session) = request.session {
+        command.env("TIGHTBEAM_HARKLIGHT_SESSION", session);
+        if let Some(base) = profiles.base(request.wake_profile.as_deref()) {
+            command.env("HARKLIGHT_REMOTE_WAKE_BASE", base);
+        }
+    }
+    if let Some(intent) = request.intent {
+        command.arg(format!("--intent={intent}"));
+    }
+    if let Some(account) = request.account {
+        command.arg(format!("--account={account}"));
+    }
+    command.arg(&request.operation);
+    for (name, values) in request.options {
+        if !allowed(&request.operation, &name) {
+            return refusal(format!("--{name} is unavailable through a shared Agent"));
+        }
+        if values.is_empty() {
+            command.arg(format!("--{name}"));
+        } else {
+            for value in values {
+                command.arg(format!("--{name}={value}"));
+            }
+        }
+    }
+    match command.stdin(Stdio::null()).output() {
+        Ok(output) => Output {
+            code: output.status.code().unwrap_or(1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        Err(error) => refusal(format!(
+            "Could not start the shared Agent operation: {error}"
+        )),
+    }
+}

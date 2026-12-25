@@ -17,6 +17,7 @@ use harklight_agent::{
 };
 
 mod hosted_setup;
+mod remote;
 mod selection;
 mod service;
 mod setup;
@@ -29,6 +30,15 @@ mod skill;
     about = "Send and receive messages through Harklight, an attention-based UI"
 )]
 struct Cli {
+    /// Use a shared Agent at this URL on a trusted private network.
+    #[arg(long, global = true, env = "HARKLIGHT_REMOTE")]
+    remote: Option<String>,
+    /// Select a Tightbeam wake profile configured on the shared Agent.
+    #[arg(long, global = true, env = "HARKLIGHT_REMOTE_WAKE_PROFILE")]
+    remote_wake_profile: Option<String>,
+    /// Use this computer's Harklight connection even when HARKLIGHT_REMOTE is set.
+    #[arg(long, global = true)]
+    local: bool,
     /// Why you are making this call. If an agent you connect sends Harklight feedback, or says why it is making a request (its 'intent'), Harklight records that text anonymously, with the action and the time. It is kept separate from your messages and is not linked to your account. Only Harklight administrators can read it, and the Harklight team reads it to improve Harklight. If you run your own server, it stays on that server.
     #[arg(long, global = true, allow_hyphen_values = true)]
     intent: Option<String>,
@@ -1079,6 +1089,11 @@ impl From<ResultStatus> for &'static str {
 fn main() {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    if !cli.local
+        && let Some(origin) = &cli.remote
+    {
+        std::process::exit(remote::run_client(origin, &cli, &matches));
+    }
     let mut command_names = Vec::new();
     let mut current = &matches;
     while let Some((name, submatches)) = current.subcommand() {
@@ -1230,7 +1245,9 @@ fn main() {
             unreachable!("setup and service run before other commands")
         }
         Command::Accounts => run_accounts(&cli),
-        Command::Read(args) if args.pending => run_pending_read(&cli, args),
+        Command::Read(args) if args.pending || remote_pending_read(args) => {
+            run_pending_read(&cli, args)
+        }
         Command::Read(args) => run_device_feed(&cli, Some(&args.feed), feed::Mode::Read),
         Command::Listen(args) => run_device_feed(
             &cli,
@@ -1443,14 +1460,29 @@ fn require_feed_scope(args: &FeedArgs) {
     }
 }
 
+fn remote_pending_read(args: &ReadArgs) -> bool {
+    !args.pending
+        && args.feed.after.is_none()
+        && !args.feed.shared
+        && !args.feed.groups
+        && std::env::var_os("HARKLIGHT_REMOTE_CALL").is_some()
+}
+
 fn run_pending_read(cli: &Cli, args: &ReadArgs) {
     use std::io::{self, Write};
 
     require_feed_scope(&args.feed);
     let session = args.feed.session;
+    let remote_pending = remote_pending_read(args);
     let client = AgentClient::new(device_identity(cli))
         .unwrap_or_else(|error| fail(error.to_string(), 1))
         .with_ack2(args.feed.ack2);
+    // A page served to the daemon has not yet been handed to its caller.
+    let client = if std::env::var_os("HARKLIGHT_REMOTE_CALL").is_some() {
+        client.with_observation()
+    } else {
+        client
+    };
     let client = if args.feed.shared || args.feed.groups {
         shared_client(client, "read", args.feed.groups)
     } else {
@@ -1461,10 +1493,15 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
         None => client,
     };
     let mut stdout = io::stdout().lock();
-    let result = feed::pending::run(&client, session, args.resume.as_deref(), |value| {
+    let mut output = |value: &Value| {
         writeln!(stdout, "{value}")?;
         stdout.flush()
-    });
+    };
+    let result = if remote_pending {
+        feed::pending::read_all(&client, session, &mut output)
+    } else {
+        feed::pending::run(&client, session, args.resume.as_deref(), &mut output)
+    };
     if let Err(error) = result {
         if let Some(value) = error.machine_result() {
             writeln!(stdout, "{value}")
@@ -1503,6 +1540,12 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
             matches!(mode, feed::Mode::Focus)
                 || matches!(&cli.command, Command::Listen(listen) if listen.focus),
         );
+    let remote = std::env::var_os("HARKLIGHT_REMOTE_CALL").is_some();
+    let client = if remote {
+        client.with_observation()
+    } else {
+        client
+    };
     let shared = args.is_some_and(|args| args.shared || args.groups);
     let client = if shared {
         let args = args.expect("shared feed has arguments");
@@ -1530,6 +1573,7 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
         }) => {
             if shared
                 || declared
+                || remote
                 || matches!(&cli.command, Command::Listen(args) if args.on_expired.is_some())
             {
                 feed::Start::AfterUntilExpired(*rev)
