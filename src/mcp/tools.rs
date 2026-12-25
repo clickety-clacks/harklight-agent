@@ -1014,7 +1014,15 @@ fn send(call: &mut Call<'_, '_>) -> Result<Value> {
     argv.opt("--blocked", blocked)
         .opt("--progress-plan-json", progress_plan)
         .field(a, "next_update_due", "--next-update-due");
-    call.write(&argv)
+    let requested = json!({"thread": a.str("thread")});
+    let mut result = call.write(&argv)?;
+    if let Some(thread) = crate::v2::writes::assigned_thread(&requested, &result).map(str::to_owned)
+    {
+        result["thread"] = thread.clone().into();
+        result["thread_reminder"] =
+            format!("auto-assigned; pass thread {thread} on follow-ups about this topic").into();
+    }
+    Ok(result)
 }
 
 fn revise(call: &mut Call<'_, '_>) -> Result<Value> {

@@ -1,4 +1,6 @@
 """AG-08c shows the thread that contains a message from the CLI and local MCP."""
+import uuid
+
 from . import Journey
 from .ag10_mcp import Session
 
@@ -14,7 +16,10 @@ def run(j):
                 f"the CLI rejects --thread with {args[0]} before connecting")
 
     agent, phone = j.agent(), j.device()
-    sent = j.send(agent, "--reply", sender=j.sender())
+    sender = j.sender()
+    # A thread the agent names: the Server shows a thread it assigned only
+    # once a second message joins it (checked at the end).
+    sent = j.send(agent, "--reply", "--thread", str(uuid.uuid4()), sender=sender)
     status, me = j.device_request(phone, "GET", "/v2/me")
     j.equal(status, 200, "the device can read the Server's API versions")
     if me.get("api", {}).get("newest", "") < THREAD_SHOW_VERSION:
@@ -52,6 +57,13 @@ def run(j):
     mcp.ok("show", item_id=sent.item, thread=True, device_id=device["device_id"])
     status, report = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, new)
     j.equal((report.get("show") or {}).get("target"), "thread", "the MCP show targets the thread")
+
+    lone = j.send(agent, "--reply", sender=sender)
+    if lone.message.get("thread"):
+        agent.ok("show", "--item-id", lone.item, "--thread", "--device-id", device["device_id"])
+        status, report = j.device_request(phone, "PUT", "/v2/devices/me/focus", focus, new)
+        j.equal(((report.get("show") or {}).get("target"), (report.get("show") or {}).get("item_id")),
+                ("message", lone.item), "a thread show for a message alone in its assigned thread shows the message")
 
 
 JOURNEYS = [Journey("AG-08c Focus thread shows", ["focus-priority", "mcp"], run)]

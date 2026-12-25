@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- When a send carries no thread and the Server assigns one, `send` output and
+  the MCP `send` result show it as `thread`, with a `thread_reminder` such as
+  `auto-assigned; pass --thread <id> on follow-ups about this topic` (MCP says
+  `pass thread <id>`). A send that passes a thread is unchanged. Requires a
+  Server that assigns threads; with an earlier Server the output is as before.
 - The README and the shipped skill now say what Claude Code needs for the
   `harklight.activity` MCP event: it is a public beta in Claude Code, needing
   `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1`, Code Mode off, and a claude.ai sign-in
