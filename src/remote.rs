@@ -42,6 +42,7 @@ fn allowed(operation: &str, name: &str) -> bool {
         "revise" => matches!(
             name,
             "item-id"
+                | "in-reply-to"
                 | "base-revision"
                 | "display-name"
                 | "importance"
@@ -365,7 +366,6 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
     }
     let mut command = Command::new(executable);
     command
-        .arg("--local")
         .env_remove("HARKLIGHT_REMOTE")
         .env_remove("TIGHTBEAM_HARKLIGHT_SESSION")
         .env_remove("CODEX_THREAD_ID")
@@ -388,7 +388,7 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
     command.arg(&request.operation);
     for (name, values) in request.options {
         if request.operation == "team" && name == "name" {
-            command.args(values);
+            command.arg("--").args(values);
             continue;
         }
         if !allowed(&request.operation, &name) {
