@@ -314,6 +314,13 @@ impl JournalStore {
         })
     }
 
+    pub fn withdraw_channel_offer(&self, event: &str) -> Result<(), JournalError> {
+        self.with_transaction(|tx| {
+            tx.execute("DELETE FROM wake_channel_offers WHERE event = ?1", [event])?;
+            Ok(())
+        })
+    }
+
     pub fn clear_wakes(&self) -> Result<(), JournalError> {
         self.with_transaction(|tx| {
             tx.execute_batch(

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- With version 0.2.2 or later of the Harklight plugin for Claude Code, a reply
+  stays pending until the plugin confirms that it has started a turn in the
+  conversation that asked. A reply that was still waiting when Claude Code
+  closed, or that Claude Code refused, is offered again when the conversation
+  is next open, and still starts one turn. Earlier versions of the plugin are
+  offered each reply once, as before, except that an offer that could not be
+  written is now made again.
 - When a send carries no thread and the Server assigns one, `send` output and
   the MCP `send` result show it as `thread`, with a `thread_reminder` such as
   `auto-assigned; pass --thread <id> on follow-ups about this topic` (MCP says
