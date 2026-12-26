@@ -57,6 +57,9 @@ fn load(cli: &Cli, name: &str) -> Map {
 pub(crate) fn read_map(cli: &Cli, name: Option<&str>) -> Option<Map> {
     name.map(|n| load(cli, n))
 }
+pub(crate) fn aliases(cli: &Cli, name: Option<&str>) -> Option<Map> {
+    name.and_then(|name| load_identity(&device_identity(cli), name).ok())
+}
 pub(crate) struct Audience {
     pub people: Vec<String>,
     pub group: Option<String>,
@@ -93,11 +96,15 @@ pub(crate) fn resolve(cli: &Cli, name: Option<&str>, keys: &[String]) -> Option<
 pub(crate) fn attribute(value: &Value, map: Option<&Map>) -> Value {
     let mut value = value.clone();
     if let Some(map) = map {
-        let data = &mut value["data"];
-        let speaker = if data["speaker"].is_object() {
-            &data["speaker"]
-        } else {
-            &data["terminal"]["speaker"]
+        let Some(data) = value.get_mut("data").and_then(Value::as_object_mut) else {
+            return value;
+        };
+        let speaker = data
+            .get("speaker")
+            .filter(|s| s.is_object())
+            .or_else(|| data.get("terminal").and_then(|t| t.get("speaker")));
+        let Some(speaker) = speaker else {
+            return value;
         };
         if speaker["kind"] != "person" {
             return value;
@@ -106,7 +113,7 @@ pub(crate) fn attribute(value: &Value, map: Option<&Map>) -> Value {
             let mut keys = map.users.iter().filter(|(_, person)| person.as_str() == id);
             if let Some((key, _)) = keys.next() {
                 if keys.next().is_none() {
-                    data["caller_user"] = key.clone().into();
+                    data.insert("caller_user".into(), key.clone().into());
                 }
             }
         }

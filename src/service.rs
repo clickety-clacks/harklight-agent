@@ -483,15 +483,14 @@ fn deliver_and_confirm(
         .filter(|_| delivery.target.kind != "tightbeam-reference")
     {
         attributed = delivery.clone();
-        let identity = EnrolledIdentity::load_with_device_port(
+        let map = EnrolledIdentity::load_with_device_port(
             &connection.identity_dir,
             &connection.ca_file,
             connection.device_port,
-        )?;
-        attributed.update = crate::teams::attribute(
-            &delivery.update,
-            Some(&crate::teams::load_identity(&identity, team)?),
-        );
+        )
+        .ok()
+        .and_then(|identity| crate::teams::load_identity(&identity, team).ok());
+        attributed.update = crate::teams::attribute(&delivery.update, map.as_ref());
         &attributed
     } else {
         delivery

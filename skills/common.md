@@ -107,7 +107,8 @@ harklight-agent --account work send --team studio --to user:jo --to user:lee --s
 
 Missing keys are returned without sending. Choose named people or one group.
 Organization is optional for named people: the Server chooses the sole common
-organization or returns `organization_required` with choices. A group selects
+organization or returns `organization_required` with choices. Explicit `--organization`
+overrides the map for named people when selecting from those choices. A group selects
 its organization; organization alone is never an audience. Raw `--person-id`,
 `--group-id`, `--group-name` and `--organization` remain available. Keep distinct
 `--sender-id` values for distinct callers; `--display-name` supplies a friendly

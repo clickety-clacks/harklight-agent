@@ -231,7 +231,9 @@ impl JournalStore {
                 "SELECT u.event, i.session, r.target, u.payload, h.op_id,
                         COALESCE(json_extract(o.payload, '$.prepared_send.request.recipients.kind') = 'group', 0),
                         i.op_id, json_extract(o.payload, '$.request.sender'),
-                        COALESCE(a.generation, 0)
+                        COALESCE(a.generation, 0),
+                        json_extract(o.payload, '$.prepared_send.wake_target.team'),
+                        json_extract(o.payload, '$.prepared_send.wake_target.scope')
                  FROM wake_updates u
                  JOIN wake_items i ON i.item = u.item
                  JOIN wake_routes r ON r.session = i.session
@@ -256,11 +258,16 @@ impl JournalStore {
                     row.get::<_, String>(6)?,
                     row.get::<_, Option<String>>(7)?,
                     row.get::<_, i64>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
                 ))
             })?;
             rows.map(|row| {
-                let (event, session, target, update, handoff, group, send_op, sender, activity) = row?;
-                let target: WakeTarget = serde_json::from_str(&target)?;
+                let (event, session, target, update, handoff, group, send_op, sender, activity, team, scope) = row?;
+                let mut target: WakeTarget = serde_json::from_str(&target)?;
+                // Destination stays session-owned; audience metadata belongs to the item’s send.
+                target.team = team;
+                target.scope = scope;
                 let mut update: Value = serde_json::from_str(&update)?;
                 if !matches!(target.kind.as_str(), "tightbeam" | "tightbeam-reference") && update["kind"] == "entry" {
                     update["data"] = crate::v2::with_chat_notice(update["data"].take());

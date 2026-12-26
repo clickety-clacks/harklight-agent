@@ -147,7 +147,7 @@ enum Command {
     #[command(
         after_help = "For picture choices, provide an attention-client.ui/1 document and attach its images with --file:\n  harklight-agent send --session new --sender-id \"Claude Code\" --type request --title \"Choose the cover\" --answer-ui cover.json --file cover-a.jpg --file cover-b.jpg\n\nOnly after a definite refusal (exit 2), correct the named input and submit a new send. A prepared operation stays unchanged; use a new operation for the correction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>` using the same key and unchanged inputs; do not submit a changed send."
     )]
-    #[command(group(ArgGroup::new("recipients").args(["people", "group_id", "group_name"])))]
+    #[command(group(ArgGroup::new("recipients").args(["people", "group_id", "group_name", "to"])))]
     Send {
         /// Resolve caller keys from this connection’s named address book.
         #[arg(long)]
@@ -1510,7 +1510,7 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
         None => client,
     };
     let mut stdout = io::stdout().lock();
-    let aliases = teams::read_map(cli, args.team.as_deref());
+    let aliases = teams::aliases(cli, args.team.as_deref());
     let mut output = |value: &Value| {
         let value = teams::attribute(value, aliases.as_ref());
         writeln!(stdout, "{value}")?;
@@ -1610,7 +1610,7 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
     };
     let mut stdout = io::stdout().lock();
     let aliases = if let Command::Read(args) = &cli.command {
-        teams::read_map(cli, args.team.as_deref())
+        teams::aliases(cli, args.team.as_deref())
     } else {
         None
     };
@@ -2057,7 +2057,9 @@ fn run_device_write(cli: &Cli) {
             let audience = teams::resolve(cli, team.as_deref(), to);
             let people = audience.as_ref().map_or(people, |a| &a.people);
             let group_id = audience.as_ref().map_or(group_id, |a| &a.group);
-            let organization = audience.as_ref().map_or(organization, |a| &a.organization);
+            let organization = organization
+                .as_ref()
+                .or_else(|| audience.as_ref().and_then(|a| a.organization.as_ref()));
             let progress = progress
                 .zip(progress_stage.as_ref())
                 .map(|(percent, stage)| ProgressReport {
@@ -2111,7 +2113,7 @@ fn run_device_write(cli: &Cli) {
                     } else {
                         (!people.is_empty()).then_some(sends::Recipients::People {
                             people,
-                            organization: organization.as_deref(),
+                            organization: organization.map(String::as_str),
                         })
                     }
                     .map(|recipients| sends::SharedSend {
