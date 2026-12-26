@@ -18,10 +18,7 @@ impl AgentClient {
     /// `GET /v2/inbox`: one page of the person's items in rank order.
     pub fn inbox(&self, limit: Option<u64>, page: Option<&str>) -> Result<Value, V2Error> {
         let limit = limit.map(|limit| limit.to_string());
-        let query: Vec<_> = [("limit", limit.as_deref()), ("page", page)]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
+        let query = super::reads::query_pairs(&[("limit", limit.as_deref()), ("page", page)]);
         self.read(&["inbox"], &query)
     }
 
@@ -36,12 +33,7 @@ impl AgentClient {
         let Some((before, limit)) = entries else {
             return Ok(item);
         };
-        let limit = limit.map(|limit| limit.to_string());
-        let query: Vec<_> = [("before", before), ("limit", limit.as_deref())]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
-        let entries = self.read(&["items", item_id, "entries"], &query)?;
+        let (entries, _) = self.read_entries(&["items", item_id, "entries"], before, limit)?;
         Ok(json!({"item":item,"entries":entries}))
     }
 }

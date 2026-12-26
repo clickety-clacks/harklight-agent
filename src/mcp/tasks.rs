@@ -227,12 +227,7 @@ pub fn work<R: Runner>(server: &Server<R>, tasks: &Tasks, id: &str, stop: &Atomi
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        if result["isError"] == true {
-            let body = &result["structuredContent"];
-            let message = body["message"]
-                .as_str()
-                .or_else(|| body["error"].as_str())
-                .map_or_else(|| body.to_string(), str::to_owned);
+        if let Some(message) = super::listen_error(&result) {
             tasks.finish(id, Outcome::Failed(message));
             break;
         }

@@ -536,9 +536,9 @@ pub fn retry(
     let lock = journal.lock_operation(op_id).map_err(on_error)?;
     let journal_id = journal.journal_id().map_err(on_error)?;
     if expected_journal_id.is_some_and(|id| id != journal_id) {
-        return Err(operation_unresolved(
+        return Err(unavailable_retry(
             op_id,
-            &journal_id,
+            Some(&journal_id),
             "journal identity changed",
         ));
     }
@@ -552,9 +552,9 @@ pub fn retry(
                 detail: "no such operation in the expected journal".into(),
             });
         }
-        return Err(operation_unresolved(
+        return Err(unavailable_retry(
             op_id,
-            &journal_id,
+            Some(&journal_id),
             "operation cannot be located",
         ));
     };
@@ -569,17 +569,11 @@ pub fn unavailable_retry(op_id: Uuid, journal_id: Option<&str>, detail: &str) ->
     }
 }
 
-fn operation_unresolved(op_id: Uuid, journal_id: &str, detail: &str) -> WriteFailure {
-    unavailable_retry(op_id, Some(journal_id), detail)
-}
-
 pub fn abandon(journal: &mut JournalStore, op_id: Uuid) -> Result<Value, WriteFailure> {
     let _lock = journal.lock_operation(op_id)?;
     let operation = journal.abandon_operation(op_id).map_err(|error| {
         if matches!(error, JournalError::NotUnresolved { .. }) {
-            let mut failure = WriteFailure::local(error.to_string());
-            failure.exit_code = 2;
-            failure
+            WriteFailure::local_refusal(error.to_string())
         } else {
             WriteFailure::from(error)
         }
@@ -591,15 +585,6 @@ pub fn abandon(journal: &mut JournalStore, op_id: Uuid) -> Result<Value, WriteFa
 }
 
 pub(super) fn deliver(
-    client: &AgentClient,
-    journal: &mut JournalStore,
-    lock: &OperationLock,
-    operation: OperationRecord,
-) -> Result<Value, WriteFailure> {
-    deliver_operation(client, journal, lock, operation)
-}
-
-fn deliver_operation(
     client: &AgentClient,
     journal: &mut JournalStore,
     lock: &OperationLock,
@@ -630,15 +615,12 @@ fn deliver_operation(
             return Ok(committed(&operation, response));
         }
         OperationState::Rejected => {
-            return Err(operation.response.map_or_else(
+            let refusal = operation
+                .response
+                .filter(|output| output["kind"] == "refused");
+            return Err(refusal.map_or_else(
                 || WriteFailure::local("operation was refused or abandoned"),
-                |output| {
-                    if output["kind"] == "refused" {
-                        WriteFailure::from_saved_refusal(output)
-                    } else {
-                        WriteFailure::local("operation was refused or abandoned")
-                    }
-                },
+                WriteFailure::from_saved_refusal,
             ));
         }
         OperationState::Prepared | OperationState::Unknown => {}
@@ -1194,41 +1176,17 @@ pub(super) fn record_failure(
     if let V2Error::Http {
         status,
         ref token,
-        ref field,
         ref request_id,
         retry_after,
         ref recipients,
         ref organization_ids,
-        ref reason,
-        ref message,
-        ref sender_id,
-        ref granted_senders,
         ref quota,
+        ..
     } = error
     {
         if (400..500).contains(&status) {
-            let mut output = json!({
-                "kind":"refused","operation":operation.kind,"op_id":operation.op_id,
-                "status":status,"error":token,
-            });
-            if let Some(field) = field {
-                output["field"] = field.as_str().into();
-            }
-            if let Some(reason) = reason {
-                output["reason"] = reason.as_str().into();
-            }
-            if let Some(message) = message {
-                output["message"] = message.as_str().into();
-            }
-            if let Some(sender_id) = sender_id {
-                output["sender_id"] = sender_id.as_str().into();
-            }
-            if let Some(granted) = granted_senders {
-                output["granted_senders"] = granted.clone();
-            }
-            if let Some(id) = request_id {
-                output["request_id"] = id.as_str().into();
-            }
+            let mut output = error.refusal_output(&operation.kind);
+            output["op_id"] = json!(operation.op_id);
             if matches!(
                 token.as_deref(),
                 Some("no_recipients" | "decider_unreachable")

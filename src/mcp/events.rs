@@ -64,12 +64,7 @@ pub fn stream<R: Runner>(
         if cancel.load(Ordering::SeqCst) {
             return;
         }
-        if result["isError"] == true {
-            let body = &result["structuredContent"];
-            let message = body["message"]
-                .as_str()
-                .or_else(|| body["error"].as_str())
-                .map_or_else(|| body.to_string(), str::to_owned);
+        if let Some(message) = super::listen_error(&result) {
             notify(
                 "notifications/events/terminated",
                 json!({"error": {"code": -32602, "message": message}}),

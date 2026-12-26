@@ -1150,25 +1150,34 @@ fn main() {
         json,
     } = &cli.command
     {
-        let (target, label, purpose, hosted, browser, new_account, json) = (
-            target.clone(),
-            label.clone(),
-            purpose.clone(),
-            hosted.clone().or_else(|| server.clone()),
-            browser.unwrap_or(hosted_setup::Browser::Auto),
-            *new_account,
-            *json,
-        );
-        let origin = hosted.or_else(|| {
+        let origin = hosted.clone().or_else(|| server.clone()).or_else(|| {
             target
                 .as_ref()
                 .and_then(|target| target.to_str())
                 .and_then(web_origin)
         });
-        if let Some(origin) = origin {
+        let label = label.clone();
+        let purpose = purpose.clone();
+        let browser = browser.unwrap_or(hosted_setup::Browser::Auto);
+        let (new_account, json) = (*new_account, *json);
+        let origin = if origin.is_some() {
             if !selection::select_web(&mut cli, &matches) {
                 fail(selection::WEB_NEEDS_ACCOUNT.into(), 2);
             }
+            origin
+        } else if target.is_none() {
+            // Plain setup can resume a web sign-in or start one on Hosted.
+            let directory = identity_dir(&cli);
+            (!account::is_enrolled(&directory)
+                && (HostedAttempt::is_saved(&directory) || !directory.exists())
+                && selection::select_web(&mut cli, &matches))
+            .then(|| {
+                HostedAttempt::saved_origin(&directory).unwrap_or_else(|| HOSTED_ORIGIN.to_owned())
+            })
+        } else {
+            None
+        };
+        if let Some(origin) = origin {
             hosted_setup::run(
                 &mut cli,
                 &origin,
@@ -1178,31 +1187,9 @@ fn main() {
                 new_account,
                 json,
             );
-            return;
+        } else {
+            setup::run(&mut cli, purpose.as_deref());
         }
-        if target.is_none() {
-            // Plain setup on an account that isn't connected yet signs in on
-            // the web: it continues a saved attempt, or starts one on Hosted.
-            let directory = identity_dir(&cli);
-            if !account::is_enrolled(&directory)
-                && (HostedAttempt::is_saved(&directory) || !directory.exists())
-                && selection::select_web(&mut cli, &matches)
-            {
-                let origin = HostedAttempt::saved_origin(&directory)
-                    .unwrap_or_else(|| HOSTED_ORIGIN.to_owned());
-                hosted_setup::run(
-                    &mut cli,
-                    &origin,
-                    label.as_deref(),
-                    purpose.as_deref(),
-                    browser,
-                    new_account,
-                    json,
-                );
-                return;
-            }
-        }
-        setup::run(&mut cli, purpose.as_deref());
         return;
     }
     if let Command::Enroll { action } = &cli.command {
@@ -1473,6 +1460,13 @@ fn require_feed_scope(args: &FeedArgs) {
     }
 }
 
+fn exit_feed(stdout: &mut impl std::io::Write, value: Value, code: i32) -> ! {
+    writeln!(stdout, "{value}")
+        .and_then(|_| stdout.flush())
+        .unwrap_or_else(|error| fail(error.to_string(), 1));
+    std::process::exit(code)
+}
+
 fn run_pending_read(cli: &Cli, args: &ReadArgs) {
     use std::io::{self, Write};
 
@@ -1497,10 +1491,7 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
     });
     if let Err(error) = result {
         if let Some(value) = error.machine_result() {
-            writeln!(stdout, "{value}")
-                .and_then(|_| stdout.flush())
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
-            std::process::exit(error.exit_code());
+            exit_feed(&mut stdout, value, error.exit_code());
         }
         fail(error.to_string(), error.exit_code());
     }
@@ -1533,9 +1524,8 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
             matches!(mode, feed::Mode::Focus)
                 || matches!(&cli.command, Command::Listen(listen) if listen.focus),
         );
-    let shared = args.is_some_and(|args| args.shared || args.groups);
-    let client = if shared {
-        let args = args.expect("shared feed has arguments");
+    let shared = args.filter(|args| args.shared || args.groups);
+    let client = if let Some(args) = shared {
         if args.after.is_none() || args.continuation.as_deref().is_none_or(str::is_empty) {
             fail(
                 "Shared activity needs --after and --continuation from a pending baseline.".into(),
@@ -1546,19 +1536,20 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
     } else {
         client
     };
-    let client = match args.and_then(FeedArgs::owners) {
+    let owners = args.and_then(FeedArgs::owners);
+    let declared = owners.is_some();
+    let client = match owners {
         Some(owners) => client.with_owners(owners),
         None => client,
     };
     // An owner-declared feed has no snapshot in its account-wide revisions,
     // so an expired --after position ends the read instead.
-    let declared = args.is_some_and(|args| args.owners().is_some());
     let session = args.and_then(|args| args.session);
     let start = match args {
         Some(FeedArgs {
             after: Some(rev), ..
         }) => {
-            if shared
+            if shared.is_some()
                 || declared
                 || matches!(&cli.command, Command::Listen(args) if args.on_expired.is_some())
             {
@@ -1583,16 +1574,10 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
     if let Err(error) = result {
         if let feed::FeedError::CursorExpired { rev } = error {
             let value = serde_json::json!({"kind":"cursor_expired","rev":rev});
-            writeln!(stdout, "{value}")
-                .and_then(|_| stdout.flush())
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
-            std::process::exit(2);
+            exit_feed(&mut stdout, value, error.exit_code());
         }
         if let Some(value) = error.machine_result() {
-            writeln!(stdout, "{value}")
-                .and_then(|_| stdout.flush())
-                .unwrap_or_else(|error| fail(error.to_string(), 1));
-            std::process::exit(error.exit_code());
+            exit_feed(&mut stdout, value, error.exit_code());
         }
         if error.is_internal_error() {
             fail(format!("{failure_context}: {error}"), error.exit_code());
@@ -1701,7 +1686,7 @@ fn run_device_read(cli: &Cli) {
             ..
         } => (
             "item-get",
-            person_item_id(&client, item_id, message_id, sender_id).and_then(|id| {
+            resolve_item(&client, item_id, message_id, sender_id.as_deref()).and_then(|id| {
                 client.person_item(&id, entries.then_some((before.as_deref(), *limit)))
             }),
         ),
@@ -1774,7 +1759,7 @@ fn run_device_read(cli: &Cli) {
             ..
         } => (
             "message-entries",
-            resolve_item(&client, item_id, message_id).and_then(|id| {
+            resolve_item(&client, item_id, message_id, None).and_then(|id| {
                 client
                     .message_entries(&id, before.as_deref(), *limit)
                     .or_else(|error| {
@@ -1818,45 +1803,13 @@ fn run_device_read(cli: &Cli) {
 }
 
 fn fail_read(operation: &str, error: V2Error, report_read_failure: bool) -> ! {
-    let mut output = serde_json::json!({"kind":"refused", "operation":operation});
+    let mut output = error.refusal_output(operation);
     let exit = match &error {
-        V2Error::Http {
-            status,
-            token,
-            field,
-            request_id,
-            reason,
-            message,
-            sender_id,
-            granted_senders,
-            ..
-        } => {
-            output["status"] = (*status).into();
-            output["error"] = serde_json::json!(token);
-            if let Some(field) = field {
-                output["field"] = field.as_str().into();
-            }
-            if let Some(reason) = reason {
-                output["reason"] = reason.as_str().into();
-            }
-            if let Some(message) = message {
-                output["message"] = message.as_str().into();
-            }
-            if let Some(sender_id) = sender_id {
-                output["sender_id"] = sender_id.as_str().into();
-            }
-            if let Some(granted) = granted_senders {
-                output["granted_senders"] = granted.clone();
-            }
-            if let Some(request_id) = request_id {
-                output["request_id"] = request_id.as_str().into();
-            }
-            match status {
-                400 if token.as_deref() == Some("unsupported") => 5,
-                400..=499 => commands::EXIT_REFUSED,
-                _ => 1,
-            }
-        }
+        V2Error::Http { status, token, .. } => match status {
+            400 if token.as_deref() == Some("unsupported") => 5,
+            400..=499 => commands::EXIT_REFUSED,
+            _ => 1,
+        },
         V2Error::AccountSearchUnsupported | V2Error::TaskFilesUnsupported => {
             output["error"] = "unsupported".into();
             5
@@ -1906,10 +1859,14 @@ fn resolve_item(
     client: &AgentClient,
     item_id: &Option<String>,
     message_id: &Option<String>,
+    sender_id: Option<&str>,
 ) -> Result<String, V2Error> {
     match item_id {
         Some(id) => Ok(id.clone()),
-        None => client.account_item_id(message_id.as_deref().expect("clap requires an ID"), None),
+        None => client.account_item_id(
+            message_id.as_deref().expect("clap requires an ID"),
+            sender_id,
+        ),
     }
 }
 
@@ -2269,7 +2226,7 @@ fn run_device_write(cli: &Cli) {
             op_id,
             ..
         } => {
-            let item_id = resolve_item(&client, item_id, message_id)
+            let item_id = resolve_item(&client, item_id, message_id, None)
                 .unwrap_or_else(|error| fail_read("retract", error, true));
             writes::control(
                 &client,
@@ -2330,7 +2287,7 @@ fn run_device_write(cli: &Cli) {
             &client,
             &mut journal,
             person::Answer {
-                item_id: &person_item_id(&client, item_id, message_id, sender_id)
+                item_id: &resolve_item(&client, item_id, message_id, sender_id.as_deref())
                     .unwrap_or_else(|error| fail_read("answer", error, true)),
                 request_revision: *request_revision,
                 choice: choice.as_deref(),
@@ -2496,20 +2453,6 @@ fn run_device_write(cli: &Cli) {
     }
 }
 
-/// The item ID given, or the one an exact sender and message ID name.
-fn person_item_id(
-    client: &AgentClient,
-    item_id: &Option<String>,
-    message_id: &Option<String>,
-    sender_id: &Option<String>,
-) -> Result<String, V2Error> {
-    match (item_id, message_id) {
-        (Some(id), _) => Ok(id.clone()),
-        (None, Some(message_id)) => client.account_item_id(message_id, sender_id.as_deref()),
-        (None, None) => unreachable!("clap requires an item ID or a message ID"),
-    }
-}
-
 /// `ITEM_ID:REVISION`, split at the last colon (item IDs are opaque).
 fn parse_snapshot_item(value: &str) -> Result<(String, u64), String> {
     let (item_id, revision) = value.rsplit_once(':').ok_or("expected ITEM_ID:REVISION")?;
@@ -2556,7 +2499,6 @@ fn fail(message: String, exit_code: i32) -> ! {
     std::process::exit(exit_code);
 }
 
-/// Checks `--next-update-due WHEN`; the time is computed when the request is built.
 fn progress_plan(value: &str) -> Result<Value, String> {
     let plan: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
     if !plan.is_object() {
@@ -2565,6 +2507,7 @@ fn progress_plan(value: &str) -> Result<Value, String> {
     Ok(plan)
 }
 
+/// The time is computed when the request is built.
 fn next_update_due(value: &str) -> Result<String, String> {
     commands::parse_next_update_due(value, 0).map(|_| value.to_owned())
 }

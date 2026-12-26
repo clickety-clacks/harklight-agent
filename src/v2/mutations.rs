@@ -78,21 +78,15 @@ pub fn submit(
         Vec::new()
     } else {
         let cap = writes::upload_cap(client, mutation.operation)?;
-        files::stage_v2_uploads(
+        files::stage_attachments(
             mutation.files,
             &journal.upload_staging_directory(session, op_id),
             cap,
+            &manifest,
         )
         .map_err(WriteFailure::local)?
     };
-    if uploads.iter().zip(&manifest).any(|(upload, manifest)| {
-        upload.sha256 != manifest.sha256
-            || upload.size_bytes != manifest.size_bytes
-            || upload.name != manifest.name
-    }) {
-        files::cleanup_staged_uploads(&uploads);
-        return Err(WriteFailure::local("file changed during staging"));
-    }
+
     let saved = match journal.prepare_v2_operation(
         op_id,
         session,
@@ -476,39 +470,8 @@ fn read_failure(operation: &str, error: super::V2Error) -> WriteFailure {
     }
     match error {
         super::V2Error::Http {
-            status,
-            token,
-            request_id,
-            field,
-            reason,
-            message,
-            sender_id,
-            granted_senders,
-            ..
-        } if (400..500).contains(&status) => {
-            let mut output = json!({
-                "kind":"refused","operation":operation,"status":status,"error":token,
-            });
-            if let Some(id) = request_id {
-                output["request_id"] = id.into();
-            }
-            if let Some(field) = field {
-                output["field"] = field.into();
-            }
-            if let Some(reason) = reason {
-                output["reason"] = reason.into();
-            }
-            if let Some(message) = message {
-                output["message"] = message.into();
-            }
-            if let Some(sender_id) = sender_id {
-                output["sender_id"] = sender_id.into();
-            }
-            if let Some(granted) = granted_senders {
-                output["granted_senders"] = granted;
-            }
-            WriteFailure::from_saved_refusal(output)
-        }
+            status: 400..=499, ..
+        } => WriteFailure::from_saved_refusal(error.refusal_output(operation)),
         _ => WriteFailure::local(error.to_string()),
     }
 }

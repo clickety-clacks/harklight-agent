@@ -361,7 +361,8 @@ impl<R: Runner> Server<R> {
             // A response to a request we never send.
             return Action::Ignore;
         };
-        let params = frame.get("params").cloned().unwrap_or_else(|| json!({}));
+        let empty = Value::Object(Map::new());
+        let params = frame.get("params").unwrap_or(&empty);
         let Some(id) = frame.get("id").cloned() else {
             if method == "notifications/cancelled" {
                 if let Some(request) = params.get("requestId") {
@@ -455,7 +456,7 @@ impl<R: Runner> Server<R> {
         let result = match method {
             "ping" if modern => return Action::Reply(rpc_error(id, -32601, "Method not found")),
             "initialize" => {
-                let client = &params.get("clientInfo").cloned().unwrap_or_default();
+                let client = params.get("clientInfo").unwrap_or(&Value::Null);
                 let name = [&client["title"], &client["name"]]
                     .into_iter()
                     .filter_map(Value::as_str)
@@ -503,8 +504,7 @@ impl<R: Runner> Server<R> {
                         if modern && tasks && name == "listen" {
                             return Action::StartTask { id, arguments };
                         }
-                        let token = params
-                            .get("_meta")
+                        let token = meta
                             .and_then(|meta| meta.get("progressToken"))
                             .filter(|token| token.is_string() || token.is_number())
                             .cloned();
@@ -572,8 +572,17 @@ fn write_frame(out: &Out, frame: &Value) {
     let _ = writeln!(out, "{frame}").and_then(|()| out.flush());
 }
 
-fn request_key(id: &Value) -> String {
-    id.to_string()
+fn listen_error(result: &Value) -> Option<String> {
+    if result["isError"] != true {
+        return None;
+    }
+    let body = &result["structuredContent"];
+    Some(
+        body["message"]
+            .as_str()
+            .or_else(|| body["error"].as_str())
+            .map_or_else(|| body.to_string(), str::to_owned),
+    )
 }
 
 /// Serve MCP on stdin and stdout until stdin closes. Returns the exit code.
@@ -590,6 +599,14 @@ pub fn serve<R: Runner + Send + 'static>(
     let server = Arc::new(server);
     let out: Out = Arc::new(Mutex::new(io::stdout()));
     let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
+    let begin_call = |id: &Value| {
+        let cancel = Arc::new(AtomicBool::new(false));
+        inflight
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), cancel.clone());
+        cancel
+    };
     let mut calls = Vec::new();
 
     for line in io::stdin().lock().lines() {
@@ -622,17 +639,13 @@ pub fn serve<R: Runner + Send + 'static>(
                 write_frame(&out, &reply);
             }
             Action::EventStream { id, arguments } => {
-                let cancel = Arc::new(AtomicBool::new(false));
-                inflight
-                    .lock()
-                    .unwrap()
-                    .insert(request_key(&id), cancel.clone());
+                let cancel = begin_call(&id);
                 let (server, out, inflight) = (server.clone(), out.clone(), inflight.clone());
                 calls.push(thread::spawn(move || {
                     events::stream(&server, &id, &arguments, &cancel, &|frame| {
                         write_frame(&out, &frame)
                     });
-                    inflight.lock().unwrap().remove(&request_key(&id));
+                    inflight.lock().unwrap().remove(&id.to_string());
                 }));
                 calls.retain(|call| !call.is_finished());
             }
@@ -660,7 +673,7 @@ pub fn serve<R: Runner + Send + 'static>(
                 write_frame(&out, &reply);
             }
             Action::Cancel(id) => {
-                if let Some(flag) = inflight.lock().unwrap().get(&request_key(&id)) {
+                if let Some(flag) = inflight.lock().unwrap().get(&id.to_string()) {
                     flag.store(true, Ordering::SeqCst);
                 }
             }
@@ -671,11 +684,7 @@ pub fn serve<R: Runner + Send + 'static>(
                 progress_token,
                 modern,
             } => {
-                let cancel = Arc::new(AtomicBool::new(false));
-                inflight
-                    .lock()
-                    .unwrap()
-                    .insert(request_key(&id), cancel.clone());
+                let cancel = begin_call(&id);
                 let (server, out, inflight) = (server.clone(), out.clone(), inflight.clone());
                 calls.push(thread::spawn(move || {
                     let beats = std::sync::atomic::AtomicU64::new(0);
@@ -692,7 +701,7 @@ pub fn serve<R: Runner + Send + 'static>(
                         }
                     };
                     let result = server.call_tool(&name, &arguments, &cancel, &heartbeat);
-                    inflight.lock().unwrap().remove(&request_key(&id));
+                    inflight.lock().unwrap().remove(&id.to_string());
                     if !cancel.load(Ordering::SeqCst) {
                         let frame = if modern {
                             complete(id, result)

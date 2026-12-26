@@ -167,6 +167,24 @@ fn stage_upload(
     })
 }
 
+pub(crate) fn stage_attachments(
+    paths: &[PathBuf],
+    directory: &Path,
+    upload_cap: Option<u64>,
+    manifest: &[FileManifestEntry],
+) -> Result<Vec<UploadSource>, String> {
+    let uploads = stage_v2_uploads(paths, directory, upload_cap)?;
+    if uploads.iter().zip(manifest).any(|(upload, expected)| {
+        upload.sha256 != expected.sha256
+            || upload.size_bytes != expected.size_bytes
+            || upload.name != expected.name
+    }) {
+        cleanup_staged_uploads(&uploads);
+        return Err("file changed during staging".into());
+    }
+    Ok(uploads)
+}
+
 pub(crate) fn stage_v2_uploads(
     paths: &[PathBuf],
     directory: &Path,
