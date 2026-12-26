@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 0.2.54
+
+- A caller can keep its own named address book ("team") on the Agent holding
+  the login: `harklight-agent team <name> --set-json '{...}'` maps the caller's
+  own keys to Harklight people (`users`) and groups (`groups`), with an optional
+  `organization_id`; omit `--set-json` to read it. `send --team <name> --to
+  user:<key>` (repeatable) or `--to group:<key>` sends one shared message to
+  named people or a group. Missing keys are reported without sending. Raw
+  `--person-id`, `--group-id`, `--group-name` and `--organization` still work.
+- `read --team <name>` and local automatic delivery add `data.caller_user` to
+  Chat and answers from a uniquely mapped person, keeping raw IDs intact.
+- `capabilities` reports the connected `person_id`; `groups` lists joined
+  groups with their organization IDs.
+- The same commands work over a shared Agent connection (`HARKLIGHT_REMOTE`);
+  map edits stay on the connection host. Remote wake references carry the
+  originating message's team and read scope. A positive receipt after a remote
+  shared read records delivery and handoff together.
+- Resolved IDs are journaled, so editing a map cannot redirect a retry.
+
+**Compatibility.** Protocol 0.2 is unchanged. Commands without `--team` behave
+as in 0.2.53.
+
 ## 0.2.53
 
 - One computer can share its Harklight connection with trusted computers on a
