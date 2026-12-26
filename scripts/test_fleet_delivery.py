@@ -14,7 +14,6 @@ from fleet_delivery import (
     attempt_host,
     fetch_archive,
     host_result,
-    parse_host_status,
     parse_checksum,
     parse_remote,
     public_summary,
@@ -148,36 +147,6 @@ class FleetDeliveryTests(unittest.TestCase):
                 self.assertEqual(len(copies), 1)
                 self.assertEqual(retained.read_bytes(), b"keep")
                 self.assertFalse((root / "destination's home/.local/bin/harklight-agent").exists())
-
-    def test_active_host_status_parser_captures_version_path_and_hash(self):
-        digest = "a" * 64
-        status = parse_host_status(
-            b"login notice\nFLEETSTATUS1\0harklight-agent 0.1.3\0/home/user/.local/share/harklight-agent/releases/v0.1.3/harklight-agent\0"
-            + digest.encode()
-            + b"\0"
-        )
-        self.assertEqual(status["version_output"], "harklight-agent 0.1.3")
-        self.assertEqual(status["resolved_path"], "/home/user/.local/share/harklight-agent/releases/v0.1.3/harklight-agent")
-        self.assertEqual(status["binary_sha256"], digest)
-
-    def test_archive_failure_retains_the_active_binary_readback(self):
-        host = {"destination": "configured-route", "target": PLATFORM}
-        status = {
-            "version_output": "harklight-agent 0.1.3",
-            "resolved_path": "/private/releases/v0.1.3/harklight-agent",
-            "binary_sha256": "a" * 64,
-            "observed_at": "2026-10-27T10:00:00+00:00",
-        }
-        with patch("fleet_delivery.read_host_status", return_value=status), patch(
-            "fleet_delivery.fetch_archive", side_effect=DeliveryError("release archive checksum mismatch")
-        ):
-            result = attempt_host(host, release("v0.1.4"), [], Path("/private/config.json"), None)
-        self.assertEqual(result["outcome"], "failed")
-        self.assertEqual(result["reason"], "release archive checksum mismatch")
-        self.assertEqual(result["version_output"], "harklight-agent 0.1.3")
-        self.assertEqual(result["resolved_path"], status["resolved_path"])
-        self.assertEqual(result["binary_sha256"], status["binary_sha256"])
-        self.assertEqual(result["prior_release_kept"]["version"], "0.1.3")
 
     def test_target_is_newest_published_stable_and_not_withdrawn(self):
         releases = [

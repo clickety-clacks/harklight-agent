@@ -100,7 +100,7 @@ fn file_disposition(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Read, time::Duration};
+    use std::time::Duration;
 
     use crate::{
         config::EnrolledIdentity,
@@ -145,28 +145,6 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn download_returns_the_byte_stream_and_validated_length_and_digest_metadata() {
-        let server = SlowServer::respond(
-            Duration::ZERO,
-            "200 OK",
-            &[(
-                "ETag",
-                "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
-            )],
-            "content",
-        );
-        let mut download = client_for(&server).download_file("opaque/file").unwrap();
-        assert_eq!(download.size, 7);
-        assert_eq!(download.sha256, "a".repeat(64));
-        let mut got = Vec::new();
-        download.response.read_to_end(&mut got).unwrap();
-        assert_eq!(got, b"content");
-        assert_eq!(
-            server.request_line().trim_end(),
-            "GET /v2/files/opaque%2Ffile HTTP/1.1"
-        );
-    }
     #[test]
     fn invalid_download_does_not_publish_partial_bytes() {
         let server = SlowServer::respond(

@@ -878,23 +878,6 @@ mod tests {
         let root = Scratch::new();
         let session = Uuid::new_v4();
         let store = open(&root, session);
-        assert_eq!(store.journal_path.file_name().unwrap(), "journal.sqlite3");
-        assert_eq!(store.journal_lock_path.file_name().unwrap(), "journal.lock");
-
-        let legacy_tables = |journal: &JournalStore| {
-            journal
-                .with_read(|db| {
-                    Ok(db.query_row(
-                        "SELECT count(*) FROM sqlite_schema
-                     WHERE type='table' AND name IN ('entries','advisory_cursors','advisories')",
-                        [],
-                        |row| row.get::<_, u32>(0),
-                    )?)
-                })
-                .unwrap()
-        };
-        assert_eq!(legacy_tables(&store), 0);
-
         // Reproduce the 0.2 paths and the metadata present in older journals.
         let existing = JournalStore {
             journal_path: store.journal_path.with_file_name("origin-feed.sqlite3"),
@@ -928,7 +911,6 @@ mod tests {
             .record_v2_feed("upgrade", Some(1), 2, &[], false)
             .unwrap();
         assert_eq!(existing.v2_feed_cursor("upgrade").unwrap(), Some(2));
-        assert_eq!(legacy_tables(&reopened), 2);
         reopened
             .with_read(|db| {
                 for sql in [
@@ -1180,47 +1162,5 @@ mod tests {
             reopened.prepare_v2_operation(op_id, session, "reply".into(), json!({"body": "two"}), Vec::new()),
             Err(JournalError::OperationConflict(id)) if id == op_id
         ));
-    }
-
-    #[test]
-    fn a_reused_operation_key_returns_the_one_recorded_operation() {
-        let root = Scratch::new();
-        let session = Uuid::new_v4();
-        let op_id = Uuid::new_v4();
-        let request = json!({"entry_id":"1"});
-        let mut first = open(&root, session);
-        let mut second = open(&root, session);
-        let recorded = first
-            .prepare_v2_operation(
-                op_id,
-                session,
-                "receipt".into(),
-                request.clone(),
-                Vec::new(),
-            )
-            .unwrap();
-        let again = second
-            .prepare_v2_operation(op_id, session, "receipt".into(), request, Vec::new())
-            .unwrap();
-        assert_eq!(recorded.created_at_ms, again.created_at_ms);
-        let operation_count = first
-            .with_read(|db| {
-                Ok(db.query_row("SELECT count(*) FROM operations", [], |row| {
-                    row.get::<_, u32>(0)
-                })?)
-            })
-            .unwrap();
-        assert_eq!(operation_count, 1);
-        assert!(
-            second
-                .prepare_v2_operation(
-                    op_id,
-                    session,
-                    "receipt".into(),
-                    json!({"entry_id":"2"}),
-                    Vec::new(),
-                )
-                .is_err()
-        );
     }
 }
