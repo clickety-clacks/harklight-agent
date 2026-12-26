@@ -175,11 +175,19 @@ impl AgentClient {
         path: &[&str],
         query: &[(&str, &str)],
     ) -> Result<(Value, Option<String>), V2Error> {
+        self.read_json_correlated(self.read_request(path, query)?)
+    }
+
+    fn read_request(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<RequestBuilder, V2Error> {
         let mut url = self.url(path)?;
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        self.read_json_correlated(self.client.get(url).header(ACCEPT, "application/json"))
+        Ok(self.client.get(url).header(ACCEPT, "application/json"))
     }
 
     /// The caller provides the journaled bytes and key for both first
@@ -557,6 +565,41 @@ pub enum V2Error {
 }
 
 impl V2Error {
+    /// Common CLI refusal fields. Callers decide which failures to report or save.
+    pub fn refusal_output(&self, operation: &str) -> Value {
+        let mut output = serde_json::json!({"kind":"refused","operation":operation});
+        if let Self::Http {
+            status,
+            token,
+            field,
+            reason,
+            message,
+            sender_id,
+            granted_senders,
+            request_id,
+            ..
+        } = self
+        {
+            output["status"] = (*status).into();
+            output["error"] = serde_json::json!(token);
+            for (key, value) in [
+                ("field", field),
+                ("reason", reason),
+                ("message", message),
+                ("sender_id", sender_id),
+                ("request_id", request_id),
+            ] {
+                if let Some(value) = value {
+                    output[key] = value.as_str().into();
+                }
+            }
+            if let Some(granted) = granted_senders {
+                output["granted_senders"] = granted.clone();
+            }
+        }
+        output
+    }
+
     pub fn permits_account_fallback(&self) -> bool {
         self.is_not_found()
             || matches!(self, Self::Http { status: 403, token: Some(token), .. } if token == "forbidden")

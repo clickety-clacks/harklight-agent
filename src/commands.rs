@@ -171,7 +171,7 @@ pub(crate) fn read_answer_ui_file(path: &Path) -> Result<Value, CommandError> {
             EXIT_REFUSED,
         )
     })?;
-    deserializer.end().map_err(|error| {
+    let invalid_json = |error: serde_json::Error| {
         CommandError::new(
             format!(
                 "--answer-ui file {} is not valid JSON: {error}; fix the JSON, or drop --answer-ui and use --choice/--reply",
@@ -179,17 +179,9 @@ pub(crate) fn read_answer_ui_file(path: &Path) -> Result<Value, CommandError> {
             ),
             EXIT_REFUSED,
         )
-    })?;
-
-    let value: Value = serde_json::from_str(&source).map_err(|error| {
-        CommandError::new(
-            format!(
-                "--answer-ui file {} is not valid JSON: {error}; fix the JSON, or drop --answer-ui and use --choice/--reply",
-                path.display()
-            ),
-            EXIT_REFUSED,
-        )
-    })?;
+    };
+    deserializer.end().map_err(invalid_json)?;
+    let value: Value = serde_json::from_str(&source).map_err(invalid_json)?;
     if !value.is_object() || value["schema"] != SENDER_ANSWER_UI_SCHEMA {
         return Err(CommandError::new(
             format!(
@@ -566,12 +558,12 @@ fn validate_message_kind(fields: &MessageFieldOptions) -> Result<(), CommandErro
 }
 
 fn validate_send_controls(
-    message_type: Option<MessageType>,
+    message_type: MessageType,
     choices: &[String],
     fields: &MessageFieldOptions,
 ) -> Result<(), CommandError> {
     match message_type {
-        Some(MessageType::Fyi) => {
+        MessageType::Fyi => {
             if !choices.is_empty() {
                 return Err(CommandError::new(
                     "--type fyi carries only the Acknowledge action: remove --choice, or use --type request",
@@ -597,15 +589,16 @@ fn validate_send_controls(
                 ));
             }
         }
-        Some(MessageType::Request) => {
-            for (index, choice) in choices.iter().enumerate() {
+        MessageType::Request => {
+            let mut seen = BTreeSet::new();
+            for choice in choices {
                 if choice.trim().is_empty() {
                     return Err(CommandError::new(
                         "--choice must have a non-empty label; provide a label or remove --choice",
                         EXIT_REFUSED,
                     ));
                 }
-                if choices[..index].iter().any(|prior| prior == choice) {
+                if !seen.insert(choice) {
                     return Err(CommandError::new(
                         format!(
                             "--choice {choice:?} is repeated; remove the duplicate or use a distinct label"
@@ -621,7 +614,6 @@ fn validate_send_controls(
                 ));
             }
         }
-        None => {}
     }
     Ok(())
 }
@@ -680,11 +672,10 @@ fn first_field_error(normalized: &NormalizedMessageFields) -> Result<(), Command
     Ok(())
 }
 
-fn validate_send_options(
+fn prepare_send(
     choices: &[String],
     fields: &MessageFieldOptions,
-    include_thread: bool,
-) -> Result<(Option<MessageType>, NormalizedMessageFields), CommandError> {
+) -> Result<(MessageType, Value, NormalizedMessageFields), CommandError> {
     if fields.progress.is_some() {
         let has_answer_controls = !choices.is_empty()
             || fields.reply
@@ -702,38 +693,52 @@ fn validate_send_options(
         }
     }
     validate_answer_ui_inputs(choices, fields)?;
-    let message_type = Some(send_message_type(fields)?);
+    let message_type = send_message_type(fields)?;
     if let Some(report) = &fields.progress {
         report.validate()?;
     }
     validate_message_kind(fields)?;
-    if fields.choice_groups_ui.is_some() {
-        if message_type != Some(MessageType::Request) {
+    let mut answer_ui = if let Some(groups) = &fields.choice_groups_ui {
+        if message_type != MessageType::Request {
             return Err(CommandError::new(
                 "--choice-groups-json requires --type request",
                 EXIT_REFUSED,
             ));
         }
+        groups.clone()
     } else if let Some(descriptor) = &fields.named_choices_ui {
-        if message_type != Some(MessageType::Request) {
+        if message_type != MessageType::Request {
             return Err(CommandError::new(
                 "--choices-json requires --type request",
                 EXIT_REFUSED,
             ));
         }
-        validate_typed_answer_ui(message_type, descriptor)?;
-    } else if fields.answer_ui.is_none() {
+        validate_typed_answer_ui(Some(message_type), descriptor)?;
+        descriptor.clone()
+    } else if let Some(descriptor) = &fields.answer_ui {
+        descriptor.clone()
+    } else {
         validate_send_controls(message_type, choices, fields)?;
-        let answer_ui = answer_ui_for_send(choices, message_type, fields)?;
-        validate_typed_answer_ui(message_type, &answer_ui)?;
-    }
+        let controls = match message_type {
+            MessageType::Fyi => seen_answer_ui(),
+            MessageType::Request => choices_answer_ui_with_reply(choices, fields.reply)?,
+        };
+        validate_typed_answer_ui(Some(message_type), &controls)?;
+        controls
+    };
     let targets = match &fields.named_choices_ui {
         Some(descriptor) => answer_ui_choice_targets(descriptor),
         None => send_choice_targets(choices),
     };
-    let normalized = normalize_message_fields(fields, &targets, include_thread);
+    let normalized = normalize_message_fields(fields, &targets, true);
     first_field_error(&normalized)?;
-    Ok((message_type, normalized))
+    if fields.choice_groups_ui.is_none() && fields.named_choices_ui.is_some() && fields.reply {
+        answer_ui["actions"]
+            .as_array_mut()
+            .unwrap()
+            .push(text_reply_action());
+    }
+    Ok((message_type, answer_ui, normalized))
 }
 
 fn validate_answer_ui_inputs(
@@ -1058,35 +1063,6 @@ fn choices_answer_ui(choices: &[String]) -> Result<Value, CommandError> {
     choices_answer_ui_with_reply(choices, true)
 }
 
-fn answer_ui_for_send(
-    choices: &[String],
-    message_type: Option<MessageType>,
-    fields: &MessageFieldOptions,
-) -> Result<Value, CommandError> {
-    if let Some(groups) = &fields.choice_groups_ui {
-        return Ok(groups.clone());
-    }
-    if let Some(answer_ui) = fields
-        .named_choices_ui
-        .as_ref()
-        .or(fields.answer_ui.as_ref())
-    {
-        let mut descriptor = answer_ui.clone();
-        if fields.named_choices_ui.is_some() && fields.reply {
-            descriptor["actions"]
-                .as_array_mut()
-                .unwrap()
-                .push(text_reply_action());
-        }
-        return Ok(descriptor);
-    }
-    match message_type {
-        Some(MessageType::Fyi) => Ok(seen_answer_ui()),
-        Some(MessageType::Request) => choices_answer_ui_with_reply(choices, fields.reply),
-        None => choices_answer_ui(choices),
-    }
-}
-
 fn valid_typed_answer_ui_descriptor(answer_ui: &Value) -> bool {
     if !has_exact_members(answer_ui, &["schema", "actions"])
         || answer_ui["schema"] != ANSWER_UI_SCHEMA
@@ -1247,44 +1223,37 @@ pub(crate) fn revised_message_with_fields(
             EXIT_REFUSED,
         ));
     }
-    let named_answer_ui = |named: &Value| {
+    let answer_ui = if message_type == Some(MessageType::Fyi) {
+        if fields.message_type.as_deref() == Some("fyi") {
+            seen_answer_ui()
+        } else {
+            answer_ui_for_revision(current, false, true)?
+        }
+    } else if let Some(groups) = groups {
+        groups.clone()
+    } else if clear_choices {
+        text_reply_answer_ui()
+    } else if let Some(named) = named {
         let mut descriptor = named.clone();
-        if fields.reply {
-            if let Some(actions) = descriptor["actions"].as_array_mut() {
-                actions.push(text_reply_action());
-            }
+        if fields.reply
+            && let Some(actions) = descriptor["actions"].as_array_mut()
+        {
+            actions.push(text_reply_action());
         }
         descriptor
-    };
-
-    let answer_ui = match message_type {
-        Some(MessageType::Fyi) => {
-            if fields.message_type.as_deref() == Some("fyi") {
-                seen_answer_ui()
-            } else {
-                answer_ui_for_revision(current, false, true)?
-            }
+    } else if !choices.is_empty() {
+        if message_type.is_some() {
+            choices_answer_ui_with_reply(choices, fields.reply)?
+        } else {
+            choices_answer_ui(choices)?
         }
-        Some(MessageType::Request) => {
-            if let Some(groups) = groups {
-                groups.clone()
-            } else if clear_choices {
-                text_reply_answer_ui()
-            } else if let Some(named) = named {
-                named_answer_ui(named)
-            } else if !choices.is_empty() {
-                choices_answer_ui_with_reply(choices, fields.reply)?
-            } else if fields.reply {
-                answer_ui_for_revision(current, true, true)?
-            } else {
-                answer_ui_for_revision(current, false, true)?
-            }
-        }
-        None if groups.is_some() => groups.expect("checked").clone(),
-        None if clear_choices => text_reply_answer_ui(),
-        None if named.is_some() => named_answer_ui(named.expect("checked")),
-        None if !choices.is_empty() => choices_answer_ui(choices)?,
-        None => answer_ui_for_revision(current, true, false)?,
+    } else {
+        // Legacy messages without a type include a reply by default.
+        answer_ui_for_revision(
+            current,
+            fields.reply || message_type.is_none(),
+            message_type.is_some(),
+        )?
     };
     let replacing_choices =
         clear_choices || !choices.is_empty() || named.is_some() || groups.is_some();
@@ -1303,19 +1272,13 @@ pub(crate) fn revised_message_with_fields(
     if let Some(object) = message.as_object_mut() {
         object.remove("choices");
         object.remove("alarm");
-        if message_type == Some(MessageType::Fyi) {
+        if message_type == Some(MessageType::Fyi) || replacing_choices {
             object.remove("default");
             object.remove("choice_styles");
         }
     }
     message["answer_ui"] = answer_ui;
     validate_typed_answer_ui(message_type, &message["answer_ui"])?;
-    if replacing_choices {
-        if let Some(object) = message.as_object_mut() {
-            object.remove("default");
-            object.remove("choice_styles");
-        }
-    }
 
     let mut options = fields.clone();
     let mut warnings = Vec::new();
@@ -1336,39 +1299,11 @@ pub(crate) fn revised_message_with_fields(
         &answer_ui_choice_targets(&message["answer_ui"]),
         false,
     );
-    warnings.extend(normalized.warnings.iter().cloned());
     first_field_error(&normalized)?;
-    let normalized_members = normalized.members;
-    for (field, value) in &normalized_members {
-        message[field] = value.clone();
-    }
-
-    // A valid member supplied on a revise replaces its prior value. An invalid
-    // member is treated as absent, preserving the prior revision's value.
-    for field in ["stake"] {
-        if let Some(raw) = options_field(&options, field) {
-            if !normalized_member_is_valid(field, raw) {
-                if let Some(old_value) = current.get(field) {
-                    message[field] = old_value.clone();
-                }
-            }
-        }
-    }
-    if (options.default_choice.is_some() || options.default_at.is_some())
-        && !normalized_members.contains_key("default")
-        && !replacing_choices
-    {
-        if let Some(old_value) = current.get("default") {
-            message["default"] = old_value.clone();
-        }
-    }
-    if !options.choice_styles.is_empty()
-        && !normalized_members.contains_key("choice_styles")
-        && !replacing_choices
-    {
-        if let Some(old_value) = current.get("choice_styles") {
-            message["choice_styles"] = old_value.clone();
-        }
+    warnings.extend(normalized.warnings);
+    // Only normalized fields replace values in the copy of the current message.
+    for (field, value) in normalized.members {
+        message[field] = value;
     }
     Ok((message, warnings))
 }
@@ -1394,24 +1329,6 @@ pub(crate) fn progress_content(
     Ok(message)
 }
 
-fn options_field<'a>(options: &'a MessageFieldOptions, field: &str) -> Option<&'a str> {
-    match field {
-        "urgency" => options.importance.as_deref(),
-        "by_when" => options.by_when.as_deref(),
-        "stake" => options.stake.as_deref(),
-        _ => None,
-    }
-}
-
-fn normalized_member_is_valid(field: &str, value: &str) -> bool {
-    match field {
-        "urgency" => matches!(value, "low" | "normal" | "high" | "now"),
-        "by_when" => parse_rfc3339_ms(value).is_some(),
-        "stake" => !value.is_empty(),
-        _ => false,
-    }
-}
-
 pub(crate) fn build_send_content(
     title: &str,
     body: Option<&str>,
@@ -1419,8 +1336,7 @@ pub(crate) fn build_send_content(
     fields: &MessageFieldOptions,
     created_at: u64,
 ) -> Result<Value, CommandError> {
-    let (message_type, normalized) = validate_send_options(choices, fields, true)?;
-    let answer_ui = answer_ui_for_send(choices, message_type, fields)?;
+    let (message_type, answer_ui, normalized) = prepare_send(choices, fields)?;
     let mut message = json!({
         "created_at": created_at,
         "title": title
@@ -1431,9 +1347,7 @@ pub(crate) fn build_send_content(
     if let Some(body) = body {
         message["body"] = Value::String(body.to_owned());
     }
-    if let Some(message_type) = message_type {
-        message["message_type"] = Value::String(message_type.as_str().to_owned());
-    }
+    message["message_type"] = message_type.as_str().into();
     if let Some(message_kind) = fields
         .message_kind
         .as_deref()

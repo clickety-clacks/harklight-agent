@@ -4,7 +4,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{AgentClient, V2Error, header};
-use reqwest::header::ACCEPT;
+
+pub(super) fn query_pairs<'a>(fields: &[(&'a str, Option<&'a str>)]) -> Vec<(&'a str, &'a str)> {
+    fields
+        .iter()
+        .filter_map(|&(key, value)| value.map(|value| (key, value)))
+        .collect()
+}
 
 impl AgentClient {
     pub fn account_search(
@@ -36,7 +42,7 @@ impl AgentClient {
         }
         let session = session.map(|session| session.to_string());
         let limit = limit.map(|limit| limit.to_string());
-        let query: Vec<_> = [
+        let query = query_pairs(&[
             ("session", session.as_deref()),
             ("sender", sender),
             ("message_id", message_id),
@@ -45,15 +51,8 @@ impl AgentClient {
             ("q", q),
             ("memento", memento),
             ("limit", limit.as_deref()),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key, value)))
-        .collect();
-        let mut url = self.url(&["search"])?;
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(&query);
-        }
-        let response = self.send(self.client.get(url).header(ACCEPT, "application/json"))?;
+        ]);
+        let response = self.send(self.read_request(&["search"], &query)?)?;
         let account_capable = header(&response, "harklight-account-search") == Some("1");
         let response = match Self::checked_response(response) {
             Ok(response) if account_capable => response,
@@ -139,18 +138,24 @@ impl AgentClient {
         Ok(response)
     }
 
+    pub(super) fn read_entries(
+        &self,
+        path: &[&str],
+        before: Option<&str>,
+        limit: Option<u64>,
+    ) -> Result<(Value, Option<String>), V2Error> {
+        let limit = limit.map(|limit| limit.to_string());
+        let query = query_pairs(&[("before", before), ("limit", limit.as_deref())]);
+        self.read_correlated(path, &query)
+    }
+
     pub fn account_entries(
         &self,
         item_id: &str,
         before: Option<&str>,
         limit: Option<u64>,
     ) -> Result<Value, V2Error> {
-        let limit = limit.map(|limit| limit.to_string());
-        let query: Vec<_> = [("before", before), ("limit", limit.as_deref())]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
-        let mut response = self.read(&["items", item_id, "entries"], &query)?;
+        let (mut response, _) = self.read_entries(&["items", item_id, "entries"], before, limit)?;
         response["view"] = json!("account");
         Ok(response)
     }
@@ -168,22 +173,30 @@ impl AgentClient {
         page: Option<&str>,
     ) -> Result<Value, V2Error> {
         let session = session.map(|session| session.to_string());
-        let query: Vec<_> = [
+        let query = query_pairs(&[
             ("session", session.as_deref()),
             ("page", page),
             ("sender", sender),
             ("legacy_message_id", message_id),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key, value)))
-        .collect();
+        ]);
         let (response, request_id) = self.read_correlated(&["agent", "messages"], &query)?;
-        let (_, messages) = message_page(&response, page, &request_id)?;
-        if let Some(session) = session {
-            let session = session.to_string();
-            if messages.iter().any(|message| message["session"] != session) {
-                return Err(invalid_response(&request_id));
-            }
+        let position = response["rev"]
+            .as_u64()
+            .ok_or_else(|| invalid_response(&request_id))?;
+        let messages = response["messages"]
+            .as_array()
+            .ok_or_else(|| invalid_response(&request_id))?;
+        let next = &response["next_page"];
+        if (!next.is_null()
+            && next
+                .as_str()
+                .is_none_or(|next| next.is_empty() || page == Some(next)))
+            || messages.iter().any(|message| {
+                !valid_sent_message(message, position)
+                    || session.as_ref().is_some_and(|id| message["session"] != *id)
+            })
+        {
+            return Err(invalid_response(&request_id));
         }
         Ok(response)
     }
@@ -228,13 +241,8 @@ impl AgentClient {
         before: Option<&str>,
         limit: Option<u64>,
     ) -> Result<Value, V2Error> {
-        let limit = limit.map(|limit| limit.to_string());
-        let query: Vec<_> = [("before", before), ("limit", limit.as_deref())]
-            .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
-            .collect();
         let (response, request_id) =
-            self.read_correlated(&["agent", "messages", item_id, "entries"], &query)?;
+            self.read_entries(&["agent", "messages", item_id, "entries"], before, limit)?;
         let rev = response["rev"]
             .as_u64()
             .ok_or_else(|| invalid_response(&request_id))?;
@@ -302,31 +310,6 @@ pub(super) fn valid_sent_message(message: &Value, position: u64) -> bool {
         && message["message"].is_object()
         && (message["acknowledged"].is_boolean() || message["seen"].is_boolean())
         && valid_files(&message["files"])
-}
-
-fn message_page<'a>(
-    response: &'a Value,
-    requested_page: Option<&str>,
-    request_id: &Option<String>,
-) -> Result<(u64, &'a [Value]), V2Error> {
-    let position = response["rev"]
-        .as_u64()
-        .ok_or_else(|| invalid_response(request_id))?;
-    let messages = response["messages"]
-        .as_array()
-        .ok_or_else(|| invalid_response(request_id))?;
-    let next = &response["next_page"];
-    if (!next.is_null()
-        && next
-            .as_str()
-            .is_none_or(|next| next.is_empty() || requested_page == Some(next)))
-        || messages
-            .iter()
-            .any(|message| !valid_sent_message(message, position))
-    {
-        return Err(invalid_response(request_id));
-    }
-    Ok((position, messages))
 }
 
 #[cfg(test)]
