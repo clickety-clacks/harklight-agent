@@ -191,3 +191,24 @@ fn shared_answers(resource: &mut Value, member: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn baseline_feed_translates_answer_outcomes_without_changing_advisories() {
+        assert_eq!(
+            reply(json!({"rev":3,"more":false,"changes":[
+                {"rev":3,"kind":"seen","data":{"item_id":"s","event_id":"e"}},
+                {"rev":3,"kind":"answer","data":{"answer_id":"x","terminal":{"outcome":{"kind":"seen"}}}},
+                {"rev":3,"kind":"advisory","data":{"advisory":{"kind":"unseen_interval_elapsed"}}}]})),
+            json!({"rev":3,"more":false,"changes":[
+                {"rev":3,"kind":"acknowledged","data":{"item_id":"s","event_id":"e"}},
+                {"rev":3,"kind":"answer","data":{"answer_id":"x","terminal":{"outcome":{"kind":"acknowledged"}}}},
+                {"rev":3,"kind":"advisory","data":{"advisory":{"kind":"unseen_interval_elapsed"}}}]})
+        );
+    }
+}
