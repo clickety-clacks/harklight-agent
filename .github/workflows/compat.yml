@@ -154,9 +154,15 @@ jobs:
         id: scenarios
         shell: bash
         run: |
-          if grep -qE '^  scenarios:' harness/compat/harklight/action.yml; then
+          action=harness/compat/harklight/action.yml
+          if grep -qE '^ +direct-sends\)' "$action"; then
             echo "list=compat,direct-sends,shared-feed" >> "$GITHUB_OUTPUT"
             echo "Scenarios: compat, direct-sends, shared-feed"
+          elif grep -qE '^  scenarios:' "$action"; then
+            # This action does not yet give direct-sends the other Agent of the support window, which the
+            # harness requires, so direct-sends is left out here.
+            echo "list=compat,shared-feed" >> "$GITHUB_OUTPUT"
+            echo "Scenarios: compat, shared-feed (the action at ${{ matrix.tightbeam.tag }} does not pass direct-sends its baseline Agent)"
           else
             # A harness from before the scenarios input ignores it (with a warning) and runs the compatibility set.
             echo "list=" >> "$GITHUB_OUTPUT"
