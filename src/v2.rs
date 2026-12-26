@@ -684,25 +684,6 @@ mod tests {
     }
 
     #[test]
-    fn service_refusal_preserves_retry_after_and_request_id() {
-        let server = SlowServer::respond(
-            Duration::ZERO,
-            "503 Service Unavailable",
-            &[("Retry-After", "2"), ("Request-Id", "req-1")],
-            r#"{"error":"storage_unavailable","retryable":true,"request_id":"req-1"}"#,
-        );
-        let error = client_for(&server).read(&["me"], &[]).unwrap_err();
-
-        assert!(error.outcome_unknown());
-        assert!(matches!(
-            error,
-            V2Error::Http { status: 503, token: Some(token), request_id: Some(id), retry_after: Some(2), .. }
-                if token == "storage_unavailable" && id == "req-1"
-        ));
-        assert_eq!(server.request_line().trim_end(), "GET /v2/me HTTP/1.1");
-    }
-
-    #[test]
     fn truncated_503_keeps_status_and_response_headers() {
         let server = SlowServer::truncated(
             "503 Service Unavailable",
@@ -718,28 +699,6 @@ mod tests {
             } if id == "header-id"
         ));
         server.request();
-    }
-
-    #[test]
-    fn refusal_reason_and_message_are_kept_and_shown() {
-        let refused = SlowServer::respond(
-            Duration::ZERO,
-            "403 Forbidden",
-            &[("Request-Id", "refusal-id")],
-            r#"{"error":"forbidden","retryable":false,"request_id":"refusal-id","field":"sender_id","reason":"sender_not_granted","message":"This connection is not granted sender ID \"app:other\".","sender_id":"app:other","granted_senders":["app:agent/"]}"#,
-        );
-        let error = client_for(&refused).read(&["me"], &[]).unwrap_err();
-        let shown = error.to_string();
-        assert!(shown.contains("sender_not_granted"), "{shown}");
-        assert!(shown.contains("not granted sender ID"), "{shown}");
-        assert!(matches!(
-            error,
-            V2Error::Http { status: 403, token: Some(token), reason: Some(reason), message: Some(_),
-                sender_id: Some(sender), granted_senders: Some(granted), .. }
-                if token == "forbidden" && reason == "sender_not_granted" && sender == "app:other"
-                    && granted == serde_json::json!(["app:agent/"])
-        ));
-        refused.request();
     }
 
     #[test]

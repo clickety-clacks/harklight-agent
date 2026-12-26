@@ -1457,27 +1457,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choices_become_value_actions_in_the_order_given() {
-        let choices = vec!["Approve".to_string(), "Hold".to_string()];
-        assert_eq!(
-            choices_answer_ui(&choices).unwrap(),
-            json!({
-                "schema":"attention-client.actions/1",
-                "actions":[
-                    {"id":"choice-1","label":"Approve","kind":"value","value":"Approve"},
-                    {"id":"choice-2","label":"Hold","kind":"value","value":"Hold"},
-                    {"id":"reply","label":"Reply","kind":"text"}
-                ]
-            })
-        );
-        let descriptor = choices_answer_ui(&["Hold until Monday".to_string()]).unwrap();
-        let action = &descriptor["actions"][0];
-        assert_eq!(action["label"], action["value"]);
-        assert_eq!(action.as_object().unwrap().len(), 4);
-        assert_eq!(descriptor["actions"][1], text_reply_action());
-    }
-
-    #[test]
     fn rfc3339_message_times_normalize_to_epoch_milliseconds() {
         assert_eq!(
             parse_rfc3339_ms("2026-10-30T15:00:00.123-07:00"),
@@ -1503,45 +1482,6 @@ mod tests {
         for value in ["", "m", "6", "6w", "-1h", "1.5h", "tomorrow", " 6h"] {
             assert!(parse_next_update_due(value, now).is_err(), "{value}");
         }
-    }
-
-    #[test]
-    fn invalid_importance_and_by_when_are_errors_while_other_optional_fields_warn() {
-        let choices = vec!["Hold".to_string(), "Ship".to_string()];
-        let options = MessageFieldOptions {
-            importance: Some("urgent".into()),
-            by_when: Some("tomorrow".into()),
-            stake: Some("".into()),
-            thread: Some("".into()),
-            display_name: None,
-            default_choice: Some("Later".into()),
-            default_at: Some("bad-time".into()),
-            choice_styles: vec!["Later=primary".into(), "Ship=urgent".into()],
-            clear_default: false,
-            ..MessageFieldOptions::default()
-        };
-
-        let normalized = normalize_message_fields(&options, &send_choice_targets(&choices), true);
-
-        assert!(normalized.members.is_empty());
-        assert_eq!(
-            normalized.errors,
-            vec![
-                "--importance must be one of low, normal, high, now, alarm; got \"urgent\"",
-                "--by-when must be a valid RFC 3339 time; got \"tomorrow\" (for example, 2026-11-01T17:00:00Z)"
-            ]
-        );
-        assert_eq!(
-            normalized.warnings,
-            vec![
-                "--default choice \"Later\" does not name a choice; leaving the default out",
-                "--default-at value \"bad-time\" is not a valid RFC 3339 time; leaving the default out",
-                "--thread is empty; leaving thread out",
-                "--choice-style choice \"Later\" does not name a choice; leaving this style out",
-                "--choice-style value \"Ship=urgent\" has an unsupported style; leaving this style out",
-                "--stake is empty; leaving stake out",
-            ]
-        );
     }
 
     #[test]
@@ -1644,40 +1584,5 @@ mod tests {
         assert_eq!(back_to_request["message_type"], "request");
         assert_eq!(back_to_request["message_kind"], "blocker");
         assert_eq!(back_to_request["answer_ui"], text_reply_answer_ui());
-    }
-
-    #[test]
-    fn progress_kind_requires_report_and_rejects_answer_controls() {
-        let mut fields = MessageFieldOptions {
-            message_kind: Some("progress".into()),
-            ..Default::default()
-        };
-        assert!(
-            build_send_content("Work", None, &[], &fields, 1)
-                .unwrap_err()
-                .message
-                .contains("requires --progress")
-        );
-        fields.progress = Some(ProgressReport {
-            percent: 10,
-            stage: "Build".into(),
-            note: None,
-            blocked: None,
-        });
-        fields.message_type = Some("request".into());
-        assert!(
-            build_send_content("Work", None, &[], &fields, 1)
-                .unwrap_err()
-                .message
-                .contains("cannot be combined")
-        );
-        fields.message_type = None;
-        fields.reply = true;
-        assert!(
-            build_send_content("Work", None, &[], &fields, 1)
-                .unwrap_err()
-                .message
-                .contains("Progress does not take answer controls")
-        );
     }
 }

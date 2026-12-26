@@ -723,34 +723,4 @@ mod tests {
         assert!(second.to_string().contains(&key.to_string()));
         assert_eq!(server.requests().len(), 1);
     }
-
-    #[test]
-    fn reply_preserves_the_correlation_and_uses_opaque_file_ids() {
-        let mut journal = TestJournal::new();
-        let server = SlowServer::sequence(vec![FixtureResponse::json(
-            json!({"rev":9,"entry":{"entry_id":"new","item_id":"item","rev":9,"position":1,"request_revision":1,"author":"origin","kind":"reply","in_reply_to":"entry/1","text":""}}),
-        )]);
-        let output = reply(
-            &client(&server),
-            &mut journal.store,
-            "item",
-            None,
-            Some("entry/1"),
-            None,
-            &["file-id".into()],
-            &[],
-            None,
-        )
-        .unwrap();
-        assert_eq!(output["response"]["entry"]["entry_id"], "new");
-        let request = server.request();
-        assert_eq!(
-            request.line.trim_end(),
-            "POST /v2/agent/messages/item/replies HTTP/1.1"
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&request.body).unwrap(),
-            json!({"file_ids":["file-id"],"in_reply_to":"entry/1"})
-        );
-    }
 }

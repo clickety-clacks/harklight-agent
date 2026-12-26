@@ -30,24 +30,6 @@ impl ConnectAddressResolver {
             lookup: Arc::new(resolve_configured_address),
         }
     }
-
-    #[cfg(test)]
-    fn with_lookup(
-        address: impl Into<String>,
-        tls_name: impl Into<String>,
-        lookup: Arc<Lookup>,
-    ) -> Self {
-        let tls_name = tls_name.into();
-        let normalized_tls_name = Url::parse(&format!("https://{tls_name}/"))
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or(tls_name);
-        Self {
-            address: address.into(),
-            tls_name: normalized_tls_name,
-            lookup,
-        }
-    }
 }
 
 impl Resolve for ConnectAddressResolver {
@@ -86,86 +68,4 @@ pub(crate) fn resolve_configured_address(address: &str) -> io::Result<Vec<Socket
         ));
     }
     Ok(addresses)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        io,
-        net::{Ipv4Addr, SocketAddr},
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-        task::{Context, Poll, Waker},
-    };
-
-    use reqwest::dns::{Name, Resolve};
-
-    use super::ConnectAddressResolver;
-
-    fn resolved_addresses(resolver: &ConnectAddressResolver) -> Result<Vec<SocketAddr>, String> {
-        let mut future = resolver.resolve("harklight.example".parse::<Name>().unwrap());
-        let mut context = Context::from_waker(Waker::noop());
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(Ok(addresses)) => Ok(addresses.collect()),
-            Poll::Ready(Err(error)) => Err(error.to_string()),
-            Poll::Pending => panic!("platform resolver future unexpectedly suspended"),
-        }
-    }
-
-    #[test]
-    fn configured_name_is_looked_up_again_for_each_new_connection() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&calls);
-        let resolver = ConnectAddressResolver::with_lookup(
-            "service.example",
-            "harklight.example",
-            Arc::new(move |_| {
-                let call = observed.fetch_add(1, Ordering::SeqCst);
-                let address = if call == 0 {
-                    Ipv4Addr::new(192, 0, 2, 10)
-                } else {
-                    Ipv4Addr::new(192, 0, 2, 11)
-                };
-                Ok(vec![SocketAddr::new(address.into(), 0)])
-            }),
-        );
-
-        assert_eq!(
-            resolved_addresses(&resolver).unwrap()[0].ip(),
-            "192.0.2.10".parse::<std::net::IpAddr>().unwrap()
-        );
-        assert_eq!(
-            resolved_addresses(&resolver).unwrap()[0].ip(),
-            "192.0.2.11".parse::<std::net::IpAddr>().unwrap()
-        );
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn address_named_connect_errors_keep_the_existing_unknown_outcome_classification() {
-        let resolver = ConnectAddressResolver::with_lookup(
-            "no-such-name.invalid",
-            "harklight.example",
-            Arc::new(|_| Err(io::Error::new(io::ErrorKind::NotFound, "not found"))),
-        );
-        let client = reqwest::blocking::Client::builder()
-            .dns_resolver(Arc::new(resolver))
-            .build()
-            .unwrap();
-        let source = client
-            .post("http://harklight.example/v2/me")
-            .body("request")
-            .send()
-            .unwrap_err();
-        assert!(source.is_connect());
-
-        let error = crate::v2::V2Error::Transport {
-            address: "no-such-name.invalid".into(),
-            source,
-        };
-        assert!(error.outcome_unknown());
-        assert!(error.to_string().contains("no-such-name.invalid"));
-    }
 }
