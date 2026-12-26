@@ -47,6 +47,8 @@ pub(super) fn send_target() -> Option<WakeTarget> {
         .and_then(|header| header["cwd"].as_str().map(PathBuf::from))
         .or_else(|| env::current_dir().ok());
     Some(WakeTarget {
+        team: None,
+        scope: None,
         kind: "pi".into(),
         executable,
         conversation: file.into_os_string().into_string().ok()?,

@@ -171,7 +171,7 @@ impl EnrolledIdentity {
         }
     }
 
-    pub(crate) fn server_binding(&self) -> String {
+    pub fn server_binding(&self) -> String {
         let ca = hex::encode(Sha256::digest(&self.ca_pem));
         let identity = (
             self.name.as_str(),

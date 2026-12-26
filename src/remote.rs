@@ -37,9 +37,40 @@ struct Output {
 /// arguments that refer to files on the connection host.
 fn allowed(operation: &str, name: &str) -> bool {
     match operation {
+        "team" => name == "name",
+        "capabilities" | "groups" => false,
+        "revise" => matches!(
+            name,
+            "item-id"
+                | "base-revision"
+                | "display-name"
+                | "importance"
+                | "kind"
+                | "clear-alarm"
+                | "by-when"
+                | "stake"
+                | "ask"
+                | "default"
+                | "default-at"
+                | "clear-default"
+                | "choice-style"
+                | "title"
+                | "body"
+                | "type"
+                | "reply"
+                | "choice"
+                | "clear-choices"
+                | "memento"
+                | "clear-mementos"
+                | "op-id"
+                | "shared"
+                | "groups"
+        ),
         "send" => matches!(
             name,
-            "session"
+            "team"
+                | "to"
+                | "session"
                 | "sender-id"
                 | "display-name"
                 | "type"
@@ -75,7 +106,8 @@ fn allowed(operation: &str, name: &str) -> bool {
         ),
         "read" => matches!(
             name,
-            "session"
+            "team"
+                | "session"
                 | "all-sessions"
                 | "after"
                 | "snapshot"
@@ -132,13 +164,17 @@ fn supported(operation: &str) -> bool {
             | "retry"
             | "journal-id"
             | "accounts"
+            | "team"
+            | "capabilities"
+            | "groups"
+            | "revise"
     )
 }
 
 fn mutate(operation: &str) -> bool {
     matches!(
         operation,
-        "send" | "reply" | "retract" | "receipt" | "result"
+        "send" | "reply" | "retract" | "receipt" | "result" | "revise"
     )
 }
 
@@ -187,7 +223,10 @@ fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
         {
             continue;
         }
-        let name = arg.get_long().ok_or("Unsupported positional argument")?;
+        let name = arg
+            .get_long()
+            .or_else(|| (operation == "team" && arg.get_id() == "name").then_some("name"))
+            .ok_or("Unsupported positional argument")?;
         if !allowed(operation, name) {
             return Err(format!("--{name} is unavailable through a shared Agent"));
         }
@@ -348,6 +387,10 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
     }
     command.arg(&request.operation);
     for (name, values) in request.options {
+        if request.operation == "team" && name == "name" {
+            command.args(values);
+            continue;
+        }
         if !allowed(&request.operation, &name) {
             return refusal(format!("--{name} is unavailable through a shared Agent"));
         }

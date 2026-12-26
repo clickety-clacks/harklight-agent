@@ -27,6 +27,8 @@ pub(super) fn send_target() -> Option<WakeTarget> {
         return None;
     }
     Some(WakeTarget {
+        team: None,
+        scope: None,
         kind: "claude-channel".into(),
         conversation: session.to_string(),
         executable: PathBuf::new(),

@@ -11,6 +11,8 @@ use super::{Connection, Delivery, Result, WakeDelivery, WakeTarget, find_program
 
 pub(super) fn target(conversation: String, home: Option<PathBuf>) -> WakeTarget {
     let mut target = WakeTarget {
+        team: None,
+        scope: None,
         kind: "tightbeam".into(),
         conversation,
         executable: PathBuf::from("tightbeam"),
@@ -78,10 +80,14 @@ pub(super) fn wake(
     let target = &delivery.target;
     let key = serde_json::to_string(&(&connection.device_id, &delivery.event))?;
     let prompt = if target.kind == "tightbeam-reference" {
+        let reference = json!({
+            "account": account,
+            "session_handle": delivery.session,
+            "team": target.team,
+            "scope": target.scope.as_deref().unwrap_or("account"),
+        });
         format!(
-            "A Harklight update is ready. Read it from your remote Agent using account {} and session {}.",
-            harklight_agent::account::shell_word(account),
-            delivery.session
+            "A Harklight update is ready. Read it from the same remote Agent using this reference: {reference}"
         )
     } else {
         let update = json!({

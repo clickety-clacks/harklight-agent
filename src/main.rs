@@ -22,6 +22,7 @@ mod selection;
 mod service;
 mod setup;
 mod skill;
+mod teams;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -148,6 +149,12 @@ enum Command {
     )]
     #[command(group(ArgGroup::new("recipients").args(["people", "group_id", "group_name"])))]
     Send {
+        /// Resolve caller keys from this connection’s named address book.
+        #[arg(long)]
+        team: Option<String>,
+        /// Audience key: user:KEY or group:KEY. Repeat for named people.
+        #[arg(long = "to", requires = "team", conflicts_with_all = ["people", "group_id", "group_name"])]
+        to: Vec<String>,
         /// Attach a memento to track this message back to any internal data structure
         /// (for example a Progress message's topline ID). Stored exactly as given;
         /// only agents see it. Repeat to attach several.
@@ -406,6 +413,12 @@ enum Command {
     },
     /// List groups the authenticated person has joined.
     Groups,
+    /// Read or replace a caller address book on this connection. Editing is local only.
+    Team {
+        name: String,
+        #[arg(long)]
+        set_json: Option<String>,
+    },
     /// List sent messages, newest first.
     Messages {
         /// Enable shared conversation projections on this command.
@@ -1002,6 +1015,9 @@ impl FeedArgs {
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("pending_action").args(["prepare", "resume"])))]
 struct ReadArgs {
+    /// Add caller_user for uniquely mapped human speakers.
+    #[arg(long)]
+    team: Option<String>,
     #[command(flatten)]
     feed: FeedArgs,
     /// Read a caller-owned pending baseline without opening the Agent journal.
@@ -1245,6 +1261,7 @@ fn main() {
             unreachable!("setup and service run before other commands")
         }
         Command::Accounts => run_accounts(&cli),
+        Command::Team { name, set_json } => teams::command(&cli, name, set_json.as_deref()),
         Command::Read(args) if args.pending || remote_pending_read(args) => {
             run_pending_read(&cli, args)
         }
@@ -1493,7 +1510,9 @@ fn run_pending_read(cli: &Cli, args: &ReadArgs) {
         None => client,
     };
     let mut stdout = io::stdout().lock();
+    let aliases = teams::read_map(cli, args.team.as_deref());
     let mut output = |value: &Value| {
+        let value = teams::attribute(value, aliases.as_ref());
         writeln!(stdout, "{value}")?;
         stdout.flush()
     };
@@ -1590,7 +1609,13 @@ fn run_device_feed(cli: &Cli, args: Option<&FeedArgs>, mode: feed::Mode) {
         feed::Mode::Follow | feed::Mode::Next => "listen: live updates paused",
     };
     let mut stdout = io::stdout().lock();
+    let aliases = if let Command::Read(args) = &cli.command {
+        teams::read_map(cli, args.team.as_deref())
+    } else {
+        None
+    };
     let result = feed::run(&client, &journal, session, start, mode, |value| {
+        let value = teams::attribute(value, aliases.as_ref());
         writeln!(stdout, "{value}")?;
         stdout.flush()
     });
@@ -2025,8 +2050,14 @@ fn run_device_write(cli: &Cli) {
             group_name,
             organization,
             decider_id,
+            team,
+            to,
             ..
         } => {
+            let audience = teams::resolve(cli, team.as_deref(), to);
+            let people = audience.as_ref().map_or(people, |a| &a.people);
+            let group_id = audience.as_ref().map_or(group_id, |a| &a.group);
+            let organization = audience.as_ref().map_or(organization, |a| &a.organization);
             let progress = progress
                 .zip(progress_stage.as_ref())
                 .map(|(percent, stage)| ProgressReport {

@@ -9,6 +9,10 @@ use super::{JournalError, JournalStore, OperationRecord};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WakeTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub kind: String,
     pub conversation: String,
     pub executable: PathBuf,
@@ -21,6 +25,7 @@ pub struct WakeTarget {
     pub cwd: Option<PathBuf>,
 }
 
+#[derive(Clone)]
 pub struct WakeDelivery {
     pub event: String,
     pub session: String,
