@@ -211,4 +211,12 @@ mod tests {
                 {"rev":3,"kind":"advisory","data":{"advisory":{"kind":"unseen_interval_elapsed"}}}]})
         );
     }
+
+    #[test]
+    fn bulk_acknowledge_routes_to_seen_on_an_older_applied_version() {
+        assert_eq!(
+            route(&["items", "acknowledge"], Some("2026-12-09")),
+            ["items", "seen"]
+        );
+    }
 }

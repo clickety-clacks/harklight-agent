@@ -1251,6 +1251,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn only_follow_and_focus_retry_an_identity_refusal() {
+        let source = reqwest::blocking::Client::new()
+            .get("not a URL")
+            .build()
+            .unwrap_err();
+        let error = FeedError::Api(V2Error::IdentityNotAccepted { source });
+        assert_eq!(retry_delay(&Mode::Read, &error), None);
+        assert_eq!(retry_delay(&Mode::Next, &error), None);
+        assert_eq!(retry_delay(&Mode::Follow, &error), Some(0));
+        assert_eq!(retry_delay(&Mode::Focus, &error), Some(0));
+    }
+
     struct Scratch(PathBuf);
 
     impl Drop for Scratch {
