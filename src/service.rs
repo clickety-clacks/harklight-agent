@@ -150,7 +150,7 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
     if !eligible(cli) && (tightbeam.is_none() || !selection::names_account(cli)) {
         return None;
     }
-    let target = if env::var_os("HARKLIGHT_REMOTE_CALL").is_some() {
+    let mut target = if env::var_os("HARKLIGHT_REMOTE_CALL").is_some() {
         let session = tightbeam?;
         let Some(base) = env::var_os("HARKLIGHT_REMOTE_WAKE_BASE") else {
             eprintln!(
@@ -170,6 +170,8 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
             return None;
         }
         WakeTarget {
+            team: None,
+            scope: None,
             kind: "codex".into(),
             conversation: env::var("CODEX_THREAD_ID")
                 .ok()?
@@ -185,6 +187,27 @@ pub(crate) fn send_target(cli: &Cli) -> Option<WakeTarget> {
             cwd: None,
         }
     };
+    if let crate::Command::Send {
+        team,
+        to,
+        people,
+        group_id,
+        group_name,
+        ..
+    } = &cli.command
+    {
+        target.team = team.clone();
+        target.scope = if group_id.is_some()
+            || group_name.is_some()
+            || to.iter().any(|k| k.starts_with("group:"))
+        {
+            Some("groups".into())
+        } else if !people.is_empty() || !to.is_empty() {
+            Some("shared".into())
+        } else {
+            None
+        };
+    }
     let base = root().ok()?;
     if !base.join("connections").is_dir() {
         eprintln!(
@@ -452,6 +475,26 @@ fn deliver_and_confirm(
     account: &str,
     delivery: &WakeDelivery,
 ) -> Result<Delivery> {
+    let mut attributed;
+    let delivery = if let Some(team) = delivery
+        .target
+        .team
+        .as_deref()
+        .filter(|_| delivery.target.kind != "tightbeam-reference")
+    {
+        attributed = delivery.clone();
+        let map = EnrolledIdentity::load_with_device_port(
+            &connection.identity_dir,
+            &connection.ca_file,
+            connection.device_port,
+        )
+        .ok()
+        .and_then(|identity| crate::teams::load_identity(&identity, team).ok());
+        attributed.update = crate::teams::attribute(&delivery.update, map.as_ref());
+        &attributed
+    } else {
+        delivery
+    };
     let mut journal = journal(connection)?;
     if delivery.target.kind == "claude-channel" {
         return claude_channel::offer(&journal, &connection.device_id, delivery);

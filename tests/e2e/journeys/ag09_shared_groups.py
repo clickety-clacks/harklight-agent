@@ -1,6 +1,8 @@
 """AG-09 Shared messages and groups, with both turned on."""
 import json
+import os
 import time
+from uuid import uuid4
 
 from harness import DEADLINE, Failed
 
@@ -45,6 +47,8 @@ def theirs(person, sent_item, *scope):
 
 
 def run(j):
+    if os.environ.get("HARKLIGHT_E2E_HOSTED_STACK"):
+        return hosted(j)
     name, agent, people, devices = start(j)
     alice, bob = devices["alice"], devices["bob"]
     sender = j.sender()
@@ -56,8 +60,35 @@ def run(j):
         return agent.ok("send", "--session", "new", "--sender-id", sender, "--type", "request",
                         "--title", j.unique("Shared"), "--choice", "Yes", "--choice", "No", *args)
 
+    # A calling system owns keys; the Agent owns their connection-scoped mapping.
+    book = {"users": {"reviewer": people["alice"], "writer": people["bob"]}, "groups": {}}
+    j.equal(agent.ok("team", "project", "--set-json", json.dumps(book)), book,
+            "the caller stores its named address book")
+    j.equal(agent.ok("team", "project"), book, "the caller reads its map")
+    agent.ok("team", "other", "--set-json", '{"users":{},"groups":{}}')
+    j.equal(agent.ok("team", "project"), book, "another map does not replace it")
+    missing = agent.refused("send", "--session", "new", "--sender-id", sender,
+                           "--type", "fyi", "--title", j.unique("Missing"),
+                           "--team", "project", "--to", "user:absent", "--to", "group:absent")
+    j.check("user:absent" in missing.text and "group:absent" in missing.text,
+            "missing caller keys are reported together")
+
+    # A prepared operation retains its resolved audience when the caller edits the map.
+    op = str(uuid4())
+    prepared = shared_send("--team", "project", "--to", "user:reviewer",
+                           "--prepare", "--op-id", op)
+    j.check(prepared["kind"] != "committed", "mapped send can be prepared offline")
+    edited = {"users": {"reviewer": people["bob"]}, "groups": {}}
+    agent.ok("team", "project", "--set-json", json.dumps(edited))
+    committed = agent.ok("send", "--execute", "--op-id", op)
+    retried = agent.ok("retry", "--op-id", op)
+    j.equal(retried["item_id"], committed["item_id"], "retry after a map edit keeps the original item")
+    j.check(theirs(alice, committed["item_id"]) and not theirs(bob, committed["item_id"]),
+            "the resolved audience stays pinned to the prepared operation")
+    agent.ok("team", "project", "--set-json", json.dumps(book))
+
     # To several people.
-    sent = shared_send("--person-id", people["alice"], "--person-id", people["bob"])
+    sent = shared_send("--team", "project", "--to", "user:reviewer", "--to", "user:writer")
     item, session = sent["item_id"], sent["session_handle"]
     for_alice, for_bob = theirs(alice, item), theirs(bob, item)
     j.check(for_alice and for_bob, "each person named receives the shared request")
@@ -73,8 +104,8 @@ def run(j):
         """Shared activity is followed with the caller's position and continuation."""
         end = time.monotonic() + DEADLINE
         while time.monotonic() < end:
-            lines = j.next_changes(agent, "--session", session, "--shared", "--ack2",
-                                   "--after", cursor["after"], "--continuation", cursor["continuation"],
+            lines = agent.lines("read", "--session", session, "--shared", "--ack2",
+                                   "--team", "project", "--after", cursor["after"], "--continuation", cursor["continuation"],
                                    deadline=max(1, end - time.monotonic()))
             for line in lines:
                 cursor["after"] = line.get("rev", cursor["after"])
@@ -84,9 +115,11 @@ def run(j):
                 return found[0]
         raise Failed(f"listen never delivered {what}")
 
-    hear(lambda data: people["alice"] in json.dumps(data), "alice's answer")
+    answered = hear(lambda data: people["alice"] in json.dumps(data), "alice's answer")
+    j.equal(answered["data"].get("caller_user"), "reviewer", "answers carry the caller's user key")
     bob.ok("person-reply", "--item-id", for_bob, "--shared", "--text", "from bob")
     line = hear(lambda data: data.get("text") == "from bob", "bob's chat")
+    j.equal(line["data"].get("caller_user"), "writer", "Chat carries the caller key after an answer")
     j.check(people["bob"] in json.dumps(line), "the sender hears each person's chat with who wrote it")
     agent.ok("receipt", "--item-id", item, "--shared", "--entry-id", line["data"]["entry_id"])
     agent.ok("reply", "--item-id", item, "--shared", "--body", "to bob only",
@@ -100,7 +133,7 @@ def run(j):
     j.check(late.json["error"], "no chat is accepted after it")
 
     # One decider.
-    decided = shared_send("--person-id", people["alice"], "--person-id", people["bob"],
+    decided = shared_send("--team", "project", "--to", "user:reviewer", "--to", "user:writer",
                           "--decider-id", people["bob"])["item_id"]
     hers = theirs(alice, decided)
     j.check(hers, "the person who is not the decider still receives the request")
@@ -130,7 +163,10 @@ def run(j):
                      {}, GROUPS, server=name)
     listed = agent.ok("groups")
     j.check(group in json.dumps(listed) and label in json.dumps(listed), "groups lists what the person joined")
-    for selector in (["--group-id", group], ["--group-name", label]):
+    book["groups"]["reviewers"] = group
+    agent.ok("team", "project", "--set-json", json.dumps(book))
+    for selector in (["--group-id", group], ["--group-name", label],
+                     ["--team", "project", "--to", "group:reviewers"]):
         sent = shared_send(*selector)["item_id"]
         j.check(theirs(bob, sent, "--groups"), f"a send with {selector[0]} reaches the group's members")
     got = agent.ok("message-get", "--item-id", sent, "--shared", "--groups")
@@ -141,3 +177,42 @@ def run(j):
 
 
 JOURNEYS = [Journey("AG-09 shared messages and groups", ["shared-groups"], run)]
+
+
+def hosted(j):
+    """The same caller map on a fresh Hosted organization, locally and remotely."""
+    from .ag16_reply_service import expose, free_port
+    agent, _ = j.hosted("teams", org=True)
+    person = agent  # The enrolled synthetic person uses the same Hosted connection.
+    capabilities = agent.ok("capabilities")
+    j.check(capabilities["person_id"], "Hosted discovers a stable person ID")
+    book = {"users": {"operator": capabilities["person_id"]}, "groups": {}}
+    agent.ok("team", "project", "--set-json", json.dumps(book))
+    port = free_port()
+    with expose(j, agent, port):
+        remote = j.client(name="hosted-satellite", env={
+            "HARKLIGHT_REMOTE": f"http://127.0.0.1:{port}"})
+        for client in (agent, remote):
+            audience, scope = "user:operator", "--shared"
+            j.equal(client.ok("team", "project"), book, "Hosted map readback across both surfaces")
+            sent = j.send(client, "--team", "project", "--to", audience,
+                          "--choice", "Yes", "--choice", "No")
+            own = theirs(person, sent.item, *(["--groups"] if scope == "--groups" else []))
+            j.check(own, "the mapped Hosted recipient sees the request")
+            person.ok("answer", "--item-id", own, scope, "--request-revision", "1",
+                      "--choice", "choice-1")
+            person.ok("person-reply", "--item-id", own, scope, "--text", "Hosted Chat after answer")
+            flags = ("--session", sent.session, scope, "--team", "project", "--pending")
+            prepared = client.ok("read", *flags, "--prepare")
+            lines = client.lines("read", *flags, "--resume", prepared["token"])
+            data = [line["data"] for line in lines if line.get("data", {}).get("caller_user") == "operator"]
+            j.check(any(d.get("text") == "Hosted Chat after answer" for d in data),
+                    "Hosted Chat after answer carries the caller user through either surface")
+            j.check(any("terminal" in d for d in data), "Hosted answer carries the caller user")
+            chat = next(d for d in data if d.get("text") == "Hosted Chat after answer")
+            answer = next(d["terminal"] for d in data if d.get("terminal", {}).get("answer_id"))
+            for identifier, value in (("--entry-id", chat["entry_id"]), ("--answer-id", answer["answer_id"])):
+                receipt = client.ok("receipt", "--item-id", sent.item, scope, identifier, value)
+                j.equal(receipt["kind"], "committed", "Hosted observed Chat and answer receipts commit")
+            got = client.ok("message-get", "--item-id", sent.item, scope)
+            j.check(sent.item in json.dumps(got), "Hosted mapped send can be looked up")

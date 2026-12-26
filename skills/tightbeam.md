@@ -124,3 +124,19 @@ harklight-agent --account "$ACCOUNT" listen --follow --session "$SESSION"
 ```
 
 For a service-routed conversation, let the service own delivery to Tightbeam.
+
+### Caller-owned Teams addressing
+
+For new team conversations, choose the interested users or group, defaulting to
+the work owner, and call the Agent CLI directly with `--team` and `--to` as in
+Caller teams and people. The Agent alone translates caller keys. Keep Tightbeam
+user, account and group records neutral. Use `user-accounts` for connection
+preferences. Save the team and scope alongside the remote endpoint, account
+and conversation handles; use them when reading a reference-only wake.
+
+These new sends bypass the neutral `people-*` messaging path and have no
+Tightbeam offline queue or `people-status` record. Report an unavailable Agent
+to the caller. Keep formal decisions on Tightbeam's existing decision path;
+a team answer does not automatically rule on a decision request. Finish legacy
+conversations and uncertain operations on their saved routes. Relay retirement,
+release and activation are separate work.

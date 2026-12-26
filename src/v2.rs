@@ -138,6 +138,7 @@ impl AgentClient {
         let mut capabilities = serde_json::json!({
             "features": me["features"].as_object().cloned().unwrap_or_default(),
             "server_id": me["server"]["id"],
+            "person_id": me["principal"]["person_id"],
             "shared_messages": shared,
             "groups": shared && me["features"]["groups"] == true,
         });

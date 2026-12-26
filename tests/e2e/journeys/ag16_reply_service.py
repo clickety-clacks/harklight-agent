@@ -673,23 +673,94 @@ sys.exit(int(failed))
     through, faulty = j.through_proxy(shared, server=name)
     grouped = enroll_as("grouped", through)
     shared_port = free_port()
-    with expose(j, agent, shared_port):
+    (home / "keyed-wake").touch()
+    @contextmanager
+    def group_replies():
+        with log.open("a") as output:
+            process = start_service(output)
+            try:
+                yield
+            finally:
+                process.terminate()
+                process.wait(timeout=10)
+
+    with group_replies(), expose(j, agent, shared_port, "--tightbeam-profile", f"team={home / 'group-gateway'}"):
         client = j.client(name="group-satellite", env={
             "HARKLIGHT_REMOTE": f"http://127.0.0.1:{shared_port}",
             "HARKLIGHT_ACCOUNT": "grouped",
+            "HARKLIGHT_REMOTE_WAKE_PROFILE": "team",
+            "TIGHTBEAM_HARKLIGHT_SESSION": other_origin,
         })
-        remote_group = j.send(client, "--group-id", group, "--choice", "Yes", "--choice", "No")
-        flags = ("--session", remote_group.session, "--groups", "--pending")
+        discovered = client.ok("capabilities")
+        j.equal(discovered["person_id"], people["owner"], "remote capabilities discovers the account person")
+        j.check(discovered["server_id"], "remote capabilities identifies the Server")
+        book = {"users": {"reviewer": people["alice"]}, "groups": {"reviewers": group}}
+        grouped.ok("team", "project", "--set-json", json.dumps(book))
+        refused_edit = client.refused("team", "project", "--set-json", json.dumps(book))
+        j.check("unavailable" in refused_edit.text, "remote callers cannot edit the local address book")
+        j.equal(client.ok("team", "project"), book,
+                "an unenrolled client reads the daemon account's map")
+        absent_book = client.with_env(HARKLIGHT_ACCOUNT="codex").run("team", "project")
+        j.check(absent_book.code != 0, "another account cannot read this account's map")
+        grouped.ok("team", "first", "--set-json", json.dumps(book))
+        named = j.send(client, "--team", "first", "--to", "user:reviewer", "--reply")
+        remote_group = j.send(client, "--team", "project", "--to", "group:reviewers", "--reply", "--choice", "Yes", "--choice", "No",
+                              session=named.session)
+        revised = client.ok("revise", "--item-id", remote_group.item, "--groups",
+                            "--base-revision", "1", "--title", j.unique("Mapped remote revision"))
+        j.equal(revised["kind"], "committed", "the remote mapped message can be revised")
+        lookup = client.ok("message-get", "--item-id", remote_group.item, "--shared", "--groups")
+        j.check(remote_group.item in json.dumps(lookup), "remote lookup finds the mapped send")
+        flags = ("--session", remote_group.session, "--groups", "--team", "project", "--pending")
         place = client.ok("read", *flags, "--prepare")
         remote_group_item = theirs(devices["alice"], remote_group.item, "--groups")
         devices["alice"].ok("person-reply", "--item-id", remote_group_item, "--groups",
                             "--text", "Chat in a group through the shared Agent")
+        references = home / "tightbeam-references"
+        def reference_for_group():
+            if not references.exists():
+                return None
+            for _, _, _, prompt in json_lines(references.read_text()):
+                if remote_group.session in prompt and '"team":"project"' in prompt.replace(" ", ""):
+                    return json.loads(prompt.split("reference: ", 1)[1])
+        wait_until(lambda: reference_for_group(), "the mapped group emits a scoped reference")
+        reference = reference_for_group()
+        j.equal((reference["team"], reference["scope"]), ("project", "groups"),
+                "a reused session wakes with the originating item's team and group scope")
         resumed = client.lines("read", *flags, "--resume", place["token"])
-        changes = client.lines("read", "--session", remote_group.session, "--groups", "--ack2",
+        changes = client.lines("read", "--session", remote_group.session, "--groups", "--team", "project", "--ack2",
                                "--after", str(place["rev"]), "--continuation", place["continuation"])
         j.equal(resumed[-1]["kind"], "baseline_complete", "remote reads can resume a shared baseline")
         j.check("Chat in a group through the shared Agent" in json.dumps(resumed + changes),
                 "the shared Agent returns group Chat through the caller's feed")
+        attributed = [line["data"] for line in resumed + changes
+                      if line.get("data", {}).get("text") == "Chat in a group through the shared Agent"]
+        j.check(attributed and all(data.get("caller_user") == "reviewer" for data in attributed),
+                "remote group Chat is attributed through the selected map")
+        # Observe fresh turns without a service route or an ack2 reader serving them first.
+        observer = client.without_env("TIGHTBEAM_HARKLIGHT_SESSION", "HARKLIGHT_REMOTE_WAKE_PROFILE")
+        for audience, scope in (("user:reviewer", "--shared"), ("group:reviewers", "--groups")):
+            fresh = j.send(observer, "--team", "project", "--to", audience,
+                           "--choice", "Yes", "--choice", "No")
+            own = theirs(devices["alice"], fresh.item, *(["--groups"] if scope == "--groups" else []))
+            devices["alice"].ok("person-reply", "--item-id", own, scope, "--text", "Observed remote Chat")
+            devices["alice"].ok("answer", "--item-id", own, scope,
+                                "--request-revision", "1", "--choice", "choice-1")
+            observed_flags = ("--session", fresh.session, scope, "--team", "project", "--pending")
+            prepared = observer.ok("read", *observed_flags, "--prepare")
+            observed = observer.lines("read", *observed_flags, "--resume", prepared["token"])
+            entries = [line["data"] for line in observed
+                       if line.get("data", {}).get("text") == "Observed remote Chat"]
+            answers = [line["data"]["terminal"] for line in observed
+                       if line.get("data", {}).get("terminal", {}).get("answer_id")]
+            j.check(entries and answers, "remote observation returns both fresh Chat and answer")
+            j.check(not entries[0].get("delivery", {}).get("delivered"),
+                    "observation leaves the Chat unserved before the receipt")
+            for identifier, value in (("--entry-id", entries[0]["entry_id"]),
+                                      ("--answer-id", answers[0]["answer_id"])):
+                receipt = observer.ok("receipt", "--item-id", fresh.item, scope, identifier, value)
+                j.equal(receipt["kind"], "committed",
+                        f"remote {scope} {identifier} receipt commits after observation")
     group_thread = str(uuid4())
     grouped_sender = grouped.with_env(CODEX_THREAD_ID=group_thread)
     sent = j.send(grouped_sender, "--group-id", group, "--choice", "Yes", "--choice", "No")

@@ -324,7 +324,7 @@ class Journey:
         """The person's own client, used through the Agent's person commands."""
         return self.identity("device", name, **kw)
 
-    def hosted(self, name="agent"):
+    def hosted(self, name="agent", org=False):
         """A fresh account on a Hosted stack, an Agent connected to it, and the account's
         person, for a journey's Hosted leg. HARKLIGHT_E2E_HOSTED_STACK names the Hosted
         repository's `hosted-stack`, and --stack is that Hosted stack's stack.json.
@@ -344,7 +344,7 @@ class Journey:
             return json_lines(done.stdout)[-1]
 
         self._count += 1
-        email = stack("account")["email"]
+        email = stack("account", *(["--org"] if org else []))["email"]
         connected = stack("connect-agent", "--email", email, "--name", f"{name}-{self.token}-{self._count}",
                           "--agent", self.suite.agent)
         enrolled = Client(self, self.suite.agent,

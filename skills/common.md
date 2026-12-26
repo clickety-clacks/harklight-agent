@@ -83,3 +83,58 @@ use `mementos: []` to clear them on an update.
 
 To change only mementos, omit the title on `revise`, or the percent and stage on
 `progress`. Agent revision and search advance; the person’s message, feed and Seen state stay unchanged.
+
+## Caller teams and people
+
+Any caller can keep its own named address book on the Agent holding the login.
+Select the sending connection with `--account`. On that computer, replace a map:
+
+```sh
+harklight-agent --account work team studio --set-json '{"organization_id":"org7","users":{"jo":"p17","lee":"p24"},"groups":{"marketing":"g9"}}'
+```
+
+Omit `--set-json` to read it. Maps belong to the enrolled Server and connection;
+use separate map names for callers with different user keys. Editing is local;
+lookup also works through `HARKLIGHT_REMOTE`. `capabilities` reports the connected
+`person_id`; people can share that ID. `groups` lists joined groups with their
+organization IDs. These commands also work remotely. A known group ID needs no
+local roster. Harklight owns membership, opt-in, mute and leave.
+
+```sh
+harklight-agent --account work send --team studio --to group:marketing --session new --sender-id Launch --type request --title 'Ready to publish?' --reply
+harklight-agent --account work send --team studio --to user:jo --to user:lee --session new --sender-id Launch --type request --title 'Which day?' --reply
+```
+
+Missing keys are returned without sending. Choose named people or one group.
+Organization is optional for named people: the Server chooses the sole common
+organization or returns `organization_required` with choices. Explicit `--organization`
+overrides the map for named people when selecting from those choices. A group selects
+its organization; organization alone is never an audience. Raw `--person-id`,
+`--group-id`, `--group-name` and `--organization` remain available. Keep distinct
+`--sender-id` values for distinct callers; `--display-name` supplies a friendly
+sender alias and is also forwarded remotely.
+
+Save endpoint, account, team, scope, `session_handle`, `item_id` and `op_id`.
+An uncertain write must use `retry --op-id` on the same connection. Resolved IDs
+are journaled: editing a map cannot redirect that retry. Remote wakes carry
+only a reference including team and scope. Read the payload before acknowledging
+Chat or an answer; a wake is not a receipt.
+
+```sh
+harklight-agent --account work read --team studio --groups --session "$S" --ack2 --pending --prepare
+harklight-agent --account work read --team studio --groups --session "$S" --ack2 --pending --resume "$T"
+harklight-agent --account work receipt --groups --item-id "$I" --entry-id "$ENTRY"
+harklight-agent --account work reply --groups --item-id "$I" --body 'Friday it is.'
+harklight-agent --account work revise --groups --item-id "$I" --base-revision 1 --title 'Publish Friday?'
+```
+
+Use `--shared` for named recipients and `--answer-id` for an answer receipt.
+Prepare returns token T; after `baseline_complete`, continue with its `--after`
+revision and `--continuation` in the same scope, restarting on expiry. Deduplicate
+by Server, item and typed event ID. `read --team` and local automatic delivery
+add `data.caller_user` only for uniquely mapped human speakers; raw IDs, speaker,
+revision and content remain intact. Unknown speakers and system defaults have
+no alias. First answer settles an ordinary request; `--decider-id` selects one
+decider. Chat remains open. `reply --notify-person-id` narrows only the alert.
+New members can see prior open Chat; leaving freezes history. Only the sender
+can withdraw with `retract`.
