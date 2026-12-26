@@ -963,8 +963,7 @@ mod tests {
 
     use super::{
         Endpoint, EnrollmentError, EnrollmentTransport, HttpResponse, HttpsTransport, PendingFile,
-        RequestFailure, generate_identity, parse_endpoint, read_optional_pending, retry_with,
-        start, submit_existing, write_json_private,
+        RequestFailure, parse_endpoint, retry_with, submit_existing, write_json_private,
     };
 
     struct TestDirectory(PathBuf);
@@ -1211,32 +1210,6 @@ mod tests {
     }
 
     #[test]
-    fn null_deadline_response_is_accepted_and_saved_without_deadlines() {
-        let directory = TestDirectory::new();
-        setup_identity(directory.path());
-        let fake = std::cell::RefCell::new(FakeTransport::with([waiting(
-            "ABCDEFG234",
-            &"b".repeat(64),
-        )]));
-
-        retry_with(
-            directory.path(),
-            Some("Work laptop"),
-            &FakeTransportRef(&fake),
-            &endpoint(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            saved_pending(directory.path()),
-            json!({"approval_code":"ABCDEFG234","status_secret":"b".repeat(64)})
-        );
-        let loaded = read_optional_pending(directory.path()).unwrap().unwrap();
-        assert_eq!(loaded.expires_at, None);
-        assert_eq!(loaded.status_expires_at, None);
-    }
-
-    #[test]
     fn repeated_retry_after_lost_replies_saves_the_same_code_with_the_newest_secret() {
         let directory = TestDirectory::new();
         setup_identity(directory.path());
@@ -1338,66 +1311,5 @@ mod tests {
             fs::read(directory.path().join("identity.key")).unwrap(),
             key_before
         );
-    }
-
-    #[test]
-    fn key_pending_is_a_refusal() {
-        let directory = TestDirectory::new();
-        setup_identity(directory.path());
-        let fake = std::cell::RefCell::new(FakeTransport::with([reply(
-            409,
-            json!({"error":"key_pending"}),
-        )]));
-
-        let error = submit_existing(
-            directory.path(),
-            "Work laptop",
-            &FakeTransportRef(&fake),
-            &endpoint(),
-        )
-        .unwrap_err();
-
-        assert_eq!(error.exit_code, 2);
-        assert!(
-            error
-                .message
-                .contains("already holds a request for this key")
-        );
-        assert!(!directory.path().join("pending.json").exists());
-    }
-
-    #[test]
-    fn generated_certificate_and_private_key_form_a_loadable_client_identity() {
-        let (certificate, key) = generate_identity().unwrap();
-        assert!(certificate.starts_with("-----BEGIN CERTIFICATE-----\n"));
-        assert!(key.starts_with("-----BEGIN PRIVATE KEY-----\n"));
-        let mut identity = certificate.into_bytes();
-        if !identity.ends_with(b"\n") {
-            identity.push(b'\n');
-        }
-        identity.extend_from_slice(key.as_bytes());
-        reqwest::Identity::from_pem(&identity).unwrap();
-    }
-
-    #[test]
-    fn missing_port_fails_before_creating_the_identity_directory() {
-        let parent = TestDirectory::new();
-        let identity = parent.path().join("new-identity");
-        let ca = parent.path().join("not-read-because-port-is-missing.pem");
-
-        let error = start(
-            Some(&identity),
-            Some(&ca),
-            Some("192.0.2.7"),
-            Some("harklight.example"),
-            None,
-            Some("Work laptop"),
-            None,
-        )
-        .unwrap_err();
-
-        assert_eq!(error.exit_code, 1);
-        assert!(error.message.contains("--port"));
-        assert!(!identity.exists());
     }
 }

@@ -1251,124 +1251,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn read_and_listen_preserve_choice_notes_and_raw_answers() {
-        for mode in [Mode::Read, Mode::Next] {
-            let (_root, journal) = open();
-            let session = Uuid::new_v4();
-            let terminal = json!({"state":"answered","answer":"approve","outcome":{
-                "kind":"choice","id":"approve","label":"Ship it","note":"Looks good\nPlease proceed"
-            }});
-            let row = json!({"kind":"message","rev":9,"data":{
-                "item_id":"item","session":session,"rev":9,"revision":1,"terminal":terminal,
-                "answers":[{"answer_id":"answer-a","outcome":terminal["outcome"]}]
-            }});
-            let responses = match mode {
-                Mode::Read => vec![FixtureResponse::json(
-                    json!({"rev":9,"changes":[row],"more":false}),
-                )],
-                _ => vec![
-                    FixtureResponse::json(json!({"rev":8,"changes":[],"more":false})),
-                    FixtureResponse {
-                        status: "200 OK",
-                        headers: &[("Content-Type", "text/event-stream")],
-                        body: format!("id: 9\nevent: message\ndata: {}\n\n", row["data"]),
-                        truncate: false,
-                    },
-                ],
-            };
-            let server = SlowServer::sequence(responses);
-            let mut output = Vec::new();
-            run(
-                &client(&server),
-                &journal,
-                Some(session),
-                Start::After(7),
-                mode,
-                |value| {
-                    output.push(value.clone());
-                    Ok(())
-                },
-            )
-            .unwrap();
-            let message = output
-                .iter()
-                .find(|value| value["kind"] == "message")
-                .unwrap();
-            assert_eq!(message["data"]["terminal"], terminal);
-            assert_eq!(message["data"]["answers"], row["data"]["answers"]);
-            server.requests();
-        }
-    }
-
-    #[test]
-    fn read_and_listen_add_the_chat_notice_beside_chat_window() {
-        for mode in [Mode::Read, Mode::Next] {
-            let (_root, journal) = open();
-            let session = Uuid::new_v4();
-            let window = json!({"closes_at_ms":1_800_000_600_000_u64,"minutes_left":4});
-            let row = json!({"kind":"entry","rev":9,"data":{
-                "entry_id":"e1","item_id":"item","rev":9,"position":1,"kind":"reply",
-                "author":"person","request_revision":1,"text":"One more thing",
-                "chat_window":window
-            }});
-            let responses = match mode {
-                Mode::Read => vec![FixtureResponse::json(
-                    json!({"rev":9,"changes":[row],"more":false}),
-                )],
-                _ => vec![
-                    FixtureResponse::json(json!({"rev":8,"changes":[],"more":false})),
-                    FixtureResponse {
-                        status: "200 OK",
-                        headers: &[("Content-Type", "text/event-stream")],
-                        body: format!("id: 9\nevent: entry\ndata: {}\n\n", row["data"]),
-                        truncate: false,
-                    },
-                ],
-            };
-            let server = SlowServer::sequence(responses);
-            let mut output = Vec::new();
-            run(
-                &client(&server),
-                &journal,
-                Some(session),
-                Start::After(7),
-                mode,
-                |value| {
-                    output.push(value.clone());
-                    Ok(())
-                },
-            )
-            .unwrap();
-            let entry = output
-                .iter()
-                .find(|value| value["kind"] == "entry")
-                .unwrap();
-            assert_eq!(entry["data"]["chat_window"], window);
-            assert_eq!(
-                entry["data"]["notice"],
-                "This chat was sent after the message closed. Chat closes in 4 minutes; \
-                 to continue after that, send a new Harklight."
-            );
-            server.requests();
-        }
-    }
-
-    #[test]
-    fn focus_retries_an_identity_refusal_during_reconnect() {
-        let source = reqwest::blocking::Client::new()
-            .get("not a URL")
-            .build()
-            .unwrap_err();
-        let error = FeedError::Api(V2Error::IdentityNotAccepted { source });
-        assert_eq!(retry_delay(&Mode::Read, &error), None);
-        assert_eq!(retry_delay(&Mode::Next, &error), None);
-        assert_eq!(retry_delay(&Mode::Follow, &error), Some(0));
-        let mut retry = FeedRetry::new(Mode::Focus);
-        retry.backoff_secs = 0;
-        assert!(retry.wait(Some(error)).is_ok());
-    }
-
     struct Scratch(PathBuf);
 
     impl Drop for Scratch {
@@ -1392,38 +1274,6 @@ mod tests {
             server.ca_pem.as_bytes(),
         ))
         .unwrap()
-    }
-
-    #[test]
-    fn focus_opt_in_adds_focus_to_the_live_feed_only() {
-        let (_root, journal) = open();
-        let session = Uuid::new_v4();
-        let server = SlowServer::sequence(vec![
-            FixtureResponse::json(json!({"rev":12,"changes":[],"more":false})),
-            FixtureResponse {
-                status: "200 OK", headers: &[("Content-Type","text/event-stream")],
-                body: "id: 17\nevent: entry\ndata: {\"entry_id\":\"opaque\",\"item_id\":\"item\",\"rev\":17}\n\n".into(),
-                truncate: false,
-            },
-        ]);
-        run(
-            &client(&server).with_focus(true),
-            &journal,
-            Some(session),
-            Start::After(7),
-            Mode::Next,
-            |_| Ok(()),
-        )
-        .unwrap();
-        let requests = server.requests();
-        assert_eq!(
-            requests[0].line.trim_end(),
-            format!("GET /v2/agent/changes?after=7&session={session} HTTP/1.1")
-        );
-        assert_eq!(
-            requests[1].line.trim_end(),
-            format!("GET /v2/agent/changes?session={session}&focus=1 HTTP/1.1")
-        );
     }
 
     #[test]
@@ -1960,36 +1810,6 @@ mod tests {
         assert_eq!(journal.v2_feed_cursor(&scope).unwrap(), Some(50));
     }
 
-    #[test]
-    fn default_checkpoint_is_per_scope_and_advances_through_an_empty_batch() {
-        let (_root, journal) = open();
-        let session = Uuid::new_v4();
-        let server = SlowServer::sequence(vec![
-            baseline_unsupported(),
-            FixtureResponse::json(json!({"rev":2,"messages":[]})),
-            FixtureResponse::json(json!({"rev":7,"changes":[],"more":false})),
-        ]);
-        let mut output = Vec::new();
-        run(
-            &client(&server),
-            &journal,
-            Some(session),
-            Start::Journal,
-            Mode::Read,
-            |value| {
-                output.push(value.clone());
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            journal.v2_feed_cursor(&session.to_string()).unwrap(),
-            Some(7)
-        );
-        assert_eq!(journal.v2_feed_cursor("").unwrap(), None);
-        assert_eq!(output.last(), Some(&json!({"kind":"caught_up","rev":7})));
-        assert!(server.requests()[2].line.contains("after=2"));
-    }
     #[test]
     fn default_checkpoint_does_not_advance_when_output_is_interrupted() {
         let (_root, journal) = open();

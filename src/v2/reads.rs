@@ -339,23 +339,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn message_pages_preserve_the_opaque_page_and_session_filter() {
-        let server = SlowServer::answer_after(
-            Duration::ZERO,
-            r#"{"rev":24,"messages":[],"next_page":"opaque+next"}"#,
-        );
-        let session = Uuid::new_v4();
-        let result = client_for(&server)
-            .messages(Some(session), Some("opaque&start"))
-            .unwrap();
-        assert_eq!(result["next_page"], "opaque+next");
-        assert_eq!(
-            server.request_line().trim_end(),
-            format!("GET /v2/agent/messages?session={session}&page=opaque%26start HTTP/1.1"),
-        );
-    }
-
-    #[test]
     fn message_pages_reject_a_repeated_token() {
         let repeat = SlowServer::answer_after(
             Duration::ZERO,

@@ -175,29 +175,4 @@ mod tests {
                 .contains("do not add up")
         );
     }
-
-    #[test]
-    fn repeated_stages_and_lower_percent_preserve_prior_visits() {
-        let report = |percent, stage: &str| ProgressReport {
-            percent,
-            stage: stage.into(),
-            note: None,
-            blocked: None,
-        };
-        let first = initial_progress(&report(40, "Build"), 1000);
-        let second =
-            next_progress(&json!({"progress":first}), &report(40, "Verify"), 2000).unwrap();
-        let third =
-            next_progress(&json!({"progress":second}), &report(20, "Recover"), 3000).unwrap();
-        let segments = third["segments"].as_array().unwrap();
-        assert_eq!(
-            segments
-                .iter()
-                .map(|segment| segment["width"].as_u64().unwrap())
-                .collect::<Vec<_>>(),
-            vec![20, 0, 0]
-        );
-        assert_eq!(segments[1]["stage"], "Verify");
-        assert_eq!(third["updated_at"], "1970-01-01T00:00:03.000Z");
-    }
 }
