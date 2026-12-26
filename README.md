@@ -241,6 +241,10 @@ command above. It needs Claude Code 2.1.336 or later and the `claude-code` accou
 claude plugin install harklight --marketplace clickety-clacks/harklight-claude-plugin
 ```
 
+With plugin 0.2.2 or later, the Agent keeps each reply until the plugin confirms that it
+has started a turn. A reply that was waiting when you closed Claude Code arrives when you
+open the conversation again.
+
 See the [plugin's README](https://github.com/clickety-clacks/harklight-claude-plugin#readme)
 for what else it needs and how to update or remove it.
 

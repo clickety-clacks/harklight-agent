@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.2.55
+
+- With version 0.2.2 or later of the Harklight plugin for Claude Code, a reply
+  stays pending until the plugin confirms that it has started a turn in the
+  conversation that asked. A reply that was still waiting when Claude Code
+  closed, or that Claude Code refused, is offered again when the conversation
+  is next open, and still starts one turn. Earlier versions of the plugin are
+  offered each reply once, as before, except that an offer that could not be
+  written is now made again.
+
+**Compatibility.** Protocol 0.2 is unchanged. Plugin 0.2.1 and earlier, and
+Agents 0.2.54 and earlier with plugin 0.2.2, keep offer-once delivery.
+
 ## 0.2.54
 
 - A caller can keep its own named address book ("team") on the Agent holding
