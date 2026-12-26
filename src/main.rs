@@ -2004,6 +2004,16 @@ fn run_device_write(cli: &Cli) {
         } => client.with_shared(),
         _ => client,
     };
+    // A remote read observes work without handing it off. A positive receipt
+    // commits serving and handoff together; writes journal this mode for retry.
+    let client = if std::env::var_os("HARKLIGHT_REMOTE_CALL").is_some()
+        && matches!(&cli.command, Command::Receipt { shared, groups, answer_id, not_handed: None, .. }
+            if *shared || *groups || answer_id.is_some())
+    {
+        client.with_observation()
+    } else {
+        client
+    };
     let result = match &cli.command {
         Command::Send {
             execute: true,
