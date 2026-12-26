@@ -350,8 +350,12 @@ sys.exit(int(failed))
                 reply = next(entry for entry in entries if entry.get("text") == "Claude Channel closed Chat")
                 j.equal(reply["delivery"]["delivered"], False,
                         "a Channel offer does not mark the reply as picked up")
+                with channel_receiver() as listener:
+                    j.equal(next_offer(listener, 5)[1], None,
+                            "an earlier plugin is offered each reply once, not again when it reopens")
             finally:
                 shutil.rmtree(directory)
+            exercise_confirmed_channel(j, claude, phone, sender, log, journal_for(claude_identity))
             phone.ok("answer", "--item-id", first.item, "--request-revision", "1", "--comment", "first answer")
             delivered(broken, first.session, "first answer")
             wait_until(lambda: "Could not deliver Harklight update" in log.read_text(), "failed queue is logged")
@@ -823,6 +827,113 @@ sys.exit(int(failed))
                         "setup reports an older Server and tells the person to upgrade")
             finally:
                 j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
+
+
+def next_offer(listener, seconds):
+    """The next offer on a Claude Code socket, as (connection, envelope), or (None, None)."""
+    listener.settimeout(seconds)
+    try:
+        connection, _ = listener.accept()
+    except TimeoutError:
+        return None, None
+    connection.settimeout(10)
+    line = b""
+    while not line.endswith(b"\n"):
+        data = connection.recv(65536)
+        if not data:
+            break
+        line += data
+    return connection, json.loads(line)
+
+
+def exercise_confirmed_channel(j, claude, phone, sender, log, journal):
+    """Plugin 0.2.2 or later confirms each reply on confirmed.sock by writing back its ID
+    once the reply has started a turn. Until then the Agent keeps the reply pending and
+    offers it again, with the same ID, when the conversation next opens."""
+    thread = str(uuid4())
+    agent = claude.with_env(CLAUDE_CODE_SESSION_ID=thread)
+    directory = Path(f"/tmp/harklight-claude-{thread}")
+    directory.mkdir(mode=0o700)
+    failures = "Could not deliver Harklight update"
+
+    @contextmanager
+    def conversation_open():
+        # Like the real plugin: confirmed.sock is there for as long as channel.sock is.
+        paths = [directory / "confirmed.sock", directory / "channel.sock"]
+        try:
+            with socket.socket(socket.AF_UNIX) as confirming, socket.socket(socket.AF_UNIX) as plain:
+                for listener, path in zip((confirming, plain), paths):
+                    listener.bind(str(path))
+                    listener.listen()
+                yield confirming, plain
+        finally:
+            for path in paths:
+                path.unlink(missing_ok=True)
+
+    def offered(event):
+        with closing(sqlite3.connect(journal)) as db:
+            return db.execute("SELECT COUNT(*) FROM wake_channel_offers WHERE event = ?",
+                              (event,)).fetchone()[0] == 1
+
+    def failed_after(count):
+        wait_until(lambda: log.read_text().count(failures) > count,
+                   "the Agent to record an unconfirmed offer as not delivered", deadline=30)
+
+    try:
+        with conversation_open() as (confirming, plain):
+            sent = j.send(agent, "--reply", sender=sender)
+            phone.ok("person-reply", "--item-id", sent.item, "--text", "Confirmed Chat")
+            # Claude Code goes away before reading the offer, so the write can fail.
+            before = log.read_text().count(failures)
+            confirming.settimeout(30)
+            connection, _ = confirming.accept()
+            connection.close()
+            failed_after(before)
+            # The Agent tries again; this time Claude Code reads the offer and then goes away
+            # before the reply starts a turn.
+            before = log.read_text().count(failures)
+            connection, envelope = next_offer(confirming, 30)
+            j.check(connection is not None, "an offer that was not confirmed is made again")
+            j.equal(envelope["update"]["data"]["text"], "Confirmed Chat", "the offer carries the Chat")
+            j.equal(envelope["session"], sent.session, "the offer carries the original Harklight handle")
+            first_id = envelope["id"]
+            event = first_id.split("/", 1)[1]
+            connection.close()
+            failed_after(before)
+            j.check(not offered(event), "an offer that was never confirmed leaves the reply pending")
+            j.equal(next_offer(plain, 0.5)[1], None,
+                    "a confirming plugin is not offered the reply on channel.sock as well")
+        # The conversation stays closed past the Agent's retry, so the reply waits for it.
+        time.sleep(17)
+        j.check(not offered(event), "the reply stays pending while the conversation is closed")
+        with conversation_open() as (confirming, plain):
+            connection, envelope = next_offer(confirming, 30)
+            j.check(connection is not None, "the pending reply is offered when the conversation opens")
+            j.equal(envelope["id"], first_id, "the reply is offered again with the same ID")
+            j.equal(envelope["update"]["data"]["text"], "Confirmed Chat",
+                    "the returning conversation receives the Chat that was never confirmed")
+            connection.sendall(f"{first_id}\n".encode())
+            connection.close()
+            wait_until(lambda: offered(event), "the Agent to record the confirmed offer")
+            j.equal(next_offer(plain, 0.5)[1], None, "the confirmed reply was offered on one socket only")
+        entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+        reply = next(entry for entry in entries if entry.get("text") == "Confirmed Chat")
+        j.equal(reply["delivery"]["delivered"], False,
+                "a confirmed Channel offer does not mark the reply as picked up")
+        with conversation_open() as (confirming, plain):
+            phone.ok("person-reply", "--item-id", sent.item, "--text", "Chat after confirmation")
+            # Replies go to a conversation in order, so a repeat of the confirmed reply would
+            # arrive before this one.
+            connection, envelope = next_offer(confirming, 30)
+            j.check(connection is not None, "the reopened conversation is offered the next Chat")
+            j.equal(envelope["update"]["data"]["text"], "Chat after confirmation",
+                    "a confirmed reply is not offered again when the conversation reopens")
+            connection.sendall(f"{envelope['id']}\n".encode())
+            connection.close()
+            j.equal(next_offer(confirming, 5)[1], None, "each confirmed reply is offered once")
+            j.equal(next_offer(plain, 0.5)[1], None, "nothing is offered on channel.sock")
+    finally:
+        shutil.rmtree(directory)
 
 
 def exercise_pi(j, agent, phone, pi, sender, journal, handed_chat, stop_service, resume_service):
