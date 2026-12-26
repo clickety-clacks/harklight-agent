@@ -737,6 +737,30 @@ sys.exit(int(failed))
                       if line.get("data", {}).get("text") == "Chat in a group through the shared Agent"]
         j.check(attributed and all(data.get("caller_user") == "reviewer" for data in attributed),
                 "remote group Chat is attributed through the selected map")
+        # Observe fresh turns without a service route or an ack2 reader serving them first.
+        observer = client.without_env("TIGHTBEAM_HARKLIGHT_SESSION", "HARKLIGHT_REMOTE_WAKE_PROFILE")
+        for audience, scope in (("user:reviewer", "--shared"), ("group:reviewers", "--groups")):
+            fresh = j.send(observer, "--team", "project", "--to", audience,
+                           "--choice", "Yes", "--choice", "No")
+            own = theirs(devices["alice"], fresh.item, *(["--groups"] if scope == "--groups" else []))
+            devices["alice"].ok("person-reply", "--item-id", own, scope, "--text", "Observed remote Chat")
+            devices["alice"].ok("answer", "--item-id", own, scope,
+                                "--request-revision", "1", "--choice", "choice-1")
+            observed_flags = ("--session", fresh.session, scope, "--team", "project", "--pending")
+            prepared = observer.ok("read", *observed_flags, "--prepare")
+            observed = observer.lines("read", *observed_flags, "--resume", prepared["token"])
+            entries = [line["data"] for line in observed
+                       if line.get("data", {}).get("text") == "Observed remote Chat"]
+            answers = [line["data"]["terminal"] for line in observed
+                       if line.get("data", {}).get("terminal", {}).get("answer_id")]
+            j.check(entries and answers, "remote observation returns both fresh Chat and answer")
+            j.check(not entries[0].get("delivery", {}).get("delivered"),
+                    "observation leaves the Chat unserved before the receipt")
+            for identifier, value in (("--entry-id", entries[0]["entry_id"]),
+                                      ("--answer-id", answers[0]["answer_id"])):
+                receipt = observer.ok("receipt", "--item-id", fresh.item, scope, identifier, value)
+                j.equal(receipt["kind"], "committed",
+                        f"remote {scope} {identifier} receipt commits after observation")
     group_thread = str(uuid4())
     grouped_sender = grouped.with_env(CODEX_THREAD_ID=group_thread)
     sent = j.send(grouped_sender, "--group-id", group, "--choice", "Yes", "--choice", "No")

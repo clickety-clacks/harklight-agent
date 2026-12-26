@@ -182,7 +182,8 @@ JOURNEYS = [Journey("AG-09 shared messages and groups", ["shared-groups"], run)]
 def hosted(j):
     """The same caller map on a fresh Hosted organization, locally and remotely."""
     from .ag16_reply_service import expose, free_port
-    agent, person = j.hosted("teams", org=True)
+    agent, _ = j.hosted("teams", org=True)
+    person = agent  # The enrolled synthetic person uses the same Hosted connection.
     capabilities = agent.ok("capabilities")
     j.check(capabilities["person_id"], "Hosted discovers a stable person ID")
     book = {"users": {"operator": capabilities["person_id"]}, "groups": {}}
@@ -192,20 +193,26 @@ def hosted(j):
         remote = j.client(name="hosted-satellite", env={
             "HARKLIGHT_REMOTE": f"http://127.0.0.1:{port}"})
         for client in (agent, remote):
+            audience, scope = "user:operator", "--shared"
             j.equal(client.ok("team", "project"), book, "Hosted map readback across both surfaces")
-            sent = j.send(client, "--team", "project", "--to", "user:operator",
+            sent = j.send(client, "--team", "project", "--to", audience,
                           "--choice", "Yes", "--choice", "No")
-            own = theirs(person, sent.item)
+            own = theirs(person, sent.item, *(["--groups"] if scope == "--groups" else []))
             j.check(own, "the mapped Hosted recipient sees the request")
-            person.ok("answer", "--item-id", own, "--shared", "--request-revision", "1",
+            person.ok("answer", "--item-id", own, scope, "--request-revision", "1",
                       "--choice", "choice-1")
-            person.ok("person-reply", "--item-id", own, "--shared", "--text", "Hosted Chat after answer")
-            flags = ("--session", sent.session, "--shared", "--team", "project", "--pending")
+            person.ok("person-reply", "--item-id", own, scope, "--text", "Hosted Chat after answer")
+            flags = ("--session", sent.session, scope, "--team", "project", "--pending")
             prepared = client.ok("read", *flags, "--prepare")
             lines = client.lines("read", *flags, "--resume", prepared["token"])
             data = [line["data"] for line in lines if line.get("data", {}).get("caller_user") == "operator"]
             j.check(any(d.get("text") == "Hosted Chat after answer" for d in data),
                     "Hosted Chat after answer carries the caller user through either surface")
             j.check(any("terminal" in d for d in data), "Hosted answer carries the caller user")
-            got = client.ok("message-get", "--item-id", sent.item, "--shared")
+            chat = next(d for d in data if d.get("text") == "Hosted Chat after answer")
+            answer = next(d["terminal"] for d in data if d.get("terminal", {}).get("answer_id"))
+            for identifier, value in (("--entry-id", chat["entry_id"]), ("--answer-id", answer["answer_id"])):
+                receipt = client.ok("receipt", "--item-id", sent.item, scope, identifier, value)
+                j.equal(receipt["kind"], "committed", "Hosted observed Chat and answer receipts commit")
+            got = client.ok("message-get", "--item-id", sent.item, scope)
             j.check(sent.item in json.dumps(got), "Hosted mapped send can be looked up")
