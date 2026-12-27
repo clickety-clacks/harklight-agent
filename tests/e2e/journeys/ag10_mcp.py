@@ -203,6 +203,11 @@ def run(j):
                                  {"screen": "message", "item_id": item, "ttl_s": 120}, server=name)
     viewing = next(c for c in mcp.ok("focus")["clients"] if c.get("item_id") == item)
     mcp.ok("show", item_id=item, device_id=viewing["device_id"], chat=True)
+    status, report = j.device_request(devices["owner"], "PUT", "/v2/devices/me/focus",
+                                      {"screen": "inbox", "ttl_s": 120}, server=name)
+    j.equal(status, 200, "the selected device reports focus again")
+    j.equal(((report.get("show") or {}).get("item_id"), (report.get("show") or {}).get("target")),
+            (item, "chat"), "MCP show with chat and a device opens the Chat on that device")
     mcp.error("advisory_ack", item_id=item, advisory_id="none")
 
     # Revise, progress, the person's answer, result.
