@@ -5,9 +5,11 @@ name: Compatibility
 # its own Tightbeam release tag, so the harness always matches the Tightbeam it runs; the support window and the
 # compatibility statement come from the harness at the current Tightbeam release tag.
 # Every input is checked against its SHA256SUMS; failures name the operation that failed.
+# Where the harness at a cell's tag takes a scenarios input, the cell runs the compatibility set plus the long
+# scenarios direct-sends and shared-feed; a harness from before that input runs the compatibility set.
 #
 # The Release workflow calls this with its built artifacts. Only the cell against the current Tightbeam and the
-# current Server stops publication when it fails; every other cell always runs and feeds only the compatibility
+# current Server stops publication when its compatibility set fails; every other cell always runs and feeds only the compatibility
 # line and compatibility.json.
 # Run it alone with workflow_dispatch: it builds the Linux binary from the selected ref first.
 # Pull requests that change it run it too.
@@ -126,7 +128,7 @@ jobs:
         tightbeam: ${{ fromJSON(needs.window.outputs.tightbeam) }}
         server: ${{ fromJSON(needs.window.outputs.server) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     # The publish decision is made below from the cell results, so a red cell other than the current
     # Tightbeam with the current Server does not fail this workflow.
     continue-on-error: true
@@ -148,10 +150,29 @@ jobs:
         with:
           name: ${{ inputs.artifact || 'compat-agent-build' }}
           path: inputs/harklight-agent
+      - name: Choose the scenarios the harness at this tag can run
+        id: scenarios
+        shell: bash
+        run: |
+          action=harness/compat/harklight/action.yml
+          if grep -qE '^ +direct-sends\)' "$action"; then
+            echo "list=compat,direct-sends,shared-feed" >> "$GITHUB_OUTPUT"
+            echo "Scenarios: compat, direct-sends, shared-feed"
+          elif grep -qE '^  scenarios:' "$action"; then
+            # This action does not yet give direct-sends the other Agent of the support window, which the
+            # harness requires, so direct-sends is left out here.
+            echo "list=compat,shared-feed" >> "$GITHUB_OUTPUT"
+            echo "Scenarios: compat, shared-feed (the action at ${{ matrix.tightbeam.tag }} does not pass direct-sends its baseline Agent)"
+          else
+            # A harness from before the scenarios input ignores it (with a warning) and runs the compatibility set.
+            echo "list=" >> "$GITHUB_OUTPUT"
+            echo "Scenarios: the compatibility set only (the harness at ${{ matrix.tightbeam.tag }} has no scenarios input)"
+          fi
       - name: Run the cell
         id: cell
         uses: ./harness/compat/harklight
         with:
+          scenarios: ${{ steps.scenarios.outputs.list }}
           label: agent-tightbeam-${{ matrix.tightbeam.version }}-server-${{ matrix.server.version }}
           tightbeam-release: ${{ matrix.tightbeam.tag }}
           agent-dir: ${{ github.workspace }}/inputs/harklight-agent
@@ -210,7 +231,11 @@ jobs:
           for cell in $(find compat-results -name cell.json | sort); do
             version=$(jq -r '.versions.tightbeam' "$cell")
             server=$(jq -r '.versions.harklightServer' "$cell")
-            passed=$(jq -r '.passed' "$cell")
+            # The publish decision reads the compatibility set (and the scratch-only check) alone; the long
+            # scenarios only report. A cell from a harness without scenarios has only its overall result.
+            passed=$(jq -r '([.scenarios[]? | select(.name == "compat") | .passed] | first) as $compat
+              | if $compat == null then .passed
+                else ($compat and ([.operations[]? | select(.name == "scratch_only" and .status != "pass")] | length == 0)) end' "$cell")
             result="Tightbeam $version × Harklight Server $server: $([[ $passed == true ]] && echo passed || echo FAILED)"
             if [[ "$version" == "$CURRENT" && "$server" == "$CURRENT_SERVER" ]]; then
               found=true
