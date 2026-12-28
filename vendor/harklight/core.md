@@ -160,13 +160,22 @@ deadline unless you set a new deadline. Omit any plan member to leave it
 as it is, or set it to `null` to clear it. The Server advertises support as
 `progress_plan`.
 
+<<<<<<< HEAD
+=======
+The Server saves the merged current step with each newly appended Progress
+report: optional `message.progress.segments[].step` is the label verbatim and
+`plan_revision` is the item revision created by that report. They appear
+together or are absent (unknown). Earlier snapshots survive carried-forward
+reports; plan-only edits stamp nothing. No extra flags are needed. Old reports
+are not backfilled, and a saved label may no longer occur in the current plan.
+
 For parallel tracks, mark several steps active with `current_steps`, a list of
 step labels in any order, for example
-`--progress-plan-json '{"current_steps":["Build","Test"]}'`. `current_step`
-then becomes its first entry for older apps; if both are sent, `current_steps`
-wins. `null` clears it. The Server advertises support as
-`progress_plan_current_steps`.
+`--progress-plan-json '{"current_steps":["Build","Test"]}'`. `current_step` then
+becomes its first entry for older apps; if both are sent, `current_steps` wins.
+`null` clears it. The Server advertises support as `progress_plan_current_steps`.
 
+>>>>>>> b9e572ae (Add progress_plan.current_steps for several active steps)
 Mark steps done with `done_steps`, a list of step labels in any order, for
 example `--progress-plan-json '{"done_steps":["Import","Publish"]}'`. Steps
 need not finish in sequence. Send the whole list each time; `null` clears it.
