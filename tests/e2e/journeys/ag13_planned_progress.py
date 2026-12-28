@@ -174,3 +174,66 @@ def done_steps(j):
 
 JOURNEYS.append(Journey("AG-13f Progress plan steps marked done in any order",
                         ["fyi-progress"], done_steps))
+
+
+def current_steps(j):
+    agent = j.agent()
+    features = agent.ok("capabilities").get("features") or {}
+    if features.get("progress_plan_current_steps") is not True:
+        raise DoesNotApply("Server does not advertise progress_plan_current_steps")
+    person = j.device()
+
+    def check(item, plan, label, step=False):
+        """Agent and person read the same plan and segments. A reader that knows only
+        current_step still finds one active step from the list (the first), and a new
+        report, when `step` is not False, is stamped with that first active step."""
+        mine = sent_message(agent, item)["message"]["progress"]
+        theirs = j.item(person, item)["message"]["progress"]
+        j.equal(mine.get("plan"), plan, f"agent reads {label}")
+        j.equal(theirs.get("plan"), plan, f"person reads {label}")
+        j.equal(theirs.get("segments"), mine.get("segments"), f"person and agent read the same reports: {label}")
+        active = (plan or {}).get("current_steps")
+        if active:
+            j.equal(theirs["plan"].get("current_step"), active[0],
+                    f"a current_step-only reader sees the first active step: {label}")
+            j.check(theirs["plan"]["current_step"] in theirs["plan"]["steps"],
+                    f"that step is one of the plan's steps: {label}")
+        if step is not False:
+            newest = mine["segments"][-1]
+            j.equal(newest.get("step"), step, f"the new report snapshots the first active step: {label}")
+            j.equal("plan_revision" in newest, step is not None,
+                    f"the snapshot carries plan_revision exactly when it has a step: {label}")
+
+    steps = ["Build", "Test", "Publish"]
+    created = {"steps": steps, "current_steps": ["Build", "Test"]}
+    sent = send_progress(j, agent, "--progress-plan-json", json.dumps(created))
+    item, session = sent["item_id"], sent["session_handle"]
+    check(item, {**created, "current_step": "Build"}, "several active steps on create", step="Build")
+
+    def update(plan=None, *report):
+        args = ["progress", "--session", session, "--request", item, *report]
+        if plan is not None:
+            args += ["--progress-plan-json", json.dumps(plan)]
+        agent.ok(*args)
+
+    update({"steps": steps})
+    check(item, {**created, "current_step": "Build"}, "both kept when a plan edit omits them")
+    update({"current_steps": ["Test", "Publish"]}, "--percent", "55", "--stage", "test")
+    check(item, {"steps": steps, "current_steps": ["Test", "Publish"], "current_step": "Test"},
+          "two active steps replaced with a report", step="Test")
+    update({"current_steps": ["Publish", "Build"], "current_step": "Test"})
+    both = {"steps": steps, "current_steps": ["Publish", "Build"], "current_step": "Publish"}
+    check(item, both, "current_steps wins when both are sent")
+    update(None, "--percent", "65", "--stage", "publish")
+    check(item, both, "active steps kept through an ordinary report", step="Publish")
+    update({"current_step": "Test"}, "--percent", "75", "--stage", "test")
+    check(item, {"steps": steps, "current_step": "Test"}, "a lone current step replaces the set", step="Test")
+    update({"current_steps": ["Publish"]})
+    check(item, {"steps": steps, "current_steps": ["Publish"], "current_step": "Publish"},
+          "one active step through current_steps")
+    update({"current_steps": None}, "--percent", "90", "--stage", "publish")
+    check(item, {"steps": steps}, "active steps cleared with null", step=None)
+
+
+JOURNEYS.append(Journey("AG-13g Progress plan with several active steps",
+                        ["fyi-progress"], current_steps))
