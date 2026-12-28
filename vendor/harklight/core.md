@@ -167,6 +167,12 @@ together or are absent (unknown). Earlier snapshots survive carried-forward
 reports; plan-only edits stamp nothing. No extra flags are needed. Old reports
 are not backfilled, and a saved label may no longer occur in the current plan.
 
+For parallel tracks, mark several steps active with `current_steps`, a list of
+step labels in any order, for example
+`--progress-plan-json '{"current_steps":["Build","Test"]}'`. `current_step` then
+becomes its first entry for older apps; if both are sent, `current_steps` wins.
+`null` clears it. The Server advertises support as `progress_plan_current_steps`.
+
 Mark steps done with `done_steps`, a list of step labels in any order, for
 example `--progress-plan-json '{"done_steps":["Import","Publish"]}'`. Steps
 need not finish in sequence. Send the whole list each time; `null` clears it.

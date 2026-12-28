@@ -278,7 +278,7 @@ enum Command {
         )]
         progress_note: Option<String>,
         #[arg(long, value_name = "JSON", value_parser = progress_plan, requires = "progress",
-              help = "Progress plan object with optional steps (string array), current_step (text) and done_steps (labels of done steps, any order)")]
+              help = "Progress plan object with optional steps (string array), current_step (text), current_steps (labels of steps active now, any order, for parallel tracks) and done_steps (labels of done steps, any order)")]
         progress_plan_json: Option<Value>,
         #[arg(
             long,
@@ -353,7 +353,7 @@ enum Command {
         #[arg(long, value_name = "TEXT", requires = "percent")]
         note: Option<String>,
         #[arg(long, value_name = "JSON", value_parser = progress_plan,
-              help = "Edit steps, current_step or done_steps (labels of done steps, any order). Omit a member to keep it or use null to clear it. Omit percent and stage for a plan-only edit")]
+              help = "Edit steps, current_step, current_steps (labels of steps active now, any order) or done_steps (labels of done steps, any order). Omit a member to keep it or use null to clear it. Omit percent and stage for a plan-only edit")]
         progress_plan_json: Option<Value>,
         #[arg(
             long,
@@ -2602,7 +2602,7 @@ fn fail(message: String, exit_code: i32) -> ! {
 fn progress_plan(value: &str) -> Result<Value, String> {
     let plan: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
     if !plan.is_object() {
-        return Err("expected a JSON object with steps, current_step or done_steps".into());
+        return Err("expected a JSON object with steps, current_step, current_steps or done_steps".into());
     }
     Ok(plan)
 }

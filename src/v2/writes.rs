@@ -956,10 +956,32 @@ fn valid_send_recipients(request: &Value, response: &Value) -> bool {
     })
 }
 
+/// The plan edit as the Server applies it: `current_steps` wins and sets
+/// `current_step` to its first entry; a lone `current_step` drops
+/// `current_steps`; a null `current_steps` clears both unless `current_step`
+/// is also sent.
+fn normalized_plan_patch(patch: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut patch = patch.clone();
+    match patch.get("current_steps").cloned() {
+        Some(Value::Array(steps)) => {
+            patch.insert("current_step".into(), steps.first().cloned().unwrap_or(Value::Null));
+        }
+        Some(Value::Null) => {
+            patch.entry("current_step").or_insert(Value::Null);
+        }
+        _ => {
+            if patch.contains_key("current_step") {
+                patch.insert("current_steps".into(), Value::Null);
+            }
+        }
+    }
+    patch
+}
+
 fn valid_sent_progress(request: &Value, returned: &Value) -> bool {
     let mut expected = request["message"]["progress"].clone();
     if let Some(patch) = request["progress_plan"].as_object() {
-        let plan: serde_json::Map<String, Value> = patch
+        let plan: serde_json::Map<String, Value> = normalized_plan_patch(patch)
             .iter()
             .filter(|(_, value)| !value.is_null())
             .map(|(key, value)| (key.clone(), value.clone()))
@@ -973,7 +995,7 @@ fn valid_sent_progress(request: &Value, returned: &Value) -> bool {
 
 fn valid_plan_edit(request: &Value, returned: &Value) -> bool {
     request["progress_plan"].as_object().is_none_or(|patch| {
-        patch.iter().all(|(key, value)| {
+        normalized_plan_patch(patch).iter().all(|(key, value)| {
             let actual = returned.get(key);
             if value.is_null() {
                 actual.is_none()
@@ -1321,6 +1343,30 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn plan_edit_expectations_follow_the_server_current_steps_contract() {
+        let ok = |patch: Value, plan: Value| {
+            valid_plan_edit(&serde_json::json!({ "progress_plan": patch }), &plan)
+        };
+        // current_steps alone: current_step becomes the first entry.
+        assert!(ok(serde_json::json!({"current_steps":["A","B"]}),
+            serde_json::json!({"current_steps":["A","B"],"current_step":"A"})));
+        // Both sent and disagreeing: current_steps wins.
+        assert!(ok(serde_json::json!({"current_steps":["B"],"current_step":"A"}),
+            serde_json::json!({"current_steps":["B"],"current_step":"B"})));
+        assert!(!ok(serde_json::json!({"current_steps":["B"],"current_step":"A"}),
+            serde_json::json!({"current_steps":["B"],"current_step":"A"})));
+        // Empty list: no current_step.
+        assert!(ok(serde_json::json!({"current_steps":[]}), serde_json::json!({"current_steps":[]})));
+        // Null clears both; a lone current_step drops current_steps.
+        assert!(ok(serde_json::json!({"current_steps":null}), serde_json::json!({})));
+        assert!(ok(serde_json::json!({"current_steps":null,"current_step":"A"}),
+            serde_json::json!({"current_step":"A"})));
+        assert!(ok(serde_json::json!({"current_step":"A"}), serde_json::json!({"current_step":"A"})));
+        assert!(!ok(serde_json::json!({"current_step":"A"}),
+            serde_json::json!({"current_step":"A","current_steps":["B"]})));
+    }
 
     struct TestJournal {
         root: PathBuf,
