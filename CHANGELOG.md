@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `--progress-plan-json` and the MCP `progress_plan` accept `current_steps`, a list
+  of the steps active now in any order, so parallel tracks can each show as
+  active. The Server keeps `current_step` as its first entry for older apps.
+  Support is advertised as `progress_plan_current_steps`.
 - With version 0.2.2 or later of the Harklight plugin for Claude Code, a reply
   stays pending until the plugin confirms that it has started a turn in the
   conversation that asked. A reply that was still waiting when Claude Code

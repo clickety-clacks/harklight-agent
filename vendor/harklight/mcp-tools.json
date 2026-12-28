@@ -295,7 +295,7 @@
           },
           "progress_plan": {
             "type": "object",
-            "description": "Edit steps, current_step or done_steps independently. Omit a member to retain it or use null to clear it.",
+            "description": "Edit steps, current_step, current_steps or done_steps independently. Omit a member to retain it or use null to clear it.",
             "properties": {
               "steps": {
                 "type": [
@@ -311,6 +311,16 @@
                   "string",
                   "null"
                 ]
+              },
+              "current_steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels of the steps active now, in any order. Wins over current_step, which becomes its first entry."
               },
               "done_steps": {
                 "type": [
@@ -383,7 +393,7 @@
           },
           "progress_plan": {
             "type": "object",
-            "description": "Edit steps, current_step or done_steps independently. Omit a member to retain it or use null to clear it.",
+            "description": "Edit steps, current_step, current_steps or done_steps independently. Omit a member to retain it or use null to clear it.",
             "properties": {
               "steps": {
                 "type": [
@@ -399,6 +409,16 @@
                   "string",
                   "null"
                 ]
+              },
+              "current_steps": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Labels of the steps active now, in any order. Wins over current_step, which becomes its first entry."
               },
               "done_steps": {
                 "type": [

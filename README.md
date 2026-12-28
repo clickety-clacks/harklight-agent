@@ -735,6 +735,11 @@ operation journal.
   example `--progress-plan-json '{"done_steps":["Verify"]}'`. Without it,
   apps treat the steps before the current step as done. The Server advertises
   support as `progress_plan_done_steps`.
+  For parallel tracks, mark several steps active with `current_steps`, a list
+  of labels in any order, for example
+  `--progress-plan-json '{"current_steps":["Build","Test"]}'`. The Server also
+  sets `current_step` to its first entry for older apps, and advertises support
+  as `progress_plan_current_steps`.
   A plan-only edit keeps the deadline and reminder cycle unless you supply a
   new deadline. Ordinary Progress reports keep their usual deadline behavior.
 - Add `--blocked REASON` to a Progress `send` or `progress` update to show

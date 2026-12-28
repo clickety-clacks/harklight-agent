@@ -174,3 +174,39 @@ def done_steps(j):
 
 JOURNEYS.append(Journey("AG-13f Progress plan steps marked done in any order",
                         ["fyi-progress"], done_steps))
+
+
+def current_steps(j):
+    agent = j.agent()
+    features = agent.ok("capabilities").get("features") or {}
+    if features.get("progress_plan_current_steps") is not True:
+        raise DoesNotApply("Server does not advertise progress_plan_current_steps")
+    person = j.device()
+
+    def check(item, plan, label):
+        j.equal(sent_message(agent, item)["message"]["progress"].get("plan"), plan,
+                f"agent reads {label}")
+        j.equal(j.item(person, item)["message"]["progress"].get("plan"), plan,
+                f"person reads {label}")
+
+    steps = ["Build", "Test", "Publish"]
+    created = {"steps": steps, "current_steps": ["Build", "Test"]}
+    sent = send_progress(j, agent, "--progress-plan-json", json.dumps(created))
+    item, session = sent["item_id"], sent["session_handle"]
+    check(item, {**created, "current_step": "Build"}, "several active steps on create")
+
+    def update(plan):
+        agent.ok("progress", "--session", session, "--request", item,
+                 "--progress-plan-json", json.dumps(plan))
+
+    update({"current_steps": ["Test", "Publish"]})
+    check(item, {"steps": steps, "current_steps": ["Test", "Publish"], "current_step": "Test"},
+          "active steps replaced")
+    update({"current_step": "Publish"})
+    check(item, {"steps": steps, "current_step": "Publish"}, "a lone current step replaces the set")
+    update({"current_steps": None})
+    check(item, {"steps": steps}, "active steps cleared with null")
+
+
+JOURNEYS.append(Journey("AG-13g Progress plan with several active steps",
+                        ["fyi-progress"], current_steps))
