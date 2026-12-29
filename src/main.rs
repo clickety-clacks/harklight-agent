@@ -382,10 +382,10 @@ enum Command {
     Listen(ListenArgs),
     /// Catch up once on the change feed for --session UUID or --all-sessions.
     #[command(
-        after_help = "For a harness waiter, use --session UUID on the sending account. Catch up with read, then use listen with the same session scope. Output is newline-delimited JSON."
+        after_help = "For a harness waiter, use --session UUID on the sending account. Catch up with read, then use listen with the same session scope. Output is newline-delimited JSON. Request answer and note attachments are in data.terminal.files, when present; download their file_id with file-get on the same account."
     )]
     Read(ReadArgs),
-    /// Read an authoritative sent message and its file references.
+    /// Read a sent message, including answer/note attachments in terminal.files when present.
     #[command(group(ArgGroup::new("message-ref").required(true).args(["item_id", "message_id"])))]
     MessageGet {
         /// Enable shared conversation projections on this command.
@@ -2602,7 +2602,9 @@ fn fail(message: String, exit_code: i32) -> ! {
 fn progress_plan(value: &str) -> Result<Value, String> {
     let plan: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
     if !plan.is_object() {
-        return Err("expected a JSON object with steps, current_step, current_steps or done_steps".into());
+        return Err(
+            "expected a JSON object with steps, current_step, current_steps or done_steps".into(),
+        );
     }
     Ok(plan)
 }

@@ -845,6 +845,12 @@ operation journal.
   `--unusable`. A negative outcome requires `--reason`.
 
 `file-upload --file PATH` returns an upload handle for writes.
+Request answers and choice notes can also carry attachments. `read` and `listen`
+retain them at `data.terminal.files`; `message-get` and item views retain them
+beside the answer in `terminal.files`. These use the same file references as
+Chat replies. Download on the same account and shared/group scope. An older
+Server or an answer without files omits this optional field.
+
 `file-get --file-id ID --output PATH` takes a download ID and verifies the
 bytes before creating the destination. `discard-uploads --file-id HANDLE`
 discards an unattached upload.
