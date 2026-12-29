@@ -299,6 +299,7 @@ pub(crate) fn run_client(origin: &str, cli: &Cli, matches: &ArgMatches) -> i32 {
     };
     let result = (|| -> Result<Output, reqwest::Error> {
         reqwest::blocking::Client::builder()
+            .timeout(None)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()?
