@@ -3305,3 +3305,95 @@ fn capabilities_local_reports_the_pin() {
     let local: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(local["api_version"], harklight_agent::v2::API_VERSION_PIN);
 }
+
+#[test]
+fn answer_files_survive_item_message_incremental_and_pending_reads() {
+    use test_tls::FixtureResponse;
+    let session = Uuid::new_v4().to_string();
+    for attached in [false, true] {
+        for answer in [
+            json!({"text":"Written answer"}),
+            json!({"choice":"approve", "comment":"See notes"}),
+        ] {
+            let mut terminal = json!({"state":"answered", "answer_id":"answer-1", "answer":answer});
+            if attached {
+                terminal["files"] = json!([
+                    {"file_id":"opaque-image", "name":"notes.png", "size":3,
+                     "sha256":"a".repeat(64), "content_type":"image/png"},
+                    {"file_id":"opaque-file", "name":"report.pdf", "size":5,
+                     "sha256":"b".repeat(64), "content_type":"application/pdf"}
+                ]);
+            }
+            let message = json!({"item_id":"request", "rev":12, "revision":1,
+                "session":session, "sender":"fixture", "message":{"title":"Review"},
+                "files":[], "acknowledged":false, "terminal":terminal});
+            for (args, response, root) in [
+                (
+                    vec!["message-get", "--item-id", "request"],
+                    json!({"rev":12,"message":message}),
+                    "message",
+                ),
+                (
+                    vec!["item-get", "--item-id", "request"],
+                    json!({"item":message}),
+                    "item",
+                ),
+            ] {
+                let (server, identity) =
+                    SlowServer::mutual_tls_sequence(vec![FixtureResponse::json(response)]);
+                let fixture = CliFixture::new(&server, identity);
+                let output = fixture.run(&args);
+                assert!(output.status.success(), "{output:?}");
+                let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(result[root]["terminal"], terminal);
+                assert_eq!(result[root]["terminal"].get("files").is_some(), attached);
+                server.requests();
+            }
+            for shared in [false, true] {
+                let data = if shared {
+                    json!({"item_id":"request", "answer_id":"answer-1", "terminal":terminal})
+                } else {
+                    message.clone()
+                };
+                let change =
+                    json!({"kind":if shared {"answer"} else {"message"}, "rev":12, "data":data});
+                for pending in [false, true] {
+                    let mut responses = Vec::new();
+                    let mut args = vec!["read", "--session", &session];
+                    if shared {
+                        responses.push(FixtureResponse::json(shared_me()));
+                        args.push("--shared");
+                    }
+                    if pending {
+                        args.extend(["--pending", "--resume", "retained-page"]);
+                        responses.push(FixtureResponse::json(json!({"rev":12,"changes":[change]})));
+                    } else {
+                        args.extend(["--after", "11"]);
+                        responses.push(FixtureResponse::json(
+                            json!({"rev":12,"changes":[change],"more":false}),
+                        ));
+                    }
+                    let (server, identity) = SlowServer::mutual_tls_sequence(responses);
+                    let fixture = CliFixture::new(&server, identity);
+                    let output = fixture.run(&args);
+                    assert!(output.status.success(), "{output:?}");
+                    let rows: Vec<Value> = String::from_utf8(output.stdout)
+                        .unwrap()
+                        .lines()
+                        .map(|line| serde_json::from_str(line).unwrap())
+                        .collect();
+                    let delivered = rows
+                        .iter()
+                        .find(|row| row["kind"] == change["kind"])
+                        .unwrap();
+                    assert_eq!(delivered["data"]["terminal"], terminal);
+                    assert_eq!(
+                        delivered["data"]["terminal"].get("files").is_some(),
+                        attached
+                    );
+                    server.requests();
+                }
+            }
+        }
+    }
+}

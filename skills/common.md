@@ -27,6 +27,17 @@ person sees it next to the verified connection label. Use `--session new` to
 start a conversation and keep the returned `session_handle` for later sends
 and reads in that conversation.
 
+## Files in answers and notes
+
+A person's Request answer or choice note can include images and files. `read`,
+`listen`, `message-get` and item views retain these references in `terminal.files`
+beside the answer. Shared answer events carry them at `data.terminal.files`.
+Each reference has the same `file_id`, name, size, digest and optional media type
+as a Chat reply attachment. Download with `file-get --file-id ID --output PATH`
+on the same account, adding `--shared` or `--groups` for that conversation.
+Keep the answer's choice or written value and note together with its files.
+Older Servers and answers without attachments omit `terminal.files`.
+
 ## Feedback and intent
 
 Use `harklight-agent send-feedback --feedback "The connection help was confusing"`
