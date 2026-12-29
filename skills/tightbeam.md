@@ -20,6 +20,11 @@ or group conversations, use the pending baseline and continuation from the
 same remote Agent. If a wake is unavailable, the same read workflow works. Continue from a different trusted computer
 using the same endpoint, account and handle.
 
+Progress bars can be updated through the same shared Agent with
+`progress --session "$SESSION" --request "$ITEM" --percent 60 --stage verify`,
+or with `--progress-plan-json` for a plan-only edit. For an unknown outcome,
+use `retry --op-id ID` on that endpoint and account.
+
 ### Account and session selection
 
 Use this procedure for conversations migrated to the Agent CLI. Keep legacy

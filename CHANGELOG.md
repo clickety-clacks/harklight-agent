@@ -283,6 +283,9 @@ verified by this change.
 
 ## Unreleased
 
+- `progress` works through a shared Agent (`--remote`), including percent and
+  stage reports, plan-only edits and retrying an unknown outcome with `retry --op-id`.
+
 
 ## 0.2.42
 
