@@ -1,13 +1,14 @@
 """AG-07b Files in answers: the person attaches files to a choice's note and to a
 written answer; the agent sees them beside the answer and downloads them."""
 import hashlib
+import json
 import os
 import uuid
 
 from harness import wait_until
 
 from . import Journey, DoesNotApply
-from .ag09_shared_groups import theirs
+from .ag09_shared_groups import start, theirs
 
 SHARED = {"harklight-features": "shared_messages"}
 
@@ -121,4 +122,120 @@ def run(j):
     j.equal([f["file_id"] for f in got["files"]], [f["file_id"] for f in files],
             "message-get on the shared request keeps the same file")
 
-JOURNEYS = [Journey("AG-07b answer files", ["files"], run)]
+
+def answered_files(value):
+    """Every answered terminal's files anywhere in a read, in order."""
+    found = []
+    if isinstance(value, dict):
+        if value.get("state") == "answered" and "files" in value:
+            found.append(value["files"])
+        for v in value.values():
+            found += answered_files(v)
+    elif isinstance(value, list):
+        for v in value:
+            found += answered_files(v)
+    return found
+
+
+def more(j):
+    """AG-07c: answer files through a keyed retry, both change feeds, the person's download and a
+    restart; empty and discarded file lists; shared answers after the sender closes Chat."""
+    agent, phone = j.agent(), j.device()
+    picture = os.urandom(4096)
+    sketch = j.path("marked up.png", picture)
+
+    def stage(person):
+        return person.ok("file-upload", "--file", sketch, "--content-type", "image/png")["response"]["file_id"]
+
+    def answer(person, item, body, key=None, headers=None, server="main"):
+        headers = {**(headers or {}), **({"idempotency-key": key} if key else {})}
+        return j.device_request(person, "POST", f"/v2/items/{item}/answer", {"request_revision": 1, **body},
+                                headers, server=server)
+
+    def person_download(person, file_id, headers=None, server="main"):
+        return j.device_request(person, "GET", f"/v2/files/{file_id}", headers=headers, raw=True, server=server)
+
+    def changes(client, path, item):
+        status, got = j.device_request(client, "GET", path, headers={"accept": "application/json"})
+        j.equal(status, 200, f"a change batch: {path}")
+        return answered_files([c for c in got["changes"] if item in json.dumps(c)])
+
+    # A choice with a note and a file, sent twice under one key.
+    chosen = j.send(agent, "--choice", "Ship", "--choice", "Hold")
+    key, body = str(uuid.uuid4()), {"choice": "choice-1", "comment": "See the sketch", "file_ids": [stage(phone)]}
+    first = answer(phone, chosen.item, body, key)
+    if first[0] != 200 and "file_ids" in json.dumps(first[1] or {}):
+        raise DoesNotApply(f"Server {j.server()['version']} takes no files on an answer: {first[1]}")
+    j.equal(first[0], 200, f"a choice with a note and a file is accepted: {first[1]}")
+    j.equal(answer(phone, chosen.item, body, key), first, "the same answer sent again with its key replays the first")
+    shown = j.item(phone, chosen.item)["terminal"]["files"]
+    j.equal([(f["name"], f["content_type"], f["sha256"]) for f in shown],
+            [("marked up.png", "image/png", hashlib.sha256(picture).hexdigest())], "the person's item shows one file")
+    j.equal(person_download(phone, shown[0]["file_id"]), (200, picture), "the person downloads the exact bytes")
+    j.equal([[f["name"] for f in fs] for fs in changes(phone, "/v2/changes?after=0", chosen.item)][-1:],
+            [["marked up.png"]], "the person's change feed carries the file on the answer")
+    j.equal([[f["name"] for f in fs] for fs in changes(agent, "/v2/agent/changes?after=0", chosen.item)][-1:],
+            [["marked up.png"]], "and so does the agent's")
+
+    # After a restart the file is still on the answer, and still downloads.
+    j.fixture("stop")
+    j.fixture("start")
+    after = j.item(phone, chosen.item)["terminal"]["files"]
+    j.equal([f["file_id"] for f in after], [f["file_id"] for f in shown], "after a restart the answer keeps its file")
+    j.equal(person_download(phone, after[0]["file_id"]), (200, picture), "and it still downloads")
+
+    # A choice with a note and no files, and an empty file list, read as before.
+    for words in ({"choice": "choice-2", "comment": "later"}, {"choice": "choice-1", "file_ids": []}):
+        plain = j.send(agent, "--choice", "Ship", "--choice", "Hold")
+        j.equal(answer(phone, plain.item, words)[0], 200, f"an answer {json.dumps(words)} is accepted")
+        j.check("files" not in j.item(phone, plain.item)["terminal"]
+                and not changes(agent, "/v2/agent/changes?after=0", plain.item),
+                f"and has no files on the person's item or the agent's change feed ({json.dumps(words)})")
+
+    # A discarded upload cannot go on an answer, and the request stays open.
+    gone = stage(phone)
+    phone.ok("discard-uploads", f"--file-id={gone}")
+    left = j.send(agent, "--choice", "Ship", "--choice", "Hold")
+    j.check(answer(phone, left.item, {"comment": "with a discarded file", "file_ids": [gone]})[0] >= 400,
+            "an answer naming a discarded upload is refused")
+    j.check(j.item(phone, left.item).get("terminal") is None, "and the request stays open")
+
+    # Shared requests: a choice with a note and a file after the sender closes Chat, and a written answer.
+    name, sender, people, devices = start(j, "answer-files-more")
+
+    def shared_send():
+        return sender.ok("send", "--session", "new", "--sender-id", j.sender(), "--type", "request",
+                         "--title", j.unique("Shared files"), "--choice", "Yes", "--choice", "No",
+                         "--person-id", people["alice"], "--person-id", people["bob"])["item_id"]
+
+    def shared_answer(person, sent, body, words):
+        item = wait_until(lambda: theirs(person, sent), f"the shared request in {person.name}'s inbox")
+        status, got = answer(person, item, {**body, "file_ids": [stage(person)]}, headers=SHARED, server=name)
+        j.equal(status, 200, f"a shared answer with a file is accepted ({words}): {got}")
+        files = answered_files(person.ok("item-get", "--item-id", item, "--shared")["item"])
+        j.equal([f["name"] for f in files[-1]] if files else None, ["marked up.png"],
+                f"{person.name} sees the file on the answer")
+        j.equal(person_download(person, files[-1][0]["file_id"], SHARED, name), (200, picture),
+                f"{person.name} downloads the exact bytes")
+        read = sender.ok("message-get", "--item-id", sent, "--shared")
+        heard = answered_files(read)
+        j.check(words in json.dumps(read) and heard and [f["name"] for f in heard[-1]] == ["marked up.png"],
+                f"the sender reads the words unchanged with the file ({words})")
+        j.equal(person_download(sender, heard[-1][0]["file_id"], SHARED, name), (200, picture),
+                "and downloads the exact bytes")
+
+    closed = shared_send()
+    j.equal(sender.ok("chat-close", "--item-id", closed)["kind"], "committed", "the sender closes Chat")
+    shared_answer(devices["alice"], closed, {"choice": "choice-1", "comment": "Marked up after Chat closed"},
+                  "Marked up after Chat closed")
+    shared_answer(devices["bob"], shared_send(), {"comment": "Written with a sketch"}, "Written with a sketch")
+    plain = shared_send()
+    devices["alice"].ok("answer", "--item-id", wait_until(lambda: theirs(devices["alice"], plain), "the request"),
+                        "--shared", "--request-revision", "1", "--choice", "choice-2")
+    j.equal(answered_files(sender.ok("message-get", "--item-id", plain, "--shared")), [],
+            "a shared answer without files has none")
+
+
+JOURNEYS = [Journey("AG-07b answer files", ["files"], run),
+            Journey("AG-07c answer files: retries, feeds, restart, shared after Chat closes", ["files", "shared-groups"],
+                    more)]
