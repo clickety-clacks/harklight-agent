@@ -1,5 +1,8 @@
 """AG-24 Inline HTML on messages through the real CLI, including older Servers."""
-from . import Journey
+import json
+
+from . import DoesNotApply, Journey
+from .ag13_progress_reminders import send_progress
 
 PAGE = '<style>b{color:red}</style><b>Héllo ☃</b>\n<script>1 < 2 && "x"</script>\n'
 
@@ -54,4 +57,72 @@ def run(j):
     j.check(missing.code != 0, "an unreadable --html-file is refused")
 
 
-JOURNEYS = [Journey("AG-24 Inline HTML and older-Server warning", ["send"], run)]
+def person_and_history(j):
+    """What the person and the agent read at each revision: html kept, replaced and cleared,
+    each a visible revision, with every revision keeping its own HTML and body as the fallback."""
+    agent = j.agent()
+    if agent.ok("capabilities").get("features", {}).get("message_html") is not True:
+        raise DoesNotApply("Server does not advertise message_html")
+    person = j.device()
+    new = "<h1>Second ☃</h1><script>document.title = 'x'</script>"
+
+    sent = j.send(agent, "--body", "fallback body", "--html", PAGE, kind="fyi")
+    item = sent.item
+
+    def both(revision, html, body, label):
+        mine = agent.ok("message-get", "--item-id", item)["message"]
+        theirs = j.item(person, item)
+        j.equal((mine["revision"], theirs["request_revision"]), (revision, revision),
+                f"agent and person are at revision {revision}: {label}")
+        for who, message in (("agent", mine["message"]), ("person", theirs["message"])):
+            j.equal(message.get("html"), html, f"{who} reads the HTML: {label}")
+            j.equal("html" in message, html is not None, f"{who} sees html present exactly when set: {label}")
+            j.equal((message["title"], message.get("body")), (sent.title, body),
+                    f"{who} keeps title and body as the fallback: {label}")
+
+    def revise(*args):
+        base = agent.ok("message-get", "--item-id", item)["message"]["revision"]
+        agent.ok("revise", "--item-id", item, "--base-revision", str(base), *args)
+
+    both(1, PAGE, "fallback body", "sent with html")
+    revise("--title", sent.title, "--body", "edited body")
+    both(2, PAGE, "edited body", "a body-only revise keeps the HTML")
+    revise("--html", new)
+    both(3, new, "edited body", "an HTML-only revise replaces it as a new revision")
+    cleared = j.path("cleared.json", json.dumps({"title": sent.title, "message_type": "fyi",
+                                                 "body": "edited body", "html": None}))
+    revise("--message-json", cleared)
+    both(4, None, "edited body", "html null clears it")
+
+    for revision, html in ((1, PAGE), (2, PAGE), (3, new), (4, None)):
+        mine = agent.ok("message-get", "--item-id", item, "--revision", str(revision))["revision"]["message"]
+        status, theirs = j.device_request(person, "GET", f"/v2/items/{item}/revisions/{revision}")
+        j.equal(status, 200, f"the person reads revision {revision}")
+        for who, message in (("agent", mine), ("person", theirs["revision"]["message"])):
+            j.equal(message.get("html"), html, f"{who} history: revision {revision} keeps its own HTML")
+            j.equal("html" in message, html is not None, f"{who} history: html absent on revision {revision} "
+                                                         "exactly when it had none")
+
+    bad = j.path("bad.json", json.dumps({"title": sent.title, "message_type": "fyi", "html": 5}))
+    base = agent.ok("message-get", "--item-id", item)["message"]["revision"]
+    refused = agent.refused("revise", "--item-id", item, "--base-revision", str(base), "--message-json", bad)
+    j.check("message.html" in refused.text, "a non-string html is refused naming message.html")
+
+    plain = j.send(agent, "--body", "no html", kind="request")
+    j.check("html" not in j.item(person, plain.item)["message"], "a message sent without html has none")
+
+    progress = send_progress(j, agent, "--html", PAGE)
+    for who, message in (("agent", agent.ok("message-get", "--item-id", progress["item_id"])["message"]["message"]),
+                         ("person", j.item(person, progress["item_id"])["message"])):
+        j.equal(message.get("html"), PAGE, f"{who} reads html on a Progress message")
+    agent.ok("progress", "--session", progress["session_handle"], "--request", progress["item_id"],
+             "--percent", "70", "--stage", "verify")
+    for who, message in (("agent", agent.ok("message-get", "--item-id", progress["item_id"])["message"]["message"]),
+                         ("person", j.item(person, progress["item_id"])["message"])):
+        j.equal(message.get("html"), PAGE, f"{who} still reads it after a Progress update")
+        j.equal(message["progress"]["percent"], 70, f"{who} reads the updated Progress")
+
+
+JOURNEYS = [Journey("AG-24 Inline HTML and older-Server warning", ["send"], run),
+            Journey("AG-24b Inline HTML read by the person, revised and kept per revision", ["send"],
+                    person_and_history)]
