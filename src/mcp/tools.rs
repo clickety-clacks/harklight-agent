@@ -953,9 +953,16 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
         .field(a, "by_when", "--by-when")
         .field(a, "stake", "--stake")
         .field(a, "ask", "--ask");
-    if let Some(html) = a.str("html") {
-        let path = call.scratch.file("message.html", html.as_bytes())?;
-        argv.path("--html-file", &path);
+    match a.0.get("html") {
+        None => {}
+        Some(Value::Null) => {
+            argv.flag("--clear-html", true);
+        }
+        Some(Value::String(html)) => {
+            let path = call.scratch.file("message.html", html.as_bytes())?;
+            argv.path("--html-file", &path);
+        }
+        Some(_) => return Err(refuse("html must be a string or null", "html")),
     }
     let a = &call.args;
     if let Some(default) = a.get("default") {
@@ -975,6 +982,9 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
 }
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
+    if call.args.0.get("html").is_some_and(Value::is_null) {
+        return Err(refuse("html must be a string on send", "html"));
+    }
     let progress_plan = progress_plan_argument(call.args.0.get("progress_plan"))?;
     let blocked = blocked_reason(
         call.args

@@ -49,6 +49,8 @@ pub struct MessageFieldOptions {
     pub ask: Option<String>,
     /// Inline HTML rendering of the message, sent verbatim as `message.html`.
     pub html: Option<String>,
+    /// Revise only: send `html: null` to remove the stored HTML.
+    pub clear_html: bool,
     pub thread: Option<String>,
     pub display_name: Option<String>,
     pub default_choice: Option<String>,
@@ -480,6 +482,8 @@ fn normalize_message_fields(
         normalized
             .members
             .insert("html".into(), Value::String(html.clone()));
+    } else if options.clear_html {
+        normalized.members.insert("html".into(), Value::Null);
     }
 
     if let Some(stake) = options.stake.as_deref() {

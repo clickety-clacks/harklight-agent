@@ -63,6 +63,8 @@ fn allowed(operation: &str, name: &str) -> bool {
                 | "clear-choices"
                 | "memento"
                 | "clear-mementos"
+                | "html"
+                | "clear-html"
                 | "op-id"
                 | "shared"
                 | "groups"
@@ -82,6 +84,7 @@ fn allowed(operation: &str, name: &str) -> bool {
                 | "thread"
                 | "memento"
                 | "ask"
+                | "html"
                 | "stake"
                 | "by-when"
                 | "op-id"
@@ -228,6 +231,20 @@ fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
             .get_long()
             .or_else(|| (operation == "team" && arg.get_id() == "name").then_some("name"))
             .ok_or("Unsupported positional argument")?;
+        if name == "html-file" && matches!(operation, "send" | "revise") {
+            // The file is on this computer, not the shared Agent's: send its text.
+            let path = args
+                .get_one::<PathBuf>("html_file")
+                .ok_or("Missing --html-file path")?;
+            let html = std::fs::read_to_string(path).map_err(|error| {
+                format!(
+                    "--html-file {} could not be read as UTF-8 text: {error}",
+                    path.display()
+                )
+            })?;
+            options.insert("html".to_owned(), vec![html]);
+            continue;
+        }
         if !allowed(operation, name) {
             return Err(format!("--{name} is unavailable through a shared Agent"));
         }

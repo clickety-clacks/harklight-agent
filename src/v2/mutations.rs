@@ -318,15 +318,16 @@ pub fn revise_interactive(
     if fields.html.is_some() {
         warn_if_html_unsupported(client);
     }
+    let html_changes = fields.html.is_some() || fields.clear_html;
     if revision.mementos.is_some() {
         let mut unchanged_content = message.clone();
         unchanged_content["created_at"] = item["message"]["created_at"].clone();
-        if fields.html.is_none() && item["message"].get("html").is_some() {
+        if !html_changes && item["message"].get("html").is_some() {
             unchanged_content["html"] = item["message"]["html"].clone();
         }
         if unchanged_content == item["message"] {
             message = unchanged_content;
-            if fields.html.is_none() {
+            if !html_changes {
                 message.as_object_mut().map(|object| object.remove("html"));
             }
         }

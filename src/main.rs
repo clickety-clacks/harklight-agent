@@ -750,12 +750,12 @@ enum Command {
         item_id: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         base_revision: u64,
-        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos", "html", "html_file"])]
+        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos", "html", "html_file", "clear_html"])]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
             "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
             "reply", "importance", "by_when", "stake", "ask", "default_choice", "default_at",
-            "clear_default", "choice_styles", "clear_alarm", "html", "html_file"
+            "clear_default", "choice_styles", "clear_alarm", "html", "html_file", "clear_html"
         ])]
         message_json: Option<PathBuf>,
         #[arg(long)]
@@ -832,6 +832,9 @@ enum Command {
         /// Read the inline HTML from this UTF-8 file and send it exactly as it is.
         #[arg(long, value_name = "PATH", conflicts_with = "html")]
         html_file: Option<PathBuf>,
+        /// Remove the stored inline HTML.
+        #[arg(long, conflicts_with_all = ["html", "html_file"])]
+        clear_html: bool,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -2243,6 +2246,7 @@ fn run_device_write(cli: &Cli) {
             ask,
             html,
             html_file,
+            clear_html,
             default_choice,
             default_at,
             clear_default,
@@ -2264,6 +2268,7 @@ fn run_device_write(cli: &Cli) {
                 stake: stake.clone(),
                 ask: ask.clone(),
                 html: html.clone(),
+                clear_html: *clear_html,
                 default_choice: default_choice.clone(),
                 default_at: default_at.clone(),
                 clear_default: *clear_default,

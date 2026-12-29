@@ -49,6 +49,10 @@ def run(j):
     agent.ok("revise", "--item-id", sent.item, "--base-revision", str(revision), "--memento", "m")
     j.equal(read(sent.item)["message"]["html"], replacement, "a memento-only revise keeps the HTML")
 
+    agent.ok("revise", "--item-id", sent.item, "--base-revision", str(read(sent.item)["revision"]),
+             "--clear-html")
+    j.check("html" not in read(sent.item)["message"], "revise --clear-html removes the stored HTML")
+
     from_file = j.send(agent, "--reply", "--html-file", j.path("send.html", PAGE.encode()), kind="request",
                        sender=sender)
     j.equal(read(from_file.item)["message"]["html"], PAGE, "send --html-file sends the file verbatim")

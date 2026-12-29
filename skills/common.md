@@ -148,7 +148,8 @@ off from Harklight sign-in and the network. Harklight stores the string exactly 
 and never parses or rewrites it.
 
 Use `--html '<HTML>'` or `--html-file PATH` (read as UTF-8 and sent as it is) on `send` or
-`revise`; give one, not both. Leaving both out of a `revise` keeps the stored HTML. An
+`revise`; give one, not both. Leaving both out of a `revise` keeps the stored HTML, and
+`revise --clear-html` removes it (MCP `revise` with `html: null`). An
 HTML-only `revise` needs no title. Reading or showing a message includes `html` when it
 has some. The MCP `send` and `revise` take it as `html`.
 
