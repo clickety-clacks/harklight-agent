@@ -33,6 +33,8 @@ def run(j):
     def answer(person, item, body, headers=None, server="main"):
         status, got = j.device_request(person, "POST", f"/v2/items/{item}/answer",
                                        {"request_revision": 1, **body}, headers, server=server)
+        if status == 400 and got.get("error") == "invalid_field" and got.get("field") == "file_ids":
+            raise DoesNotApply(f"Server {j.server(server)['version']} takes no files on an answer: {got}")
         j.equal(status, 200, f"the person's answer with files is accepted: {got}")
         return got
 
@@ -165,7 +167,7 @@ def more(j):
     chosen = j.send(agent, "--choice", "Ship", "--choice", "Hold")
     key, body = str(uuid.uuid4()), {"choice": "choice-1", "comment": "See the sketch", "file_ids": [stage(phone)]}
     first = answer(phone, chosen.item, body, key)
-    if first[0] != 200 and "file_ids" in json.dumps(first[1] or {}):
+    if first[0] == 400 and first[1].get("error") == "invalid_field" and first[1].get("field") == "file_ids":
         raise DoesNotApply(f"Server {j.server()['version']} takes no files on an answer: {first[1]}")
     j.equal(first[0], 200, f"a choice with a note and a file is accepted: {first[1]}")
     j.equal(answer(phone, chosen.item, body, key), first, "the same answer sent again with its key replays the first")

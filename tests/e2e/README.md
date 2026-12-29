@@ -83,6 +83,9 @@ has every command the journey ran and what it printed.
 | IN-01d | real-service mode: starting with lingering off, setup turns it on by itself and installs the reply service as a systemd user unit with no input, the service belongs to the user manager rather than the shell, a person's answer wakes the originating Tightbeam session exactly once before and after the user manager exits and a new login (SSH to localhost with a throwaway key) starts it again, and with lingering off and the request to turn it on refused, setup shows the lingering guidance. Not run unless `HARKLIGHT_E2E_REAL_SERVICE=1`; the Tightbeam CLI is stood in for |
 | UP-01 | what an agent and a person did before a Server upgrade is still there after it; new messages work (area `upgrade`) |
 
+AG-07b and AG-07c are left out when an older Server rejects answer `file_ids`
+with `400 invalid_field`; other answer failures still fail the journey.
+
 AG-11 is this same suite run against the previous Server release; the runner
 chooses the stack.
 
