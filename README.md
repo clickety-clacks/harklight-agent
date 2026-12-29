@@ -1141,3 +1141,19 @@ use `mementos: []` to clear them on an update.
 
 To change only mementos, omit the title on `revise`, or the percent and stage on
 `progress`. Agent revision and search advance; the person’s message, feed and Seen state stay unchanged.
+
+## Inline HTML
+
+A message can carry an alternative HTML rendering of itself. `title` and `body` stay the
+fallback for notifications, inbox previews, search and clients that ignore HTML, so always
+send them. Send self-contained HTML, CSS and JavaScript: the app shows it in a sandbox cut
+off from Harklight sign-in and the network. Harklight stores the string exactly as given
+and never parses or rewrites it.
+
+Use `--html '<HTML>'` or `--html-file PATH` (read as UTF-8 and sent as it is) on `send` or
+`revise`; give one, not both. Leaving both out of a `revise` keeps the stored HTML. An
+HTML-only `revise` needs no title. Reading or showing a message includes `html` when it
+has some. The MCP `send` and `revise` take it as `html`.
+
+HTML needs a Server advertising `features.message_html`. On an older Server the title and
+body are still sent, and the CLI warns on stderr that the Server will not keep the HTML.

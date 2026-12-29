@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     commands::{
         MessageFieldOptions, ProgressReport, parse_next_update_due, progress_content,
-        read_choice_groups, read_named_choices, revised_message_with_fields,
+        read_choice_groups, read_html_file, read_named_choices, revised_message_with_fields,
     },
     files,
     journal::{
@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     AgentClient, sends,
-    writes::{self, WriteFailure},
+    writes::{self, WriteFailure, warn_if_html_unsupported},
 };
 
 pub struct Mutation<'a> {
@@ -249,6 +249,8 @@ pub struct InteractiveRevision<'a> {
     /// Grouped questions from `--choice-groups-json`, replacing the current answer controls.
     pub choice_groups_json: Option<&'a Path>,
     pub fields: &'a MessageFieldOptions,
+    /// `--html-file`: the inline HTML, read as UTF-8 and sent verbatim.
+    pub html_file: Option<&'a Path>,
     pub file_ids: Option<&'a [String]>,
     pub files: &'a [PathBuf],
     pub in_reply_to: Option<&'a str>,
@@ -275,6 +277,10 @@ pub fn revise_interactive(
         ));
     }
     let mut fields = revision.fields.clone();
+    if let Some(path) = revision.html_file {
+        fields.html =
+            Some(read_html_file(path).map_err(|error| WriteFailure::local_refusal(error.message))?);
+    }
     if let Some(path) = revision.choices_json {
         fields.named_choices_ui = Some(
             read_named_choices(path).map_err(|error| WriteFailure::local_refusal(error.message))?,
@@ -309,11 +315,20 @@ pub fn revise_interactive(
     for warning in warnings {
         eprintln!("{warning}");
     }
+    if fields.html.is_some() {
+        warn_if_html_unsupported(client);
+    }
     if revision.mementos.is_some() {
         let mut unchanged_content = message.clone();
         unchanged_content["created_at"] = item["message"]["created_at"].clone();
+        if fields.html.is_none() && item["message"].get("html").is_some() {
+            unchanged_content["html"] = item["message"]["html"].clone();
+        }
         if unchanged_content == item["message"] {
             message = unchanged_content;
+            if fields.html.is_none() {
+                message.as_object_mut().map(|object| object.remove("html"));
+            }
         }
     }
     client.report_reply_deprecation(revision.fields.reply, &message["answer_ui"]);

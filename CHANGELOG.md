@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `send` and `revise` take `--html` or `--html-file` (and the MCP tools `html`) to
+  attach an inline HTML rendering of a message. Leaving it out of a `revise`
+  keeps the stored HTML. Reads show `html` when present. On a Server without
+  `features.message_html` the title and body are still sent, with a warning
+  that the HTML will not be kept.
+
 ## 0.2.56
 
 - `--progress-plan-json` and the MCP `progress_plan` accept `current_steps`, a list

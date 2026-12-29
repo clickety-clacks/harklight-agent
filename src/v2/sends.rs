@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     commands::{
         MessageFieldOptions, build_send_content, parse_next_update_due, read_answer_ui_file,
-        read_choice_groups, read_named_choices,
+        read_choice_groups, read_html_file, read_named_choices,
     },
     files,
     journal::{
@@ -17,7 +17,7 @@ use crate::{
 
 use super::{
     AgentClient,
-    writes::{self, WriteFailure},
+    writes::{self, WriteFailure, warn_if_html_unsupported},
 };
 
 pub struct SendInput<'a> {
@@ -34,6 +34,8 @@ pub struct SendInput<'a> {
     /// Uploads already made with `file-upload`, attached before `files`.
     pub file_ids: &'a [String],
     pub fields: &'a MessageFieldOptions,
+    /// `--html-file`: the inline HTML, read as UTF-8 and sent verbatim.
+    pub html_file: Option<&'a Path>,
     pub answer_ui: Option<&'a Path>,
     pub choices_json: Option<&'a Path>,
     /// `--next-update-due WHEN`, as given; sent as `next_update_due_at_ms`.
@@ -99,6 +101,10 @@ pub fn send(
     let key = writes::operation_key(op_id)?;
     let lock = journal.lock_operation(key)?;
     let mut fields = input.fields.clone();
+    if let Some(path) = input.html_file {
+        fields.html =
+            Some(read_html_file(path).map_err(|error| WriteFailure::local_refusal(error.message))?);
+    }
     if let Some(path) = input.answer_ui {
         fields.answer_ui =
             Some(read_answer_ui_file(path).map_err(|error| WriteFailure::local(error.message))?);
@@ -208,6 +214,9 @@ pub fn send(
         body["message"]["mementos"] = mementos;
     }
     writes::check_mementos(client, &body)?;
+    if fields.html.is_some() {
+        warn_if_html_unsupported(client);
+    }
     writes::check_choice_groups(client, "send", key, &body["message"])?;
     writes::check_new_alarm(
         client,
@@ -470,6 +479,7 @@ mod tests {
             let people = vec!["person-a".to_owned()];
             let input = SendInput {
                 mementos: &[],
+                html_file: None,
                 wake_target: None,
                 session: None,
                 sender: "app:sample",
@@ -565,6 +575,7 @@ mod tests {
         let key = Uuid::new_v4();
         let input = SendInput {
             mementos: &[],
+            html_file: None,
             wake_target: None,
             session: Some("new"),
             sender: "app:sample",
@@ -590,6 +601,7 @@ mod tests {
         let session = Uuid::new_v4().to_string();
         let input = SendInput {
             mementos: &[],
+            html_file: None,
             wake_target: None,
             session: Some(&session),
             ..input
@@ -702,6 +714,7 @@ mod tests {
         };
         let input = SendInput {
             mementos: &[],
+            html_file: None,
             wake_target: None,
             session: Some("new"),
             sender: "app:sample",

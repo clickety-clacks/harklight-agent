@@ -953,6 +953,11 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
         .field(a, "by_when", "--by-when")
         .field(a, "stake", "--stake")
         .field(a, "ask", "--ask");
+    if let Some(html) = a.str("html") {
+        let path = call.scratch.file("message.html", html.as_bytes())?;
+        argv.path("--html-file", &path);
+    }
+    let a = &call.args;
     if let Some(default) = a.get("default") {
         argv.opt("--default", default.get("choice").and_then(scalar))
             .opt("--default-at", default.get("at").and_then(scalar));

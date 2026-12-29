@@ -318,9 +318,16 @@ enum Command {
             "stake", "ask", "thread", "default_choice", "default_at", "choice_styles", "files", "file_ids",
             "answer_ui_file", "progress", "progress_stage", "progress_note", "blocked", "next_update_due", "progress_plan_json",
             "people", "group_id", "group_name", "organization", "decider_id", "choices_json",
-            "choice_groups_json", "mementos"
+            "choice_groups_json", "mementos", "html", "html_file"
         ])]
         execute: bool,
+        /// Inline HTML rendering of the message, sent exactly as given. The title and body stay
+        /// as the fallback for notifications, previews and clients that ignore HTML.
+        #[arg(long, value_name = "HTML", conflicts_with = "html_file")]
+        html: Option<String>,
+        /// Read the inline HTML from this UTF-8 file and send it exactly as it is.
+        #[arg(long, value_name = "PATH", conflicts_with = "html")]
+        html_file: Option<PathBuf>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -743,12 +750,12 @@ enum Command {
         item_id: String,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         base_revision: u64,
-        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos"])]
+        #[arg(long, required_unless_present_any = ["message_json", "mementos", "clear_mementos", "html", "html_file"])]
         title: Option<String>,
         #[arg(long, conflicts_with_all = [
             "title", "body", "choices", "choices_json", "choice_groups_json", "clear_choices", "message_type", "message_kind",
             "reply", "importance", "by_when", "stake", "ask", "default_choice", "default_at",
-            "clear_default", "choice_styles", "clear_alarm"
+            "clear_default", "choice_styles", "clear_alarm", "html", "html_file"
         ])]
         message_json: Option<PathBuf>,
         #[arg(long)]
@@ -818,6 +825,13 @@ enum Command {
         clear_files: bool,
         #[arg(long = "file", action = clap::ArgAction::Append)]
         files: Vec<PathBuf>,
+        /// Inline HTML rendering of the message, sent exactly as given. Leaving both HTML options out of a revise keeps the stored HTML. The title and body stay
+        /// as the fallback for notifications, previews and clients that ignore HTML.
+        #[arg(long, value_name = "HTML", conflicts_with = "html_file")]
+        html: Option<String>,
+        /// Read the inline HTML from this UTF-8 file and send it exactly as it is.
+        #[arg(long, value_name = "PATH", conflicts_with = "html")]
+        html_file: Option<PathBuf>,
         #[arg(long)]
         op_id: Option<Uuid>,
     },
@@ -2038,6 +2052,8 @@ fn run_device_write(cli: &Cli) {
             by_when,
             stake,
             ask,
+            html,
+            html_file,
             thread,
             default_choice,
             default_at,
@@ -2087,6 +2103,7 @@ fn run_device_write(cli: &Cli) {
                 by_when: by_when.clone(),
                 stake: stake.clone(),
                 ask: ask.clone(),
+                html: html.clone(),
                 thread: thread.clone(),
                 display_name: display_name.clone(),
                 default_choice: default_choice.clone(),
@@ -2111,6 +2128,7 @@ fn run_device_write(cli: &Cli) {
                     files,
                     file_ids,
                     fields: &fields,
+                    html_file: html_file.as_deref(),
                     answer_ui: answer_ui_file.as_deref(),
                     choices_json: choices_json.as_deref(),
                     progress_plan: progress_plan_json.as_ref(),
@@ -2223,6 +2241,8 @@ fn run_device_write(cli: &Cli) {
             by_when,
             stake,
             ask,
+            html,
+            html_file,
             default_choice,
             default_at,
             clear_default,
@@ -2243,6 +2263,7 @@ fn run_device_write(cli: &Cli) {
                 by_when: by_when.clone(),
                 stake: stake.clone(),
                 ask: ask.clone(),
+                html: html.clone(),
                 default_choice: default_choice.clone(),
                 default_at: default_at.clone(),
                 clear_default: *clear_default,
@@ -2264,6 +2285,7 @@ fn run_device_write(cli: &Cli) {
                     choices_json: choices_json.as_deref(),
                     choice_groups_json: choice_groups_json.as_deref(),
                     fields: &fields,
+                    html_file: html_file.as_deref(),
                     file_ids: (*clear_files || !file_ids.is_empty()).then_some(file_ids.as_slice()),
                     files,
                     in_reply_to: in_reply_to.as_deref(),
@@ -2602,7 +2624,9 @@ fn fail(message: String, exit_code: i32) -> ! {
 fn progress_plan(value: &str) -> Result<Value, String> {
     let plan: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
     if !plan.is_object() {
-        return Err("expected a JSON object with steps, current_step, current_steps or done_steps".into());
+        return Err(
+            "expected a JSON object with steps, current_step, current_steps or done_steps".into(),
+        );
     }
     Ok(plan)
 }
