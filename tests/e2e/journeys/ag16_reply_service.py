@@ -1220,7 +1220,9 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
         j.equal(settled["item_id"], committed["item_id"],
                 "another client settles the same remote send after restart")
         sent = Sent(settled, title)
-        phone.ok("person-reply", "--item-id", sent.item, "--text", reply_text)
+        attached_bytes = bytes(range(256)) * 1000
+        attachment = j.path("remote-attachment.bin", attached_bytes)
+        phone.ok("person-reply", "--item-id", sent.item, "--text", reply_text, "--file", attachment)
 
         wakes = Path(j.home) / "tightbeam-references"
         wait_until(lambda: wakes.exists() and wakes.stat().st_size > 0,
@@ -1236,6 +1238,18 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
                 "Tightbeam receives a conversation reference without the Chat text")
         entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
         chat = next(entry for entry in entries if entry.get("text") == reply_text)
+        file_id = chat["files"][0]["file_id"]
+        destination = second_home / "download.bin"
+        saved = second.ok("file-get", "--file-id", file_id, "--output", str(destination))
+        j.equal(destination.read_bytes(), attached_bytes, "remote downloads preserve binary bytes")
+        j.equal(saved["path"], str(destination), "remote downloads report the caller's destination")
+        missing = second_home / "missing.bin"
+        second.refused("file-get", "--file-id", "no-such-file", "--output", str(missing))
+        j.check(not missing.exists(), "a refused remote download creates no destination")
+        report = ("file-use", "--item-id", sent.item, "--entry-id", chat["entry_id"],
+                  "--file-id", file_id, "--transferred", "--used")
+        j.equal(second.refused(*report).json["error"], "not_found",
+                "a remote file report needs the Chat receipted first")
         j.check(not chat["delivery"].get("delivered"), "a reference alone is not a handoff")
         phone.ok("answer", "--item-id", sent.item, "--request-revision", "1",
                  "--choice", "choice-1", "--comment", "Answer after the first Chat")
@@ -1273,6 +1287,22 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
         j.check(repeated.code == 0 and incremental_text in repeated.out,
                 "an incremental read can be repeated from the caller's saved position")
         second.ok("receipt", "--item-id", sent.item, "--entry-id", chat["entry_id"])
+        used = second.ok(*report)
+        j.equal(used["kind"], "committed", "remote file-use commits on the connection host")
+        reported = [(u["transfer"], u["use"]) for u in used["response"]["entry"]["delivery"]["file_uses"]]
+        j.equal(reported, [("transferred", "used")], "remote file-use returns the recorded use")
+        seen = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
+        seen_uses = next(e for e in seen if e["entry_id"] == chat["entry_id"])["delivery"].get("file_uses", [])
+        j.equal([(u["transfer"], u["use"]) for u in seen_uses], [("transferred", "used")],
+                "the Server shows the person's file as transferred and used after a remote report")
+        repeat = second.ok(*report)
+        j.equal(repeat["response"].get("duplicate"), True, "repeating a remote file report is a duplicate")
+        if second.ok("capabilities").get("features", {}).get("message_html") is True:
+            page = '<style>b{color:red}</style><b>Remote Héllo ☃</b>\n<script>1 < 2 && "x"</script>\n'
+            html_sent = j.send(second, "--html-file", j.path("remote-page.html", page.encode()),
+                               kind="fyi", sender=sender)
+            j.equal(second.ok("message-get", "--item-id", html_sent.item)["message"]["message"]["html"], page,
+                    "a remote send --html-file stores the caller's file verbatim")
         second.ok("reply", "--item-id", sent.item, "--in-reply-to", chat["entry_id"],
                   "--body", "Response from another machine")
         entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]

@@ -3400,3 +3400,82 @@ fn answer_files_survive_item_message_incremental_and_pending_reads() {
         }
     }
 }
+
+#[test]
+fn remote_file_get_downloads_through_daemon_to_callers_destination() {
+    use std::{
+        net::TcpListener,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let bytes = "binary\0payload\n";
+    let digest = hex::encode(Sha256::digest(bytes.as_bytes()));
+    let etag: &'static str = Box::leak(format!("\"{digest}\"").into_boxed_str());
+    let headers = Box::leak(Box::new([("ETag", etag)]));
+    let (server, identity) = SlowServer::mutual_tls_sequence(vec![test_tls::FixtureResponse {
+        status: "200 OK",
+        headers,
+        body: bytes.into(),
+        truncate: false,
+    }]);
+    let fixture = CliFixture::new(&server, identity);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let mut child = fixture
+        .command()
+        .env("HARKLIGHT_IDENTITY_DIR", fixture.0.join("identity"))
+        .env("HARKLIGHT_CA_FILE", fixture.0.join("ca.pem"))
+        .env("HARKLIGHT_AGENT_STATE_DIR", fixture.0.join("state"))
+        .env_remove("HARKLIGHT_REMOTE")
+        .args(["service", "expose", "--listen", &address.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::net::TcpStream::connect(address).is_err() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "daemon exited before listening"
+        );
+        assert!(Instant::now() < deadline, "daemon failed to listen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _stop = Stop(child);
+    let destination = fixture.0.join("caller-copy.bin");
+    let output = Command::new(env!("CARGO_BIN_EXE_harklight-agent"))
+        .env("HOME", &fixture.0)
+        .env_remove("HARKLIGHT_REMOTE")
+        .args([
+            "--remote",
+            &format!("http://{address}"),
+            "file-get",
+            "--file-id",
+            "opaque-file",
+            "--output",
+        ])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(&destination).unwrap(), bytes.as_bytes());
+    let saved: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(saved["path"], destination.to_str().unwrap());
+    assert_eq!(saved["sha256"], digest);
+    assert_eq!(
+        server.request_line().trim_end(),
+        "GET /v2/files/opaque-file HTTP/1.1"
+    );
+}

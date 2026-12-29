@@ -262,7 +262,7 @@ fn safe_name(name: &str) -> bool {
 
 /// Verify a streamed download before making its contents visible at the
 /// requested path. Creating the destination never replaces an existing file.
-pub(crate) fn persist_download(
+pub fn persist_download(
     path: &Path,
     reader: &mut dyn Read,
     size: u64,

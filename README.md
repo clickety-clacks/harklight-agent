@@ -189,8 +189,11 @@ Use `--after` for incremental reads and keep the cursor yourself. If the
 Server reports that your cursor expired, start with a fresh pending read. Shared and group reads use the usual
 `read --pending --prepare` and `read --pending --resume <token>` workflow.
 Claude Code and
-Codex can use these commands from their shells. File transfers, continuous
-listeners, and native Claude Code and Codex wakes use local connections.
+Codex can use these commands from their shells. `file-get --file-id ID --output PATH`
+also works remotely: the shared Agent downloads through its Server connection,
+then the calling CLI verifies and saves the bytes at its own PATH. Keep the same
+remote URL and account when reporting transfer or use with `file-use`.
+Uploads, continuous listeners, and native Claude Code and Codex wakes use local connections.
 
 ### Tightbeam wakes for shared connections
 
