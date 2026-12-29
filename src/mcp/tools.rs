@@ -962,7 +962,12 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
             let path = call.scratch.file("message.html", html.as_bytes())?;
             argv.path("--html-file", &path);
         }
-        Some(_) => return Err(refuse("html must be a string or null", "html")),
+        Some(_) => {
+            return Err(refuse(
+                "message.html must be a string or null",
+                "message.html",
+            ));
+        }
     }
     let a = &call.args;
     if let Some(default) = a.get("default") {
@@ -983,7 +988,10 @@ fn field_options(call: &mut Call<'_, '_>, argv: &mut Argv) -> Result<()> {
 
 fn send(call: &mut Call<'_, '_>) -> Result<Value> {
     if call.args.0.get("html").is_some_and(Value::is_null) {
-        return Err(refuse("html must be a string on send", "html"));
+        return Err(refuse(
+            "message.html must be a string on send",
+            "message.html",
+        ));
     }
     let progress_plan = progress_plan_argument(call.args.0.get("progress_plan"))?;
     let blocked = blocked_reason(
