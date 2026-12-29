@@ -49,7 +49,8 @@ def run(j):
     agent.ok("revise", "--item-id", sent.item, "--base-revision", str(revision), "--memento", "m")
     j.equal(read(sent.item)["message"]["html"], replacement, "a memento-only revise keeps the HTML")
 
-    from_file = j.send(agent, "--html-file", j.path("send.html", PAGE.encode()), kind="request", sender=sender)
+    from_file = j.send(agent, "--reply", "--html-file", j.path("send.html", PAGE.encode()), kind="request",
+                       sender=sender)
     j.equal(read(from_file.item)["message"]["html"], PAGE, "send --html-file sends the file verbatim")
 
     missing = agent.run("send", "--session", "new", "--sender-id", sender, "--title", "x", "--type", "fyi",
@@ -90,7 +91,8 @@ def person_and_history(j):
     revise("--html", new)
     both(3, new, "edited body", "an HTML-only revise replaces it as a new revision")
     cleared = j.path("cleared.json", json.dumps({"title": sent.title, "message_type": "fyi",
-                                                 "body": "edited body", "html": None}))
+                                                 "created_at": 1796000000000, "body": "edited body",
+                                                 "html": None}))
     revise("--message-json", cleared)
     both(4, None, "edited body", "html null clears it")
 
@@ -103,12 +105,13 @@ def person_and_history(j):
             j.equal("html" in message, html is not None, f"{who} history: html absent on revision {revision} "
                                                          "exactly when it had none")
 
-    bad = j.path("bad.json", json.dumps({"title": sent.title, "message_type": "fyi", "html": 5}))
+    bad = j.path("bad.json", json.dumps({"title": sent.title, "message_type": "fyi",
+                                         "created_at": 1796000000000, "html": 5}))
     base = agent.ok("message-get", "--item-id", item)["message"]["revision"]
     refused = agent.refused("revise", "--item-id", item, "--base-revision", str(base), "--message-json", bad)
     j.check("message.html" in refused.text, "a non-string html is refused naming message.html")
 
-    plain = j.send(agent, "--body", "no html", kind="request")
+    plain = j.send(agent, "--body", "no html", "--reply", kind="request")
     j.check("html" not in j.item(person, plain.item)["message"], "a message sent without html has none")
 
     progress = send_progress(j, agent, "--html", PAGE)
