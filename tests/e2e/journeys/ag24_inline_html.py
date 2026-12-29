@@ -94,11 +94,8 @@ def person_and_history(j):
     both(2, PAGE, "edited body", "a body-only revise keeps the HTML")
     revise("--html", new)
     both(3, new, "edited body", "an HTML-only revise replaces it as a new revision")
-    cleared = j.path("cleared.json", json.dumps({"title": sent.title, "message_type": "fyi",
-                                                 "created_at": 1796000000000, "body": "edited body",
-                                                 "html": None}))
-    revise("--message-json", cleared)
-    both(4, None, "edited body", "html null clears it")
+    revise("--clear-html")
+    both(4, None, "edited body", "revise --clear-html clears it as a new revision")
 
     for revision, html in ((1, PAGE), (2, PAGE), (3, new), (4, None)):
         mine = agent.ok("message-get", "--item-id", item, "--revision", str(revision))["revision"]["message"]
