@@ -1297,6 +1297,12 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
                 "the Server shows the person's file as transferred and used after a remote report")
         repeat = second.ok(*report)
         j.equal(repeat["response"].get("duplicate"), True, "repeating a remote file report is a duplicate")
+        if second.ok("capabilities").get("features", {}).get("message_html") is True:
+            page = '<style>b{color:red}</style><b>Remote Héllo ☃</b>\n<script>1 < 2 && "x"</script>\n'
+            html_sent = j.send(second, "--html-file", j.path("remote-page.html", page.encode()),
+                               kind="fyi", sender=sender)
+            j.equal(second.ok("message-get", "--item-id", html_sent.item)["message"]["message"]["html"], page,
+                    "a remote send --html-file stores the caller's file verbatim")
         second.ok("reply", "--item-id", sent.item, "--in-reply-to", chat["entry_id"],
                   "--body", "Response from another machine")
         entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
