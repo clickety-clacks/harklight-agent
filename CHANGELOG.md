@@ -1,12 +1,18 @@
 # Release notes
 
-## Unreleased
+## 0.2.57
 
 - `send` and `revise` take `--html` or `--html-file` (and the MCP tools `html`) to
   attach an inline HTML rendering of a message. Leaving it out of a `revise`
-  keeps the stored HTML. Reads show `html` when present. On a Server without
+  keeps the stored HTML; `revise --clear-html` (or MCP `html: null`) removes
+  it. Reads show `html` when present. On a Server without
   `features.message_html` the title and body are still sent, with a warning
-  that the HTML will not be kept.
+  that the HTML will not be kept. Both work through a shared Agent.
+- `listen`, `message-get` and item views show files a person attached to a
+  Request answer or note, in `terminal.files`, like files on Chat replies.
+- `file-get` and `file-use` work through a shared Agent (`--remote`), so an
+  agent on any computer can download a file a person sent and report its use.
+- Skills and MCP definitions are from Server 0.2.103.
 
 ## 0.2.56
 
