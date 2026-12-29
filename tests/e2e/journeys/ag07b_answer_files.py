@@ -9,6 +9,7 @@ from harness import wait_until
 
 from . import Journey, DoesNotApply
 from .ag09_shared_groups import start, theirs
+from .ag12_owners import device_id
 
 SHARED = {"harklight-features": "shared_messages"}
 
@@ -183,6 +184,47 @@ def more(j):
     after = j.item(phone, chosen.item)["terminal"]["files"]
     j.equal([f["file_id"] for f in after], [f["file_id"] for f in shown], "after a restart the answer keeps its file")
     j.equal(person_download(phone, after[0]["file_id"]), (200, picture), "and it still downloads")
+
+    # A Request sent without a session, answered with a file from another of the person's devices:
+    # removing that device keeps the file on the answer for the person's other device and the agent,
+    # whether the device goes before or after a restart.
+    def sessionless():
+        sent = agent.ok("send", "--sender-id", j.sender(), "--type", "request",
+                        "--title", j.unique("No session"), "--choice", "Ship", "--choice", "Hold")
+        j.check(sent.get("kind") == "committed" and not sent.get("session_handle"),
+                f"a Request without a session is sent: {sent}")
+        return sent["item_id"]
+
+    def answer_from_other_device(label, words):
+        item, other = sessionless(), j.device(label)
+        status, got = answer(other, item, {"choice": "choice-1", "comment": words, "file_ids": [stage(other)]})
+        j.equal(status, 200, f"the answer with a file from the {label} is accepted: {got}")
+        return item, other, got["item"]["terminal"]["files"][0]["file_id"]
+
+    def still_there(item, file_id, words):
+        files = j.item(phone, item)["terminal"]["files"]
+        j.equal([(f["file_id"], f["sha256"]) for f in files], [(file_id, hashlib.sha256(picture).hexdigest())],
+                f"the person's other device still sees the file on the answer ({words})")
+        j.equal(person_download(phone, file_id), (200, picture), f"and downloads the exact bytes ({words})")
+        heard = agent.ok("message-get", "--item-id", item)["message"]["terminal"]["files"]
+        j.equal([f["file_id"] for f in heard], [file_id], f"the agent's read keeps the file ({words})")
+        out = j.path(f"agent-{uuid.uuid4().hex}.png")
+        agent.ok("file-get", "--file-id", file_id, "--output", out)
+        with open(out, "rb") as f:
+            j.equal(f.read(), picture, f"and the agent downloads the exact bytes ({words})")
+
+    early, tablet, early_file = answer_from_other_device("tablet", "Answered on the tablet")
+    j.fixture("owner", "revoke-device", "--device", device_id(tablet))
+    still_there(early, early_file, "the answering device removed")
+    late, laptop, late_file = answer_from_other_device("laptop", "Answered on the laptop")
+    j.fixture("stop")
+    j.fixture("start")
+    still_there(early, early_file, "after a restart")
+    j.fixture("owner", "revoke-device", "--device", device_id(laptop))
+    still_there(late, late_file, "the answering device removed after a restart")
+    j.fixture("stop")
+    j.fixture("start")
+    still_there(late, late_file, "after another restart")
 
     # A choice with a note and no files, and an empty file list, read as before.
     for words in ({"choice": "choice-2", "comment": "later"}, {"choice": "choice-1", "file_ids": []}):
