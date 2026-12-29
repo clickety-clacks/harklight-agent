@@ -964,7 +964,10 @@ fn normalized_plan_patch(patch: &serde_json::Map<String, Value>) -> serde_json::
     let mut patch = patch.clone();
     match patch.get("current_steps").cloned() {
         Some(Value::Array(steps)) => {
-            patch.insert("current_step".into(), steps.first().cloned().unwrap_or(Value::Null));
+            patch.insert(
+                "current_step".into(),
+                steps.first().cloned().unwrap_or(Value::Null),
+            );
         }
         Some(Value::Null) => {
             patch.entry("current_step").or_insert(Value::Null);
@@ -1350,22 +1353,41 @@ mod tests {
             valid_plan_edit(&serde_json::json!({ "progress_plan": patch }), &plan)
         };
         // current_steps alone: current_step becomes the first entry.
-        assert!(ok(serde_json::json!({"current_steps":["A","B"]}),
-            serde_json::json!({"current_steps":["A","B"],"current_step":"A"})));
+        assert!(ok(
+            serde_json::json!({"current_steps":["A","B"]}),
+            serde_json::json!({"current_steps":["A","B"],"current_step":"A"})
+        ));
         // Both sent and disagreeing: current_steps wins.
-        assert!(ok(serde_json::json!({"current_steps":["B"],"current_step":"A"}),
-            serde_json::json!({"current_steps":["B"],"current_step":"B"})));
-        assert!(!ok(serde_json::json!({"current_steps":["B"],"current_step":"A"}),
-            serde_json::json!({"current_steps":["B"],"current_step":"A"})));
+        assert!(ok(
+            serde_json::json!({"current_steps":["B"],"current_step":"A"}),
+            serde_json::json!({"current_steps":["B"],"current_step":"B"})
+        ));
+        assert!(!ok(
+            serde_json::json!({"current_steps":["B"],"current_step":"A"}),
+            serde_json::json!({"current_steps":["B"],"current_step":"A"})
+        ));
         // Empty list: no current_step.
-        assert!(ok(serde_json::json!({"current_steps":[]}), serde_json::json!({"current_steps":[]})));
+        assert!(ok(
+            serde_json::json!({"current_steps":[]}),
+            serde_json::json!({"current_steps":[]})
+        ));
         // Null clears both; a lone current_step drops current_steps.
-        assert!(ok(serde_json::json!({"current_steps":null}), serde_json::json!({})));
-        assert!(ok(serde_json::json!({"current_steps":null,"current_step":"A"}),
-            serde_json::json!({"current_step":"A"})));
-        assert!(ok(serde_json::json!({"current_step":"A"}), serde_json::json!({"current_step":"A"})));
-        assert!(!ok(serde_json::json!({"current_step":"A"}),
-            serde_json::json!({"current_step":"A","current_steps":["B"]})));
+        assert!(ok(
+            serde_json::json!({"current_steps":null}),
+            serde_json::json!({})
+        ));
+        assert!(ok(
+            serde_json::json!({"current_steps":null,"current_step":"A"}),
+            serde_json::json!({"current_step":"A"})
+        ));
+        assert!(ok(
+            serde_json::json!({"current_step":"A"}),
+            serde_json::json!({"current_step":"A"})
+        ));
+        assert!(!ok(
+            serde_json::json!({"current_step":"A"}),
+            serde_json::json!({"current_step":"A","current_steps":["B"]})
+        ));
     }
 
     struct TestJournal {
@@ -2024,4 +2046,16 @@ pub fn check_mementos(client: &AgentClient, body: &Value) -> Result<(), WriteFai
         }
     }
     Ok(())
+}
+
+/// An older Server keeps the title and body but not inline HTML. Send anyway and say so.
+pub fn warn_if_html_unsupported(client: &AgentClient) {
+    if client
+        .capabilities()
+        .is_ok_and(|capabilities| capabilities["features"]["message_html"] != true)
+    {
+        eprintln!(
+            "This Server does not support inline HTML and will not keep it; the title and body are sent."
+        );
+    }
 }

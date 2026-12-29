@@ -149,3 +149,20 @@ no alias. First answer settles an ordinary request; `--decider-id` selects one
 decider. Chat remains open. `reply --notify-person-id` narrows only the alert.
 New members can see prior open Chat; leaving freezes history. Only the sender
 can withdraw with `retract`.
+
+## Inline HTML
+
+A message can carry an alternative HTML rendering of itself. `title` and `body` stay the
+fallback for notifications, inbox previews, search and clients that ignore HTML, so always
+send them. Send self-contained HTML, CSS and JavaScript: the app shows it in a sandbox cut
+off from Harklight sign-in and the network. Harklight stores the string exactly as given
+and never parses or rewrites it.
+
+Use `--html '<HTML>'` or `--html-file PATH` (read as UTF-8 and sent as it is) on `send` or
+`revise`; give one, not both. Leaving both out of a `revise` keeps the stored HTML, and
+`revise --clear-html` removes it (MCP `revise` with `html: null`). An
+HTML-only `revise` needs no title. Reading or showing a message includes `html` when it
+has some. The MCP `send` and `revise` take it as `html`.
+
+HTML needs a Server advertising `features.message_html`. On an older Server the title and
+body are still sent, and the CLI warns on stderr that the Server will not keep the HTML.

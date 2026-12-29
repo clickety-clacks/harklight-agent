@@ -47,6 +47,10 @@ pub struct MessageFieldOptions {
     pub by_when: Option<String>,
     pub stake: Option<String>,
     pub ask: Option<String>,
+    /// Inline HTML rendering of the message, sent verbatim as `message.html`.
+    pub html: Option<String>,
+    /// Revise only: send `html: null` to remove the stored HTML.
+    pub clear_html: bool,
     pub thread: Option<String>,
     pub display_name: Option<String>,
     pub default_choice: Option<String>,
@@ -148,6 +152,19 @@ pub fn report_recipient_reach(message: &Value) {
     if message["recipient_reach"].as_str() == Some("none") {
         eprintln!("No one will get this");
     }
+}
+
+/// The inline HTML from `--html-file`: UTF-8 text, kept exactly as it is.
+pub(crate) fn read_html_file(path: &Path) -> Result<String, CommandError> {
+    std::fs::read_to_string(path).map_err(|error| {
+        CommandError::new(
+            format!(
+                "--html-file {} could not be read as UTF-8 text: {error}; fix the path or the file",
+                path.display()
+            ),
+            EXIT_REFUSED,
+        )
+    })
 }
 
 pub(crate) fn read_answer_ui_file(path: &Path) -> Result<Value, CommandError> {
@@ -459,6 +476,14 @@ fn normalize_message_fields(
                 .members
                 .insert("choice_styles".into(), Value::Object(styles));
         }
+    }
+
+    if let Some(html) = &options.html {
+        normalized
+            .members
+            .insert("html".into(), Value::String(html.clone()));
+    } else if options.clear_html {
+        normalized.members.insert("html".into(), Value::Null);
     }
 
     if let Some(stake) = options.stake.as_deref() {
@@ -1303,6 +1328,8 @@ pub(crate) fn revised_message_with_fields(
     if let Some(object) = message.as_object_mut() {
         object.remove("choices");
         object.remove("alarm");
+        // Leaving HTML out of a revision keeps the stored HTML.
+        object.remove("html");
         if message_type == Some(MessageType::Fyi) {
             object.remove("default");
             object.remove("choice_styles");
@@ -1542,6 +1569,51 @@ mod tests {
                 "--stake is empty; leaving stake out",
             ]
         );
+    }
+
+    #[test]
+    fn html_is_sent_verbatim_and_a_revise_without_it_sends_none() {
+        let html = "<b>é</b>\r\n <script>1 < 2</script> ";
+        let options = MessageFieldOptions {
+            message_type: Some("fyi".into()),
+            html: Some(html.into()),
+            ..MessageFieldOptions::default()
+        };
+        let sent = build_send_content("T", Some("B"), &[], &options, 0).unwrap();
+        assert_eq!(sent["html"], html);
+        assert!(
+            build_send_content(
+                "T",
+                None,
+                &[],
+                &MessageFieldOptions {
+                    message_type: Some("fyi".into()),
+                    ..MessageFieldOptions::default()
+                },
+                0,
+            )
+            .unwrap()
+            .get("html")
+            .is_none()
+        );
+
+        let current = json!({"title":"T","message_type":"fyi","html":"<i>old</i>",
+            "answer_ui":seen_answer_ui()});
+        let kept = revised_message_with_fields(
+            &current,
+            "T",
+            None,
+            &[],
+            false,
+            &MessageFieldOptions::default(),
+        )
+        .unwrap()
+        .0;
+        assert!(kept.get("html").is_none());
+        let replaced = revised_message_with_fields(&current, "T", None, &[], false, &options)
+            .unwrap()
+            .0;
+        assert_eq!(replaced["html"], html);
     }
 
     #[test]

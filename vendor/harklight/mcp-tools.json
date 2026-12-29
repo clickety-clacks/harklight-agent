@@ -37,6 +37,10 @@
           "body": {
             "type": "string"
           },
+          "html": {
+            "type": "string",
+            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view; title and body stay as the fallback."
+          },
           "kind": {
             "enum": [
               "blocker",
@@ -706,6 +710,13 @@
           },
           "body": {
             "type": "string"
+          },
+          "html": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view; title and body stay as the fallback. Omit to keep the stored HTML, a string replaces it, null clears it."
           },
           "kind": {
             "enum": [

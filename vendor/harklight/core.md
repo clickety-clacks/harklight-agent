@@ -179,6 +179,13 @@ need not finish in sequence. Send the whole list each time; `null` clears it.
 Without `done_steps`, apps treat the steps before the current step as done.
 The Server advertises support as `progress_plan_done_steps`.
 
+To show a message as rich HTML, pass self-contained HTML/CSS/JS as `html`
+(`message.html`; the Agent's `--html` or `--html-file`). Always keep `title`
+and `body` meaningful: they stay the fallback for notifications, previews,
+search and clients that do not render HTML. Revising without `html` keeps it, a
+string replaces it and `null` clears it. The Server advertises support as
+`message_html`; it stores the HTML verbatim and does not sanitize it.
+
 Say when you expect to send the next update with `--next-update-due` on the
 send or on any `progress` update: an RFC 3339 time or a duration from now such
 as `45m`, `6h` or `2d`. Without it, Harklight expects the next update one day

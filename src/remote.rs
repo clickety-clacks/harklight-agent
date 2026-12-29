@@ -63,6 +63,8 @@ fn allowed(operation: &str, name: &str) -> bool {
                 | "clear-choices"
                 | "memento"
                 | "clear-mementos"
+                | "html"
+                | "clear-html"
                 | "op-id"
                 | "shared"
                 | "groups"
@@ -82,6 +84,7 @@ fn allowed(operation: &str, name: &str) -> bool {
                 | "thread"
                 | "memento"
                 | "ask"
+                | "html"
                 | "stake"
                 | "by-when"
                 | "op-id"
@@ -172,6 +175,10 @@ fn supported(operation: &str) -> bool {
     )
 }
 
+fn mutate_html(operation: &str) -> bool {
+    matches!(operation, "send" | "revise")
+}
+
 fn mutate(operation: &str) -> bool {
     matches!(
         operation,
@@ -228,6 +235,20 @@ fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
             .get_long()
             .or_else(|| (operation == "team" && arg.get_id() == "name").then_some("name"))
             .ok_or("Unsupported positional argument")?;
+        if name == "html-file" && matches!(operation, "send" | "revise") {
+            // The file is on this computer, not the shared Agent's: send its text.
+            let path = args
+                .get_one::<PathBuf>("html_file")
+                .ok_or("Missing --html-file path")?;
+            let html = std::fs::read_to_string(path).map_err(|error| {
+                format!(
+                    "--html-file {} could not be read as UTF-8 text: {error}",
+                    path.display()
+                )
+            })?;
+            options.insert("html".to_owned(), vec![html]);
+            continue;
+        }
         if !allowed(operation, name) {
             return Err(format!("--{name} is unavailable through a shared Agent"));
         }
@@ -386,7 +407,42 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
         command.arg(format!("--account={account}"));
     }
     command.arg(&request.operation);
-    for (name, values) in request.options {
+    // HTML can be large: hand it to the command as a private file, never as one argument.
+    let mut options = request.options;
+    let html = if mutate_html(&request.operation) {
+        options.remove("html")
+    } else {
+        None
+    };
+    let html_dir = match html {
+        Some(values) => {
+            let dir = env::temp_dir().join(format!("harklight-remote-{}", Uuid::new_v4()));
+            let staged = (|| -> io::Result<PathBuf> {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+                }
+                #[cfg(not(unix))]
+                std::fs::create_dir(&dir)?;
+                let path = dir.join("message.html");
+                std::fs::write(&path, values.concat())?;
+                Ok(path)
+            })();
+            match staged {
+                Ok(path) => {
+                    command.arg(format!("--html-file={}", path.display()));
+                    Some(dir)
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return refusal(format!("Could not stage the HTML: {error}"));
+                }
+            }
+        }
+        _ => None,
+    };
+    for (name, values) in options {
         if request.operation == "team" && name == "name" {
             command.arg("--").args(values);
             continue;
@@ -402,7 +458,11 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
             }
         }
     }
-    match command.stdin(Stdio::null()).output() {
+    let result = command.stdin(Stdio::null()).output();
+    if let Some(dir) = html_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    match result {
         Ok(output) => Output {
             code: output.status.code().unwrap_or(1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
