@@ -38,6 +38,15 @@ on the same account, adding `--shared` or `--groups` for that conversation.
 Keep the answer's choice or written value and note together with its files.
 Older Servers and answers without attachments omit `terminal.files`.
 
+## Downloading attachments through a shared Agent
+
+With `--remote URL --account NAME`, use `file-get --file-id ID --output PATH`
+to download an attachment through that Agent's Server connection. PATH is on
+this calling computer. The CLI verifies the received bytes before saving them.
+Use the same remote URL and account with `file-use --item-id ID --entry-id ENTRY
+--file-id ID --transferred --used` to report transfer and use. Report failures
+with `--not-transferred` or `--unusable` and `--reason TEXT` as appropriate.
+
 ## Feedback and intent
 
 Use `harklight-agent send-feedback --feedback "The connection help was confusing"`

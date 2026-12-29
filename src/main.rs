@@ -882,7 +882,7 @@ enum Command {
         #[arg(long)]
         op_id: Option<Uuid>,
     },
-    /// Verify and save a file from a message or chat entry.
+    /// Verify and save an attachment. With --remote, saves on the calling computer.
     FileGet {
         /// Enable shared conversation projections on this command.
         #[arg(long)]
@@ -927,7 +927,7 @@ enum Command {
         #[arg(long)]
         op_id: Uuid,
     },
-    /// Report an attachment transfer, use, or both.
+    /// Report an attachment transfer, use, or both (also through --remote).
     #[command(group(ArgGroup::new("file-outcome").required(true).multiple(true)
         .args(["used","unusable","transferred","not_transferred"])))]
     FileUse {

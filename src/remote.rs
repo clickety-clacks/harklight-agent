@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::{Arg, ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,12 +32,26 @@ struct Output {
     code: i32,
     stdout: String,
     stderr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    download: Option<String>,
 }
 
-/// The remote surface exposes text operations, not arbitrary CLI commands or
-/// arguments that refer to files on the connection host.
+/// Remote options describe Server operations; destination paths stay on the caller.
 fn allowed(operation: &str, name: &str) -> bool {
     match operation {
+        "file-get" => matches!(name, "file-id" | "shared" | "groups"),
+        "file-use" => matches!(
+            name,
+            "item-id"
+                | "entry-id"
+                | "file-id"
+                | "transferred"
+                | "not-transferred"
+                | "used"
+                | "unusable"
+                | "reason"
+                | "op-id"
+        ),
         "team" => name == "name",
         "capabilities" | "groups" => false,
         "revise" => matches!(
@@ -172,6 +187,8 @@ fn supported(operation: &str) -> bool {
             | "capabilities"
             | "groups"
             | "revise"
+            | "file-get"
+            | "file-use"
     )
 }
 
@@ -182,7 +199,7 @@ fn mutate_html(operation: &str) -> bool {
 fn mutate(operation: &str) -> bool {
     matches!(
         operation,
-        "send" | "reply" | "retract" | "receipt" | "result" | "revise"
+        "send" | "reply" | "retract" | "receipt" | "result" | "revise" | "file-use"
     )
 }
 
@@ -249,6 +266,9 @@ fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
             options.insert("html".to_owned(), vec![html]);
             continue;
         }
+        if operation == "file-get" && name == "output" {
+            continue;
+        }
         if !allowed(operation, name) {
             return Err(format!("--{name} is unavailable through a shared Agent"));
         }
@@ -289,7 +309,21 @@ pub(crate) fn run_client(origin: &str, cli: &Cli, matches: &ArgMatches) -> i32 {
             .json()
     })();
     match result {
-        Ok(output) => {
+        Ok(mut output) => {
+            if output.code == 0 && request.operation == "file-get" {
+                let crate::Command::FileGet {
+                    output: destination,
+                    ..
+                } = &cli.command
+                else {
+                    unreachable!("file-get command")
+                };
+                if let Err(error) = save_download(&mut output, destination) {
+                    eprint!("{}", output.stderr);
+                    eprintln!("{error}");
+                    return 1;
+                }
+            }
             print!("{}", output.stdout);
             eprint!("{}", output.stderr);
             output.code
@@ -309,6 +343,24 @@ pub(crate) fn run_client(origin: &str, cli: &Cli, matches: &ArgMatches) -> i32 {
             }
         }
     }
+}
+
+fn save_download(output: &mut Output, destination: &Path) -> Result<(), String> {
+    let mut saved: serde_json::Value = serde_json::from_str(&output.stdout)
+        .map_err(|error| format!("Invalid shared Agent download result: {error}"))?;
+    let bytes = output
+        .download
+        .take()
+        .ok_or("Shared Agent returned no download bytes")?;
+    let bytes = STANDARD
+        .decode(bytes)
+        .map_err(|error| format!("Invalid download bytes: {error}"))?;
+    let size = saved["size"].as_u64().ok_or("Missing download size")?;
+    let digest = saved["sha256"].as_str().ok_or("Missing download digest")?;
+    harklight_agent::files::persist_download(destination, &mut bytes.as_slice(), size, digest)?;
+    saved["path"] = json!(destination);
+    output.stdout = format!("{saved}\n");
+    Ok(())
 }
 
 struct WakeProfiles {
@@ -378,6 +430,7 @@ fn refusal(message: String) -> Output {
         code: 2,
         stdout: String::new(),
         stderr: format!("{message}\n"),
+        download: None,
     }
 }
 
@@ -458,18 +511,44 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
             }
         }
     }
-    let result = command.stdin(Stdio::null()).output();
+    // The caller's destination is never interpreted on the connection host.
+    let download_path = (request.operation == "file-get").then(|| {
+        let path = env::temp_dir().join(format!("harklight-remote-download-{}", Uuid::new_v4()));
+        command.arg("--output").arg(&path);
+        path
+    });
+    let command_result = command.stdin(Stdio::null()).output();
     if let Some(dir) = html_dir {
         let _ = std::fs::remove_dir_all(dir);
     }
-    match result {
+    let mut result = match command_result {
         Ok(output) => Output {
             code: output.status.code().unwrap_or(1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            download: None,
         },
         Err(error) => refusal(format!(
             "Could not start the shared Agent operation: {error}"
         )),
+    };
+    if let Some(path) = download_path {
+        if result.code == 0 {
+            result = match std::fs::read(&path) {
+                Ok(bytes) => {
+                    result.download = Some(STANDARD.encode(bytes));
+                    // Only the caller knows the final destination.
+                    if let Ok(mut saved) = serde_json::from_str::<serde_json::Value>(&result.stdout)
+                    {
+                        saved.as_object_mut().map(|saved| saved.remove("path"));
+                        result.stdout = format!("{saved}\n");
+                    }
+                    result
+                }
+                Err(error) => refusal(format!("Could not read shared Agent download: {error}")),
+            };
+        }
+        let _ = std::fs::remove_file(path);
     }
+    result
 }

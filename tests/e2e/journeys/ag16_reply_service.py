@@ -1220,7 +1220,9 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
         j.equal(settled["item_id"], committed["item_id"],
                 "another client settles the same remote send after restart")
         sent = Sent(settled, title)
-        phone.ok("person-reply", "--item-id", sent.item, "--text", reply_text)
+        attached_bytes = bytes(range(256)) * 1000
+        attachment = j.path("remote-attachment.bin", attached_bytes)
+        phone.ok("person-reply", "--item-id", sent.item, "--text", reply_text, "--file", attachment)
 
         wakes = Path(j.home) / "tightbeam-references"
         wait_until(lambda: wakes.exists() and wakes.stat().st_size > 0,
@@ -1236,6 +1238,17 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
                 "Tightbeam receives a conversation reference without the Chat text")
         entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
         chat = next(entry for entry in entries if entry.get("text") == reply_text)
+        file_id = chat["files"][0]["file_id"]
+        destination = second_home / "download.bin"
+        saved = second.ok("file-get", "--file-id", file_id, "--output", str(destination))
+        j.equal(destination.read_bytes(), attached_bytes, "remote downloads preserve binary bytes")
+        j.equal(saved["path"], str(destination), "remote downloads report the caller's destination")
+        missing = second_home / "missing.bin"
+        second.refused("file-get", "--file-id", "no-such-file", "--output", str(missing))
+        j.check(not missing.exists(), "a refused remote download creates no destination")
+        used = second.ok("file-use", "--item-id", sent.item, "--entry-id", chat["entry_id"],
+                         "--file-id", file_id, "--transferred", "--used")
+        j.equal(used["kind"], "committed", "remote file-use commits on the connection host")
         j.check(not chat["delivery"].get("delivered"), "a reference alone is not a handoff")
         phone.ok("answer", "--item-id", sent.item, "--request-revision", "1",
                  "--choice", "choice-1", "--comment", "Answer after the first Chat")
