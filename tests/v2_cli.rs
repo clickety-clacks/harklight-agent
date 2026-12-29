@@ -3369,6 +3369,9 @@ fn answer_files_survive_item_message_incremental_and_pending_reads() {
                         responses.push(FixtureResponse::json(json!({"rev":12,"changes":[change]})));
                     } else {
                         args.extend(["--after", "11"]);
+                        if shared {
+                            args.extend(["--continuation", "retained-continuation"]);
+                        }
                         responses.push(FixtureResponse::json(
                             json!({"rev":12,"changes":[change],"more":false}),
                         ));
