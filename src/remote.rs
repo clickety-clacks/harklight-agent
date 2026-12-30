@@ -54,6 +54,20 @@ fn allowed(operation: &str, name: &str) -> bool {
         ),
         "team" => name == "name",
         "capabilities" | "groups" => false,
+        "progress" => matches!(
+            name,
+            "memento"
+                | "clear-mementos"
+                | "session"
+                | "request"
+                | "percent"
+                | "stage"
+                | "note"
+                | "progress-plan-json"
+                | "blocked"
+                | "next-update-due"
+                | "op-id"
+        ),
         "revise" => matches!(
             name,
             "item-id"
@@ -187,6 +201,7 @@ fn supported(operation: &str) -> bool {
             | "capabilities"
             | "groups"
             | "revise"
+            | "progress"
             | "file-get"
             | "file-use"
     )
@@ -199,7 +214,7 @@ fn mutate_html(operation: &str) -> bool {
 fn mutate(operation: &str) -> bool {
     matches!(
         operation,
-        "send" | "reply" | "retract" | "receipt" | "result" | "revise" | "file-use"
+        "send" | "reply" | "retract" | "receipt" | "result" | "revise" | "progress" | "file-use"
     )
 }
 

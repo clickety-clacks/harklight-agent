@@ -38,6 +38,14 @@ on the same account, adding `--shared` or `--groups` for that conversation.
 Keep the answer's choice or written value and note together with its files.
 Older Servers and answers without attachments omit `terminal.files`.
 
+## Progress through a shared Agent
+
+With `--remote URL --account NAME`, send a Progress message with `send --type progress`
+and update it with `progress --session SESSION --request ITEM --percent 60 --stage verify`.
+For a plan-only edit, omit percent and stage and pass `--progress-plan-json`.
+If the outcome is unknown, keep the operation ID and use `retry --op-id ID` on the
+same endpoint and account.
+
 ## Downloading attachments through a shared Agent
 
 With `--remote URL --account NAME`, use `file-get --file-id ID --output PATH`

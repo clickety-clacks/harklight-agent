@@ -181,7 +181,9 @@ it to `retry --journal-id`. If retry confirms `operation_absent` in that
 journal, repeat the original command with the same `--op-id`.
 
 Remote mode supports text operations including `send`, `read`, `reply`,
-`message-get`, `receipt`, `result`, `retract`, and `retry`. A remote read
+`message-get`, `revise`, `progress`, `receipt`, `result`, `retract`, and `retry`.
+Use `progress --session "$SESSION" --request "$ITEM" --percent 60 --stage verify`
+to update a Progress bar, or pass `--progress-plan-json` alone to edit its plan. A remote read
 without a cursor retrieves pending Chat and answers for an ordinary
 conversation without moving the shared cursor. Repeat the read if its
 response is lost. `--snapshot` requests the same fresh pending read.

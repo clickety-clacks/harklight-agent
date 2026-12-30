@@ -1303,6 +1303,46 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
                                kind="fyi", sender=sender)
             j.equal(second.ok("message-get", "--item-id", html_sent.item)["message"]["message"]["html"], page,
                     "a remote send --html-file stores the caller's file verbatim")
+        from .ag13_progress_reminders import sent_message, send_progress
+        progress = send_progress(j, second)
+        progress_item, progress_session = progress["item_id"], progress["session_handle"]
+        initial = sent_message(second, progress_item)
+        with dropped_response() as (proxy, dropped_url):
+            lost = first.run("--remote", dropped_url, "progress",
+                             "--session", progress_session, "--request", progress_item,
+                             "--percent", "60", "--stage", "verify")
+            j.equal(lost.code, 7, "a lost remote Progress response reports an uncertain write")
+            progress_op = lost.json["op_id"]
+            committed = json_lines(proxy.outcome["stdout"])[-1]
+            j.equal(committed["op_id"], progress_op,
+                    "remote Progress automatically retains the exact operation key")
+        settled_progress = second.ok("retry", "--op-id", progress_op)
+        j.equal(settled_progress["kind"], "committed", "retry settles the remote Progress update")
+        updated = sent_message(second, progress_item)
+        j.equal(updated["revision"], initial["revision"] + 1,
+                "the recovered Progress update creates exactly one new revision")
+        report = updated["message"]["progress"]
+        j.equal((report["percent"], report["stage"]), (60, "verify"),
+                "remote readback shows the new percent and stage")
+        j.equal(j.item(phone, progress_item)["message"]["progress"], report,
+                "the person sees the remote Progress update")
+        second.ok("retry", "--op-id", progress_op)
+        j.equal(sent_message(second, progress_item)["revision"], updated["revision"],
+                "repeating retry does not create another Progress revision")
+        if second.ok("capabilities").get("features", {}).get("progress_plan") is True:
+            plan = {"steps": ["Build", "Verify"], "current_step": "Verify"}
+            second.ok("progress", "--session", progress_session, "--request", progress_item,
+                      "--progress-plan-json", json.dumps(plan))
+            planned = sent_message(second, progress_item)
+            j.equal(planned["revision"], updated["revision"] + 1,
+                    "a remote plan-only edit creates a new revision")
+            current = planned["message"]["progress"]
+            j.equal(current.get("plan"), plan, "remote readback shows the edited plan")
+            for field in ("percent", "stage", "note", "segments"):
+                j.equal(current.get(field), report.get(field),
+                        f"the remote plan-only edit preserves {field}")
+            j.equal(j.item(phone, progress_item)["message"]["progress"], current,
+                    "the person sees the same plan-only revision")
         second.ok("reply", "--item-id", sent.item, "--in-reply-to", chat["entry_id"],
                   "--body", "Response from another machine")
         entries = phone.ok("item-get", "--item-id", sent.item, "--entries")["entries"]["entries"]
