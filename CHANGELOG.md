@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.2.58
+
+- `progress` works through a shared Agent (`--remote`), including percent and
+  stage reports, plan-only edits and retrying an unknown outcome with `retry --op-id`.
+- Skills and MCP definitions are from Server 0.2.104 (unchanged since 0.2.103).
+
 ## 0.2.57
 
 - `send` and `revise` take `--html` or `--html-file` (and the MCP tools `html`) to
@@ -282,9 +288,6 @@ verified by this change.
   guide.
 
 ## Unreleased
-
-- `progress` works through a shared Agent (`--remote`), including percent and
-  stage reports, plan-only edits and retrying an unknown outcome with `retry --op-id`.
 
 
 ## 0.2.42
