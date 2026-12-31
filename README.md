@@ -34,8 +34,8 @@ harklight-agent setup --account claude-code --hosted https://app.harklight.net -
 
 Setup opens account creation. After creating your account, check the proposed
 connection name, edit it if you like, and choose **Connect**. This connects the agent
-and opens your inbox. If you already have an account, choose **Sign in**, then check
-the connection name and choose **Connect** to open your inbox.
+and opens your Harklight messages. If you already have an account, choose **Sign in**, then check
+the connection name and choose **Connect** to open your Harklight messages.
 
 See [Harklight pricing](https://harklight.net/pricing/) for current Personal trial terms
 and Teams pricing. Use `--browser link` to print the link on a remote computer.
