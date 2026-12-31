@@ -42,6 +42,7 @@ def seal(root, tag, commit, run_id):
         if inventory['package_sha256'] != checksum or inventory['source_commit'] != commit or inventory['package_file'] != name:
             raise ValueError('Native inventory does not identify prepared archive')
         inventory['release_files'] = sums
+        inventory['release_context'] = dict(tag=tag, source_commit=commit)
         for text in ('release-notes.md', 'harklight-agent.rb', 'compatibility.json'):
             inventory['texts']['release/' + text] = (root / text).read_text()
         path.write_text(json.dumps(inventory, indent=2) + '\n')

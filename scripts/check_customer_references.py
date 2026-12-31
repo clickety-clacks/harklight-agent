@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shlex
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import quote as urlquote, urlsplit
 
 from customer_boundary import digest, finish
 
@@ -37,13 +37,15 @@ def check(inventory):
     files = {row['file'] for row in inventory['files']}
     urls = {}
     release_files = inventory.get('release_files', {})
+    release_context = inventory.get('release_context', {})
     # Runtime paths resolve through package-owned instructions, rather than the
     # build runner's filesystem. Preserve the actual passage as evidence.
     runtime_paths = {}
     for paragraph in texts['README.md'].split('\n\n'):
         if re.search(r'installs|default|directory|reads|exists|hook|state', paragraph, re.I):
             for value in PATH.findall(paragraph):
-                runtime_paths[value] = paragraph
+                if value.startswith(('~/', 'skills/')):
+                    runtime_paths[value] = paragraph
 
 
     def finding(name, quote, reason):
@@ -123,9 +125,23 @@ def check(inventory):
                     report['runtime_references'].append(dict(file=name, quote=value,
                         reason='Resolves to exact prepared release asset', sha256=release_files[archive_name]))
                     continue
+                resolved = value
+                tag = release_context.get('tag')
+                commit = release_context.get('source_commit')
+                compare_prefix = 'https://github.com/clickety-clacks/harklight-agent/compare/'
+                release_prefix = 'https://github.com/clickety-clacks/harklight-agent/releases/tag/'
+                if name.startswith('release/') and tag and commit == inventory['source_commit']:
+                    if value == release_prefix + urlquote(tag, safe=''):
+                        report['runtime_references'].append(dict(file=name, quote=value,
+                            reason='Candidate release page resolves to sealed release notes', source_commit=commit))
+                        continue
+                    if value.startswith(compare_prefix) and value.endswith('...' + urlquote(tag, safe='')):
+                        resolved = value[:-len(urlquote(tag, safe=''))] + commit
+                        report['runtime_references'].append(dict(file=name, quote=value,
+                            reason='Candidate tag in compare URL resolves to prepared source commit', resolved_url=resolved))
                 if value not in urls:
                     try:
-                        request = urllib.request.Request(value, headers={'User-Agent': 'customer-package-check'})
+                        request = urllib.request.Request(resolved, headers={'User-Agent': 'customer-package-check'})
                         with urllib.request.urlopen(request, timeout=30) as response:
                             urls[value] = ('Link redirects to sign-in' if re.search(r'/(login|signin|sign-in)(?:[/?]|$)', response.geturl()) else None)
                     except Exception as error:

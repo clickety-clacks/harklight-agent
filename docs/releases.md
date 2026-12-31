@@ -16,7 +16,12 @@ the archive; binary and third-party notice exclusions have explicit reasons.
 
 Check A resolves customer commands/flags against archive help, skills/roles/rules
 against package surfaces, paths against archive files or quoted package-owned
-runtime documentation, and public links anonymously. Customer service addresses,
+runtime documentation, and public links anonymously. Runtime path resolution is
+limited to home-relative paths and profile-relative skill paths; arbitrary
+absolute paths do not resolve merely because a paragraph calls them a default.
+In frozen release text, candidate release pages resolve to the staged notes and
+candidate compare URLs resolve to the exact prepared source commit, allowing
+non-tag dry runs before their version tag exists. Customer service addresses,
 API routes and reserved examples are identified separately. Internal record IDs
 are findings. These checks are mechanical heuristics, not a general prose parser;
 Check B reads every exported text surface, including passages without references.
@@ -42,8 +47,11 @@ gh run download PREPARE_RUN_ID --name prepared-customer-boundary --dir prepared
 Check B runs on these inventories, so a release owner can read every native
 archive without executing foreign binaries. The inventories bind their exports
 to each archive SHA-256; the prepare job produced them on native runners. Use the
-scripts from the prepared tag. On a machine with the reader CLI authenticated,
-set `CUSTOMER_READER_BLANK_TERMS` privately to a JSON array of organization terms
+scripts from the prepared tag. For the default reader, provide provider
+authentication in the environment outside CI (for example, `ANTHROPIC_API_KEY`).
+Bare mode does not load OAuth or keychain credentials from an existing CLI
+profile; no credential files are read or copied into the reader room.
+Set `CUSTOMER_READER_BLANK_TERMS` privately to a JSON array of organization terms
 the reader must not know. Never commit those terms or model credentials. Then:
 
 ```sh
@@ -56,9 +64,10 @@ python3 scripts/verify_customer_reader_report.py combine --tag vX.Y.Z \
   --output reader-report.json reader-reports/*.report.json
 ```
 
-The default reader starts each call in a new temporary directory, with an explicit
-system prompt, empty setting sources, empty MCP configuration, no tools or slash
-commands, and no session persistence. It first probes for private knowledge and
+The default reader starts each call in a new temporary directory with HOME and
+XDG directories set to that empty room. It uses Claude's `--bare` mode to disable
+CLAUDE.md discovery and automatic memory, plus an explicit system prompt, empty
+setting sources, empty MCP configuration, no tools or slash commands, and no session persistence. It first probes for private knowledge and
 available tools; a failed or nonblank probe blocks reading. Each subsequent call
 receives only the public README, package inventory, fixed measured question and
 one shipped text surface. Provider failures and malformed answers block; one

@@ -40,6 +40,7 @@ def reader(command, prompt, validate, errors, label, rejected=None):
             with tempfile.TemporaryDirectory(prefix='customer-reader-') as room:
                 env = {key: value for key, value in os.environ.items() if not key.startswith(
                     ('TIGHTBEAM_', 'CLAUDE_', 'CODEX_', 'ORG_'))}
+                env.update(HOME=room, XDG_CONFIG_HOME=room, XDG_DATA_HOME=room, XDG_STATE_HOME=room)
                 result = subprocess.run(command, input=prompt, text=True, capture_output=True,
                                         cwd=room, env=env)
             if result.returncode:
@@ -94,7 +95,7 @@ def main():
     if not isinstance(terms, list) or not terms or not all(isinstance(x, str) and x for x in terms):
         parser.error('Set CUSTOMER_READER_BLANK_TERMS to a JSON array of private terms at runtime')
     command = shlex.split(args.reader_command) if args.reader_command else [
-        'claude', '-p', '--model', args.model, '--system-prompt', SYSTEM,
+        'claude', '--bare', '-p', '--model', args.model, '--system-prompt', SYSTEM,
         '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', '',
         '--disable-slash-commands', '--no-session-persistence']
     report = {'check': 'B', 'reader_command': command, 'reader_model': args.model,
