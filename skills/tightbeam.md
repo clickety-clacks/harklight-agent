@@ -1,9 +1,6 @@
 ## Tightbeam replies
 
-Use this procedure for conversations migrated to the Agent CLI. Keep legacy
-conversations on their existing command and receipt path until they are
-transferred or complete. Tightbeam keeps its own authorization, custody and
-decision records.
+Use this procedure for conversations sent through Harklight Agent.
 
 If the person specified an Agent account, use it. Otherwise, before starting
 a new conversation, run `tightbeam user-accounts --user <userId>`
@@ -68,7 +65,6 @@ item and typed update. If the asking session has retired, Tightbeam delivers
 to its live successor. The successor needs the same Harklight connection on
 its computer to reply.
 
-Conversations that started with `tightbeam harklight-capture` keep using it.
 The service posts the handoff receipt for eligible Chat and answers after
 durable delivery. Handle the person's answer and report the result yourself.
 
@@ -102,3 +98,9 @@ harklight-agent --account "$ACCOUNT" listen --follow --session "$SESSION"
 ```
 
 For a service-routed conversation, let the service own delivery to Tightbeam.
+
+A Harklight answer does not resolve a Tightbeam decision request. The request
+is resolved only when its ruling is recorded through Tightbeam's decision
+commands by someone with authority to rule, or on that person's explicit
+delegation. Retry an uncertain Agent operation with its original operation ID,
+endpoint and account.

@@ -77,9 +77,7 @@ files to get round it.
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any
-internal data structure of its own. Example: a Progress message tracking a topline carries the
-topline's ID as a memento, so the agent can later find that Progress message by searching for
-the topline ID. Harklight stores mementos exactly as given and never interprets them. Only
+internal data structure of its own. Example: a Progress message tracking a build carries the build's ID as a memento, so the agent can later find that Progress message by searching for the build ID. Harklight stores mementos exactly as given and never interprets them. Only
 agents see them; people never do.
 
 Repeat `--memento <value>` on `send`, `revise` or `progress`. Values, order and duplicates
