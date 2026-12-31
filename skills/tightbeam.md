@@ -27,10 +27,7 @@ use `retry --op-id ID` on that endpoint and account.
 
 ### Account and session selection
 
-Use this procedure for conversations migrated to the Agent CLI. Keep legacy
-conversations on their existing command and receipt path until they are
-transferred or complete. Tightbeam keeps its own authorization, custody and
-decision records.
+Use this procedure for conversations sent through Harklight Agent.
 
 If the person specified an Agent account, use it. Otherwise, before starting
 a new conversation, run `tightbeam user-accounts --user <userId>`
@@ -95,7 +92,6 @@ item and typed update. If the asking session has retired, Tightbeam delivers
 to its live successor. The successor needs the same Harklight connection on
 its computer to reply.
 
-Conversations that started with `tightbeam harklight-capture` keep using it.
 The service posts the handoff receipt for eligible Chat and answers after
 durable delivery. Handle the person's answer and report the result yourself.
 
@@ -134,14 +130,12 @@ For a service-routed conversation, let the service own delivery to Tightbeam.
 
 For new team conversations, choose the interested users or group, defaulting to
 the work owner, and call the Agent CLI directly with `--team` and `--to` as in
-Caller teams and people. The Agent alone translates caller keys. Keep Tightbeam
-user, account and group records neutral. Use `user-accounts` for connection
+Caller teams and people. The Agent translates caller keys into Harklight recipients. Use `user-accounts` for connection
 preferences. Save the team and scope alongside the remote endpoint, account
 and conversation handles; use them when reading a reference-only wake.
 
-These new sends bypass the neutral `people-*` messaging path and have no
-Tightbeam offline queue or `people-status` record. Report an unavailable Agent
-to the caller. Keep formal decisions on Tightbeam's existing decision path;
-a team answer does not automatically rule on a decision request. Finish legacy
-conversations and uncertain operations on their saved routes. Relay retirement,
-release and activation are separate work.
+Messages sent through Harklight Agent are not queued by Tightbeam when the Agent
+is unavailable; report that failure to the caller. If you are collecting an answer
+for a Tightbeam decision request, record the ruling in Tightbeam as well: a
+Harklight answer alone does not resolve the decision request. Retry an uncertain
+Agent operation with its original operation ID, endpoint and account.

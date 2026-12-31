@@ -53,7 +53,7 @@ If the Server is too old to connect agents through web sign-in, setup says so; u
 the Server and run setup again.
 
 Setup names the connection for the app and this computer, such as "Claude Code on
-studio-mac" (or just the computer's name when it can't tell the app; on a Mac that is the computer name from System Settings), and the sign-in page
+YOUR-COMPUTER" (or just the computer's name when it can't tell the app; on a Mac that is the computer name from System Settings), and the sign-in page
 shows that name. In a terminal it asks "Name this connection [default]:"; press Return to
 keep the default. Without a terminal it uses the default and says how to rename it. Add
 `--label "Connection name"` to choose the name yourself; you can also rename it later on the
@@ -234,8 +234,6 @@ For a short wait, Claude can instead stream `harklight-agent --account claude-co
 continue a session that isn't open anywhere, run
 `claude -p --resume <session-id> "Read the Harklight reply"`.
 
-Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run.
-
 ### Harklight plugin for Claude Code
 
 With the [Harklight plugin](https://github.com/clickety-clacks/harklight-claude-plugin),
@@ -377,7 +375,7 @@ Run these steps on the computer that runs the OpenClaw Gateway, as the same user
 Give OpenClaw its own connection:
 
 ```sh
-harklight-agent setup --account openclaw --label 'OpenClaw on studio-mac'
+harklight-agent setup --account openclaw --label 'OpenClaw on YOUR-COMPUTER'
 ```
 
 Setup doesn't install a skill for OpenClaw, so add this one:
@@ -421,11 +419,6 @@ conversation that asked. This uses OpenClaw's `tools.exec.notifyOnExit` setting,
 by default. The Gateway must be running, and its commands must run on that computer, which
 is OpenClaw's default. If OpenClaw can't find `harklight-agent`, put the full path that
 `command -v harklight-agent` prints in the skill.
-
-Verified with OpenClaw 2026.12.15 and a local Qwen3.6 35B model on Linux (Ubuntu 24.04,
-x86_64) against self-hosted Server 0.2.73 and Agent 0.2.43: setup, an answer and Chat
-each returning to the conversation that asked with several waiting at once, and replies
-after a Gateway restart. OpenClaw on macOS or with Hosted was not run.
 
 ## Your own script
 
@@ -484,10 +477,6 @@ and the answer arrives as a `message` with `terminal`.
 
 To send a notice without waiting, use `--type fyi` and skip the rest.
 
-Verified on Linux (Ubuntu 24.04, x86_64) against self-hosted Server 0.2.73 and Agent
-0.2.43: setup, an answer, No comment and Chat with a reply, with two scripts waiting at
-once on one connection. Hosted and macOS were not run.
-
 ## Desktop agents (MCP)
 
 `harklight-agent mcp` serves this computer's Harklight connection to desktop agents
@@ -496,7 +485,7 @@ self-hosted Server or Hosted, and needs no new process on the Server. Give each 
 app its own connection first, for example for Claude Desktop:
 
 ```sh
-harklight-agent setup --account claude-desktop --label 'Claude Desktop on studio-mac'
+harklight-agent setup --account claude-desktop --label 'Claude Desktop on YOUR-COMPUTER'
 ```
 
 The app's entry names that account; its messages show that connection's name.
@@ -566,9 +555,7 @@ kept open until the task ends.
 
 Shared and group activity starts from a pending baseline on the first `read` or
 `listen`; pass the returned `rev` as `after` with its `continuation` on later reads.
-`tools/list` serves `vendor/harklight/mcp-tools.json`, the shared tool
-definitions copied from the Server at `vendor/harklight/server-ref`; CI checks the
-copy. `file_get` returns the file's bytes as MCP content.
+`tools/list` lists the available MCP tools. `file_get` returns the file's bytes as MCP content.
 
 ## Install
 
@@ -629,13 +616,6 @@ newer version's skill in place until you run `harklight-agent setup` by hand.
 Don't run Agent 0.2.6 or older on an identity whose journal a newer Agent created:
 the older Agent starts a separate journal, so operations saved in the newer journal
 can't be retried from it.
-
-## Build
-
-```sh
-cargo build --locked --release
-cargo test --locked
-```
 
 ## Enrollment
 
@@ -1083,8 +1063,6 @@ advisory delivery.
 | 5 | Unsupported operation |
 | 7 | Write outcome unknown or retryable |
 
-[Release packaging and fleet delivery](https://github.com/clickety-clacks/harklight-agent/blob/main/docs/fleet-delivery.md)
-
 ## Progress integration and compatibility
 
 Before preparing a send, run `harklight-agent capabilities --local`. This
@@ -1135,9 +1113,7 @@ the progress member. Chat continues through the ordinary reply command.
 ## Mementos
 
 A memento is a string an agent attaches to a message so it can track the message back to any
-internal data structure of its own. Example: a Progress message tracking a topline carries the
-topline's ID as a memento, so the agent can later find that Progress message by searching for
-the topline ID. Harklight stores mementos exactly as given and never interprets them. Only
+internal data structure of its own. Example: a Progress message tracking a build carries the build's ID as a memento, so the agent can later find that Progress message by searching for the build ID. Harklight stores mementos exactly as given and never interprets them. Only
 agents see them; people never do.
 
 Repeat `--memento <value>` on `send`, `revise` or `progress`. Values, order and duplicates
