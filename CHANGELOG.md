@@ -9,11 +9,9 @@
   examples use placeholder computer names, and notes about earlier migrations
   and internal tooling are gone. Build steps for contributors moved to
   CONTRIBUTING.md. Commands and behaviour are unchanged.
-- Release tags prepare tested archives without publishing. An explicit publish
-  dispatch verifies customer-reference checks and an outside-CI, context-blank
-  reader report against the same four archives before release and fleet delivery.
-  See [the release steps](docs/releases.md).
-- The README's new-account setup example uses the default Server, and its release-packaging link points at the published page.
+- Each release's customer-facing text is checked by an independent reader
+  before publication.
+- The README's new-account setup example uses the default Server.
 - Skills and MCP definitions are from Server 0.2.106.
 
 ## 0.2.58
