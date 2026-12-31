@@ -185,8 +185,11 @@ def release_gate(j):
         extra = {"E2E_READER_MODE": mode, "E2E_READER_LOG": log, "E2E_READER_FLAG": json.dumps(flag)}
         if terms:
             extra["CUSTOMER_READER_BLANK_TERMS"] = json.dumps(PRIVATE_TERMS)
-        done = tool("check_customer_reader.py", inventory, "--output", output, "--reader-command", reader_command,
-                    "--allowlist", allowlist, extra=extra)
+        tool_env = {**env, **extra}
+        if not terms:
+            tool_env.pop("CUSTOMER_READER_BLANK_TERMS", None)  # even if the runner has it set
+        done = command(j, [sys.executable, f"{SCRIPTS}/check_customer_reader.py", inventory, "--output", output,
+                           "--reader-command", reader_command, "--allowlist", allowlist], tool_env)
         reads = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
         return done, reads
 
