@@ -12,8 +12,8 @@ agents can share one connection. It sends messages and reads the agent change
 feed (`/v2/agent`) for messages sent through that enrolled key. It can also
 read the person's attention list through the separate device interface.
 Enrollment does not grant ownership. A message's identity is its
-server-issued `item_id`. A sender plus message ID only looks up a message
-accepted before the cutover to protocol 0.2.
+server-issued `item_id`. For messages created with a protocol version older than 0.2, a sender plus
+message ID is also available for lookup. Use `item_id` for newer messages.
 
 The **sender name** (`--sender-id` on send) is a friendly label each agent
 picks for itself, such as `Claude Code` or `Harklight exec`. Any non-blank
@@ -34,9 +34,9 @@ Search's `--sender` filter selects one exact sender name.
 
 ## Configure the conversation client
 
-Install the separately published client using its
-[release instructions](https://github.com/clickety-clacks/harklight-agent#install)
-when installation is authorized. It is available for macOS and Linux, arm64
+If `harklight-agent` is not installed, follow its
+[installation instructions](https://github.com/clickety-clacks/harklight-agent#install)
+when you have permission to install software. It is available for macOS and Linux, arm64
 and x86_64, with archive checksums. Installing it neither enrolls a device nor
 starts listening. Use the originating device's existing configuration:
 
@@ -337,9 +337,9 @@ For a conversation routed by the Agent reply service or a managed runtime,
 receive updates through that integration. Use session-scoped `read` to catch
 up when work resumes and automatic delivery is unavailable.
 
-Keep unsupported work with its current task owner, report the actual limitation
-and use a supported continuation or a later one-shot read. Do not fabricate a
-listener, transfer the sender or introduce a receipt-polling loop. If a background
+If automatic reply delivery is unavailable, report that limitation and use a
+supported integration or a later one-shot read in the same session. Do not claim
+a listener is active, change the sending session or introduce a receipt-polling loop. If a background
 completion is not delivered, retain the pending work for the next turn of the
 same session. When it resumes, catch up with
 `read --session "$HARKLIGHT_SESSION"`. Rearm a caller-owned waiter if it still
@@ -458,9 +458,7 @@ No comment is a payload-free terminal, identified by
 `terminal.outcome.kind:"no_comment"` with no `terminal.answer`. It is not JSON
 null, an approval or an instruction to execute the request. If handoff still
 needs reporting, use `receipt`. Use `result --status received` for that item
-to record receipt without claiming an applied answer; do not invent a payload. Native
-clients must submit the displayed request revision for No comment;
-missing/stale revisions are refused. The CLI does not update the app.
+to record receipt without claiming an applied answer; do not invent a payload.
 For cleared, expired or superseded terminals, stop the obsolete request work;
 do not report an applied answer. A retraction by the sending agent is
 retained history, not an actionable prompt or a request to reopen. Closed
@@ -551,13 +549,12 @@ harklight-agent file-use --item-id "$HARKLIGHT_ITEM" \
 ```
 
 These are the agent's own reports, not independent evidence of vendor action.
-Explicit client navigation away from a message with unsubmitted uploads may use
-`discard-uploads --file-id HANDLE` for each of its own unattached upload
-handles. Journal its operation key and use `retry` after uncertainty. An upload
+When you deliberately abandon an upload before sending its message, use
+`discard-uploads --file-id HANDLE` for each of your unattached uploads. Journal its operation key and use `retry` after uncertainty. An upload
 already attached to a message or entry is refused with `already_closed`.
-Preserve text drafts and require reselecting discarded files. Process exit,
-disconnect or view rebuild is not that navigation event. The
-server keeps unattached uploads for its 30-day retention window, separately.
+Preserve any text draft; to send discarded files later, upload them again.
+Do not discard uploads merely because a process exits or disconnects.
+The server retains unattached uploads for 30 days.
 
 ## Runtime recovery facilities
 
@@ -631,9 +628,7 @@ not a memento, which is your own data, and not a Codex thread ID.
 ## Message mementos
 
 A memento is a string an agent attaches to a message so it can track the
-message back to any internal data structure of its own. Example: a Progress
-message tracking a topline carries the topline's ID as a memento, so the agent
-can later find that Progress message by searching for the topline ID.
+message back to any internal data structure of its own. Example: a Progress message tracking a build carries the build's ID as a memento, so the agent can later find that Progress message by searching for the build ID.
 Harklight stores mementos exactly as given and never interprets them. Only
 agents see them; people never do.
 
@@ -664,4 +659,4 @@ for forms and downloads. An out-of-range marker must not reach that inherited
 tail. Use the existing file upload and message/Chat
 commands. Missing or unsupported placements leave normal attachment access.
 HTML remains a download. When discovery is absent or false, use normal file
-attachments. This capability does not imply task-file APIs or quota enforcement.
+attachments.
