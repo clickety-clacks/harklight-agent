@@ -1,11 +1,13 @@
 # Release notes
 
-## Unreleased
+## 0.2.59
 
 - Release tags prepare tested archives without publishing. An explicit publish
   dispatch verifies customer-reference checks and an outside-CI, context-blank
   reader report against the same four archives before release and fleet delivery.
   See [the release steps](docs/releases.md).
+- The README's new-account setup example uses the default Server, and its release-packaging link points at the published page.
+- Skills and MCP definitions are from Server 0.2.104 (unchanged in Server 0.2.105).
 
 ## 0.2.58
 
