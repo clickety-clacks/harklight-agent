@@ -10,8 +10,10 @@ The four native archive names are filled with copies of that one archive, since
 only it can run here; the inventories still come from extracting and running
 each archive. Generated release notes and compatibility JSON are stood in for.
 The off-CI reader is a stand-in command that answers the gate's fixed protocol
-and decides findings as the journey tells it; no model is called. Check A looks
-up the package's public links anonymously, so it needs the network.
+and decides findings as the journey tells it; no model is called. A stand-in
+`claude` on PATH checks how the default reader is started. Check A looks up
+the package's public links anonymously, so it needs the network; the candidate
+is labelled with a public released commit so its pre-tag compare link resolves.
 """
 import hashlib
 import json
@@ -31,6 +33,13 @@ SCRIPTS = f"{REPO}/scripts"
 TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 NATIVE = "x86_64-unknown-linux-gnu"
 PRIVATE_TERMS = ["e2e-private-term-one", "e2e-private-term-two"]
+# Sealed release text links GitHub's pre-tag compare and release pages. Check A
+# resolves the candidate tag in them to the sealed source commit and fetches the
+# result, so the candidate's source commit and previous tag must be public: a
+# released commit and an earlier release tag of this repository stand in.
+PUBLIC_COMMIT = "2e8100e148ed65c04b2c89ff7608663ea707d98c"
+PREVIOUS_TAG = "v0.2.57"
+GITHUB = "https://github.com/clickety-clacks/harklight-agent"
 
 # The stand-in reader: blank, tool-free, and flags only the passage it is told to.
 READER = r'''
@@ -46,8 +55,11 @@ marker = "\nFile path in the package: "
 start = prompt.index(marker, prompt.index("Answer with JSON only")) + len(marker)
 name, content = prompt[start:].split("\n<file>\n", 1)
 content = content.rsplit("\n</file>\n", 1)[0]
+home = os.environ.get("HOME", "")
 with open(os.environ["E2E_READER_LOG"], "a") as f:
-    f.write(json.dumps(name) + "\n")
+    f.write(json.dumps({"file": name, "argv": sys.argv[1:], "cwd": os.getcwd(), "home": home,
+                        "home_entries": sorted(os.listdir(home)) if os.path.isdir(home) else None,
+                        "xdg": [os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")]}) + "\n")
 flag = json.loads(os.environ.get("E2E_READER_FLAG", "null"))
 if flag and flag["file"] == name and flag["quote"] in content:
     print(json.dumps({"org_specific": True, "findings": [{"quote": flag["quote"], "why": "Stand-in reader decision"}]}))
@@ -87,7 +99,7 @@ def release_gate(j):
         tar.extractall(j.path("unpacked"), filter="tar")
     version = command(j, [j.path(f"unpacked/{top}/harklight-agent"), "--version"], env).stdout.split()[-1]
     tag = f"v{version}"
-    commit = hashlib.sha1(j.token.encode()).hexdigest()
+    commit = PUBLIC_COMMIT
     run_id = "4242"
     empty = write_json(j.path("empty-allowlist.json"), {"entries": []})
 
@@ -143,7 +155,9 @@ def release_gate(j):
            for target in TARGETS}})
     j.equal(formula.returncode, 0, "the release formula is written for the four archives")
     with open(f"{payload}/release-notes.md", "w") as f:
-        f.write(f"Harklight Agent {version}.\n\nWorks with the Harklight Server releases listed in compatibility.json.\n")
+        f.write(f"Harklight Agent {version}.\n\nWorks with the Harklight Server releases listed in compatibility.json.\n\n"
+                f"Release page: {GITHUB}/releases/tag/{tag}\n\n"
+                f"**Full Changelog**: {GITHUB}/compare/{PREVIOUS_TAG}...{tag}\n")
     write_json(f"{payload}/compatibility.json", {"agent": version, "servers": ["stand-in"]})
     unsealed = j.path("unsealed")
     os.makedirs(unsealed)
@@ -172,9 +186,29 @@ def release_gate(j):
         sealed = load(inventory)
         j.check("release/release-notes.md" in sealed["texts"] and sealed["release_files"] == sums,
                 f"the sealed {name} inventory carries the frozen release text and asset digests")
+        j.equal(sealed["release_context"], {"tag": tag, "source_commit": commit},
+                f"the sealed {name} inventory names its candidate tag and source commit")
         done = tool("check_customer_references.py", inventory, "--output", f"{inventory}.check-a.json")
-        j.check(done.returncode == 0 and load(f"{inventory}.check-a.json")["clean"],
+        sealed_a = load(f"{inventory}.check-a.json")
+        j.check(done.returncode == 0 and sealed_a["clean"],
                 f"Check A on the sealed {name} inventory, release text included, is clean")
+        runtime = {r["quote"]: r for r in sealed_a["runtime_references"] if r["file"] == "release/release-notes.md"}
+        compare = runtime.get(f"{GITHUB}/compare/{PREVIOUS_TAG}...{tag}") or {}
+        page = runtime.get(f"{GITHUB}/releases/tag/{tag}") or {}
+        j.check(compare.get("resolved_url") == f"{GITHUB}/compare/{PREVIOUS_TAG}...{commit}",
+                f"the {name} notes' pre-tag compare link is checked against the sealed source commit")
+        j.check(page.get("source_commit") == commit and "sealed release notes" in page.get("reason", ""),
+                f"the {name} notes' candidate release page resolves to the sealed notes")
+
+    # A compare link to a tag other than the candidate is fetched as it stands and blocks.
+    stray_tag = "v99.0.0-e2e"
+    stray = load(f"{payload}/{names[0]}.inventory.json")
+    stray["texts"]["release/release-notes.md"] += f"\nCompare: {GITHUB}/compare/{PREVIOUS_TAG}...{stray_tag}\n"
+    stray_path = write_json(j.path("stray.inventory.json"), stray)
+    done = tool("check_customer_references.py", stray_path, "--output", j.path("stray.check-a.json"))
+    j.check(done.returncode == 1 and any(f["quote"] == f"{GITHUB}/compare/{PREVIOUS_TAG}...{stray_tag}"
+                                         for f in load(j.path("stray.check-a.json"))["findings"]),
+            "a compare link to a tag that is not the candidate is not resolved to the source commit and blocks")
 
     # ---- Check B off CI with the stand-in reader.
     reader = j.path("reader.py", READER)
@@ -193,6 +227,13 @@ def release_gate(j):
         reads = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
         return done, reads
 
+    def isolated(reads, what):
+        homes = [r["home"] for r in reads]
+        j.check(reads and all(r["cwd"] == r["home"] and r["home_entries"] == [] and all(x and x.startswith(r["home"]) for x in r["xdg"])
+                              for r in reads) and len(set(homes)) == len(homes) and
+                not {j.home, os.path.expanduser("~")} & set(homes),
+                f"{what}: each reader call starts in its own empty HOME and XDG folders, not the operator's")
+
     done, reads = check_b(f"{payload}/{names[0]}.inventory.json", j.path("no-terms.json"), terms=False)
     j.check(done.returncode != 0 and not reads, "Check B refuses to read without the private terms to probe")
     done, reads = check_b(f"{payload}/{names[0]}.inventory.json", j.path("knows-terms.json"), mode="knows-terms")
@@ -208,9 +249,30 @@ def release_gate(j):
         done, reads = check_b(inventory, output)
         report = load(output)
         j.check(done.returncode == 0 and report["clean"] and report["blankness_passed"] and
-                sorted(reads) == sorted(load(inventory)["texts"]),
+                sorted(r["file"] for r in reads) == sorted(load(inventory)["texts"]),
                 f"the reader reads every customer text surface of {name} and finds it clean")
+        isolated(reads, name)
         reports[name] = output
+
+    # The default reader is the Claude Code CLI in bare mode, found on PATH; a
+    # stand-in `claude` answers the same protocol and records how it was started.
+    bin_dir = j.path("reader-bin")
+    os.makedirs(bin_dir)
+    with open(f"{bin_dir}/claude", "w") as f:
+        f.write(f"#!{sys.executable} -I\n{READER}")
+    os.chmod(f"{bin_dir}/claude", 0o755)
+    default_log = j.path("default-reader.reads")
+    done = command(j, [sys.executable, f"{SCRIPTS}/check_customer_reader.py", f"{payload}/{names[0]}.inventory.json",
+                       "--output", j.path("default-reader.json")],
+                   {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}", "E2E_READER_LOG": default_log,
+                    "CUSTOMER_READER_BLANK_TERMS": json.dumps(PRIVATE_TERMS)})
+    default_reads = [json.loads(line) for line in open(default_log)] if os.path.exists(default_log) else []
+    argv = default_reads[0]["argv"] if default_reads else []
+    j.check(done.returncode == 0 and load(j.path("default-reader.json"))["clean"] and argv[:2] == ["--bare", "-p"] and
+            all(argv.count(a) for a in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence")) and
+            argv[argv.index("--setting-sources") + 1] == "" and argv[argv.index("--tools") + 1] == "",
+            "the default reader runs claude --bare -p with no settings, MCP servers, tools or session persistence")
+    isolated(default_reads, "the default reader")
 
     quote = next(line for line in load(f"{payload}/{names[2]}.inventory.json")["texts"]["README.md"].splitlines()
                  if len(line.strip()) > 20)
