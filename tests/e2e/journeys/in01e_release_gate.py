@@ -170,8 +170,11 @@ def release_gate(j):
                 any(k.startswith("harklight-agent skill --harness ") for k in texts),
                 f"the {name} inventory has the README, command help and bundled skills")
         shutil.copyfile(inventory, f"{unsealed}/{name}.inventory.json")
-        done = tool("check_customer_references.py", inventory, "--output", f"{inventory}.check-a.json")
-        j.check(done.returncode == 0 and load(f"{inventory}.check-a.json")["clean"],
+        # Native-build diagnostics are not prepared release payload. Keep them
+        # outside it so sealing cannot bind a report rewritten after enrichment.
+        built_a = f"{unsealed}/{name}.check-a.json"
+        done = tool("check_customer_references.py", inventory, "--output", built_a)
+        j.check(done.returncode == 0 and load(built_a)["clean"],
                 f"Check A on the built {name} is clean with the tag's allowlist")
 
     def seal():
