@@ -2,6 +2,11 @@
 
 ## 0.2.58
 
+- Release tags prepare tested archives without publishing. An explicit publish
+  dispatch verifies customer-reference checks and an outside-CI, context-blank
+  reader report against the same four archives before release and fleet delivery.
+  See [the release steps](docs/releases.md).
+
 - `progress` works through a shared Agent (`--remote`), including percent and
   stage reports, plan-only edits and retrying an unknown outcome with `retry --op-id`.
 - Skills and MCP definitions are from Server 0.2.104 (unchanged since 0.2.103).

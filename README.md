@@ -29,7 +29,7 @@ waits until you do, then finishes. Add `--browser link` to only print the link.
 For someone creating their first Harklight account, add `--new-account`:
 
 ```sh
-harklight-agent setup --account claude-code --hosted https://app.harklight.net --new-account
+harklight-agent setup --account claude-code --new-account
 ```
 
 Setup opens account creation. After creating your account, check the proposed
@@ -1083,7 +1083,7 @@ advisory delivery.
 | 5 | Unsupported operation |
 | 7 | Write outcome unknown or retryable |
 
-[Release packaging and fleet delivery](docs/fleet-delivery.md)
+[Release packaging and fleet delivery](https://github.com/clickety-clacks/harklight-agent/blob/main/docs/fleet-delivery.md)
 
 ## Progress integration and compatibility
 
