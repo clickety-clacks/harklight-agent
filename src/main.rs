@@ -127,7 +127,7 @@ enum Command {
         json: bool,
         /// Name shown for this connection in Connections. Without it, setup
         /// asks on a terminal, defaulting to the app and computer, such as
-        /// "Claude Code on studio-mac".
+        /// "Claude Code on YOUR-COMPUTER".
         #[arg(long)]
         label: Option<String>,
         /// What this account is for, shown to agents by `harklight-agent accounts`.
@@ -156,7 +156,7 @@ enum Command {
         #[arg(long = "to", requires = "team", conflicts_with_all = ["people", "group_id", "group_name"])]
         to: Vec<String>,
         /// Attach a memento to track this message back to any internal data structure
-        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// (for example a build ID). Stored exactly as given;
         /// only agents see it. Repeat to attach several.
         #[arg(long = "memento", action = clap::ArgAction::Append)]
         mementos: Vec<String>,
@@ -337,7 +337,7 @@ enum Command {
     )]
     Progress {
         /// Attach a memento to track this message back to any internal data structure
-        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// (for example a build ID). Stored exactly as given;
         /// only agents see it. Repeat to attach several.
         #[arg(long = "memento", action = clap::ArgAction::Append)]
         mementos: Vec<String>,
@@ -733,7 +733,7 @@ enum Command {
     )]
     Revise {
         /// Attach a memento to track this message back to any internal data structure
-        /// (for example a Progress message's topline ID). Stored exactly as given;
+        /// (for example a build ID). Stored exactly as given;
         /// only agents see it. Repeat to attach several.
         #[arg(long = "memento", action = clap::ArgAction::Append)]
         mementos: Vec<String>,
