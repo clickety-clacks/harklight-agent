@@ -21,6 +21,7 @@ import os
 import shlex
 import shutil
 import sys
+import re
 import tarfile
 
 from harness import Failed
@@ -40,6 +41,19 @@ PRIVATE_TERMS = ["e2e-private-term-one", "e2e-private-term-two"]
 PUBLIC_COMMIT = "2e8100e148ed65c04b2c89ff7608663ea707d98c"
 PREVIOUS_TAG = "v0.2.57"
 GITHUB = "https://github.com/clickety-clacks/harklight-agent"
+# Passages an isolated customer reader flagged in an earlier package. The
+# package's text must read correctly to a new customer, so none may come back.
+FLAGGED = f"{REPO}/tests/fixtures/flagged-customer-text.json"
+# The rewritten wording a customer now reads in their place.
+REWRITTEN = {
+    "harklight-agent setup --help": '"Claude Code on YOUR-COMPUTER"',
+    "harklight-agent send --help": "(for example a build ID)",
+    "harklight-agent progress --help": "(for example a build ID)",
+    "harklight-agent revise --help": "(for example a build ID)",
+    "README.md": "a Progress message tracking a build carries the build's ID as a memento",
+    "harklight-agent skill --harness claude-code": "a Progress message tracking a build carries the build's ID as a memento",
+    "harklight-agent skill --harness tightbeam": "Use this procedure for conversations sent through Harklight Agent.",
+}
 
 # The stand-in reader: blank, tool-free, and flags only the passage it is told to.
 READER = r'''
@@ -83,6 +97,26 @@ def write_json(path, value):
         json.dump(value, f, indent=2)
         f.write("\n")
     return path
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def customer_text_reads_correctly(j, name, texts):
+    """The packaged text a new customer reads: rewritten wording present, no flagged passage left."""
+    for surface, wording in REWRITTEN.items():
+        j.check(flat(wording) in flat(texts.get(surface, "")), f"{name}: {surface} reads {wording!r}")
+    j.check("Verified with" not in texts["README.md"] and "## Build\n" not in texts["README.md"],
+            f"{name}: the README carries no dated test records or source build steps")
+    every = {surface: flat(text) for surface, text in texts.items() if not surface.startswith("release/")}
+    for passage in load(FLAGGED)["passages"]:
+        quote = flat(passage["quote"])
+        found = sorted(surface for surface, text in every.items() if quote in text)
+        j.check(not found, f"{name}: the flagged passage from {passage['file']} is gone: {quote[:70]!r}"
+                           + (f" (still in {', '.join(found)})" if found else ""))
+    j.check(not any(re.search(r"\btopline\b", text) for text in every.values()),
+            f"{name}: no customer text mentions a topline")
 
 
 def release_gate(j):
@@ -169,6 +203,8 @@ def release_gate(j):
         j.check("README.md" in texts and "harklight-agent --help" in texts and
                 any(k.startswith("harklight-agent skill --harness ") for k in texts),
                 f"the {name} inventory has the README, command help and bundled skills")
+        if name.endswith(f"-{NATIVE}.tar.gz"):
+            customer_text_reads_correctly(j, name, texts)
         shutil.copyfile(inventory, f"{unsealed}/{name}.inventory.json")
         # Native-build diagnostics are not prepared release payload. Keep them
         # outside it so sealing cannot bind a report rewritten after enrichment.

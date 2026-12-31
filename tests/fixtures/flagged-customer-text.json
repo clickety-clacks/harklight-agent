@@ -1,0 +1,173 @@
+{
+  "about": "Passages a customer reader flagged in Agent 0.2.59's packaged text. None may return.",
+  "passages": [
+    {
+      "file": "README.md",
+      "quote": "## Build\n\n```sh\ncargo build --locked --release\ncargo test --locked\n```"
+    },
+    {
+      "file": "README.md",
+      "quote": "Example: a Progress message tracking a topline carries the\ntopline's ID as a memento, so the agent can later find that Progress message by searching for\nthe topline ID."
+    },
+    {
+      "file": "README.md",
+      "quote": "Verified on Linux (Ubuntu 24.04, x86_64) against self-hosted Server 0.2.73 and Agent\n0.2.43: setup, an answer, No comment and Chat with a reply, with two scripts waiting at\nonce on one connection. Hosted and macOS were not run."
+    },
+    {
+      "file": "README.md",
+      "quote": "Verified with Claude Code 2.1.291 on Linux against self-hosted Server 0.2.16 and Agent 0.2.6: setup, a fixed prompt, a post-turn answer, Chat in the originating session, and the opt-in Notification hook. Claude Code on macOS with Hosted was not run."
+    },
+    {
+      "file": "README.md",
+      "quote": "Verified with OpenClaw 2026.12.15 and a local Qwen3.6 35B model on Linux (Ubuntu 24.04,\nx86_64) against self-hosted Server 0.2.73 and Agent 0.2.43: setup, an answer and Chat\neach returning to the conversation that asked with several waiting at once, and replies\nafter a Gateway restart. OpenClaw on macOS or with Hosted was not run."
+    },
+    {
+      "file": "README.md",
+      "quote": "[Release packaging and fleet delivery](https://github.com/clickety-clacks/harklight-agent/blob/main/docs/fleet-delivery.md)"
+    },
+    {
+      "file": "README.md",
+      "quote": "`tools/list` serves `vendor/harklight/mcp-tools.json`, the shared tool\ndefinitions copied from the Server at `vendor/harklight/server-ref`; CI checks the\ncopy."
+    },
+    {
+      "file": "README.md",
+      "quote": "harklight-agent setup --account claude-desktop --label 'Claude Desktop on studio-mac'"
+    },
+    {
+      "file": "README.md",
+      "quote": "harklight-agent setup --account openclaw --label 'OpenClaw on studio-mac'"
+    },
+    {
+      "file": "harklight-agent progress --help",
+      "quote": "(for example a Progress message's topline ID)"
+    },
+    {
+      "file": "harklight-agent revise --help",
+      "quote": "(for example a Progress message's topline ID)"
+    },
+    {
+      "file": "harklight-agent send --help",
+      "quote": "(for example a Progress message's topline ID)"
+    },
+    {
+      "file": "harklight-agent skill --harness antigravity",
+      "quote": "Example: a Progress\nmessage tracking a topline carries the topline's ID as a memento, so the agent\ncan later find that Progress message by searching for the topline ID."
+    },
+    {
+      "file": "harklight-agent skill --harness antigravity",
+      "quote": "Example: a Progress message tracking a topline carries the\ntopline's ID as a memento, so the agent can later find that Progress message by searching for\nthe topline ID."
+    },
+    {
+      "file": "harklight-agent skill --harness antigravity",
+      "quote": "Keep unsupported work with its current task owner, report the actual limitation\nand use a supported continuation or a later one-shot read. Do not fabricate a\nlistener, transfer the sender or introduce a receipt-polling loop."
+    },
+    {
+      "file": "harklight-agent skill --harness antigravity",
+      "quote": "This capability does not imply task-file APIs or quota enforcement."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Example: a Progress message tracking a topline carries the\ntopline's ID as a memento, so the agent can later find that Progress message by searching for\nthe topline ID."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Explicit client navigation away from a message with unsubmitted uploads may use\n`discard-uploads --file-id HANDLE` for each of its own unattached upload\nhandles."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Install the separately published client using its\n[release instructions](https://github.com/clickety-clacks/harklight-agent#install)\nwhen installation is authorized."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Keep unsupported work with its current task owner, report the actual limitation"
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Keep unsupported work with its current task owner, report the actual limitation\nand use a supported continuation or a later one-shot read. Do not fabricate a\nlistener, transfer the sender or introduce a receipt-polling loop."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "Native\nclients must submit the displayed request revision for No comment;\nmissing/stale revisions are refused. The CLI does not update the app."
+    },
+    {
+      "file": "harklight-agent skill --harness claude-code",
+      "quote": "This capability does not imply task-file APIs or quota enforcement."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "A sender plus message ID only looks up a message\naccepted before the cutover to protocol 0.2."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "Example: a Progress\nmessage tracking a topline carries the topline's ID as a memento, so the agent\ncan later find that Progress message by searching for the topline ID."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "Example: a Progress message tracking a topline carries the\ntopline's ID as a memento, so the agent can later find that Progress message by searching for\nthe topline ID."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "Install the separately published client using its\n[release instructions](https://github.com/clickety-clacks/harklight-agent#install)\nwhen installation is authorized."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "Keep unsupported work with its current task owner, report the actual limitation\nand use a supported continuation or a later one-shot read. Do not fabricate a\nlistener, transfer the sender or introduce a receipt-polling loop."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
+      "quote": "This capability does not imply task-file APIs or quota enforcement."
+    },
+    {
+      "file": "harklight-agent skill --harness pi",
+      "quote": "Install the separately published client using its\n[release instructions](https://github.com/clickety-clacks/harklight-agent#install)\nwhen installation is authorized."
+    },
+    {
+      "file": "harklight-agent skill --harness pi",
+      "quote": "Keep unsupported work with its current task owner, report the actual limitation\nand use a supported continuation or a later one-shot read."
+    },
+    {
+      "file": "harklight-agent skill --harness pi",
+      "quote": "This capability does not imply task-file APIs or quota enforcement."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Conversations that started with `tightbeam harklight-capture` keep using it."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Finish legacy\nconversations and uncertain operations on their saved routes."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Finish legacy\nconversations and uncertain operations on their saved routes. Relay retirement,\nrelease and activation are separate work."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Install the separately published client using its\n[release instructions](https://github.com/clickety-clacks/harklight-agent#install)\nwhen installation is authorized."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Keep Tightbeam\nuser, account and group records neutral."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Keep formal decisions on Tightbeam's existing decision path;\na team answer does not automatically rule on a decision request."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Relay retirement,\nrelease and activation are separate work."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "These new sends bypass the neutral `people-*` messaging path and have no\nTightbeam offline queue or `people-status` record."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "This capability does not imply task-file APIs or quota enforcement."
+    },
+    {
+      "file": "harklight-agent skill --harness tightbeam",
+      "quote": "Use this procedure for conversations migrated to the Agent CLI. Keep legacy\nconversations on their existing command and receipt path until they are\ntransferred or complete."
+    }
+  ]
+}
