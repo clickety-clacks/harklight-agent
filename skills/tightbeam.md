@@ -130,12 +130,13 @@ For a service-routed conversation, let the service own delivery to Tightbeam.
 
 For new team conversations, choose the interested users or group, defaulting to
 the work owner, and call the Agent CLI directly with `--team` and `--to` as in
-Caller teams and people. The Agent translates caller keys into Harklight recipients. Use `user-accounts` for connection
+Caller teams and people. The Agent alone translates caller keys into Harklight recipients. Use `user-accounts` for connection
 preferences. Save the team and scope alongside the remote endpoint, account
 and conversation handles; use them when reading a reference-only wake.
 
 Messages sent through Harklight Agent are not queued by Tightbeam when the Agent
-is unavailable; report that failure to the caller. If you are collecting an answer
-for a Tightbeam decision request, record the ruling in Tightbeam as well: a
-Harklight answer alone does not resolve the decision request. Retry an uncertain
-Agent operation with its original operation ID, endpoint and account.
+is unavailable; report that failure to the caller. A Harklight answer does not
+resolve a Tightbeam decision request. The request is resolved only when its ruling
+is recorded through Tightbeam's decision commands by someone with authority to
+rule, or on that person's explicit delegation. Retry an uncertain Agent operation
+with its original operation ID, endpoint and account.
