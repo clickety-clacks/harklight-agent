@@ -88,6 +88,14 @@ gh workflow run release.yml --ref vX.Y.Z -f mode=publish \
 # Or use -f reader_report_url=PUBLIC_REPORT_URL -f reader_report_sha256=SHA256
 ```
 
+GitHub limits the combined workflow dispatch input payload to 65,535 characters
+([workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs)).
+A four-archive reader report can exceed that limit. For large reports, host the
+unchanged report JSON at a URL reachable by the publish runner, calculate its
+SHA-256 locally, and use `reader_report_url` plus `reader_report_sha256` instead
+of `reader_report_json`. The publisher verifies the downloaded report's digest
+before checking its contents.
+
 The publish dispatch validates tag/version again, requires the successful prepare
 run's tag and source SHA to match, and downloads its immutable artifacts. It
 compares original checksums, formula and compatibility evidence, checks every
