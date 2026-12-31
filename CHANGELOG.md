@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Release tags prepare tested archives without publishing. An explicit publish
+  dispatch verifies customer-reference checks and an outside-CI, context-blank
+  reader report against the same four archives before release and fleet delivery.
+  See [the release steps](docs/releases.md).
+
 - `--progress-plan-json` and the MCP `progress_plan` accept `current_steps`, a list
   of the steps active now in any order, so parallel tracks can each show as
   active. The Server keeps `current_step` as its first entry for older apps.
