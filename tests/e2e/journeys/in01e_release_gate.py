@@ -53,6 +53,7 @@ REWRITTEN = {
     "README.md": "a Progress message tracking a build carries the build's ID as a memento",
     "harklight-agent skill --harness claude-code": "a Progress message tracking a build carries the build's ID as a memento",
     "harklight-agent skill --harness tightbeam": "Use this procedure for conversations sent through Harklight Agent.",
+    "harklight-agent skill --harness codex": "Say so only after your harness has actually delivered an entry to the conversation.",
 }
 
 # The stand-in reader: blank, tool-free, and flags only the passage it is told to.

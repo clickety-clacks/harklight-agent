@@ -115,6 +115,10 @@
     },
     {
       "file": "harklight-agent skill --harness codex",
+      "quote": "Real same-session\nbackground-completion delivery must be established by the integration. Do not\nclaim it from a running process, pending background task or printed line."
+    },
+    {
+      "file": "harklight-agent skill --harness codex",
       "quote": "This capability does not imply task-file APIs or quota enforcement."
     },
     {
