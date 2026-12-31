@@ -1,5 +1,10 @@
 # Automatic release delivery
 
+Release tags now prepare archives only. Follow [Preparing and publishing a
+release](releases.md) to run the outside-CI customer reader and explicitly
+publish those exact tested bytes. The publication and fleet behavior below
+starts only after that verification.
+
 The release workflow starts the fleet workflow after it publishes a stable
 release. A release published with the workflow token does not trigger other
 workflows by itself, so this is an explicit dispatch. The fleet workflow also

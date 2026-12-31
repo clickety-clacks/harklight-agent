@@ -44,7 +44,7 @@ fn short_host() -> Option<String> {
     (output.status.success() && !short.is_empty()).then_some(short)
 }
 
-/// "Claude Code on studio-mac", else "studio-mac", else "Agent".
+/// "Claude Code on YOUR-COMPUTER", else "YOUR-COMPUTER", else "Agent".
 pub fn default_label() -> String {
     match (harness(), short_host()) {
         (Some(harness), Some(host)) => format!("{harness} on {host}"),

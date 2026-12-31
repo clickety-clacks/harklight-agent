@@ -220,9 +220,14 @@ def refresh_after_upgrade(j):
     tightbeam = new.run("--identity-dir", unused_identity, "--state-dir", unused_state,
                        "skill", "--harness", "tightbeam")
     j.equal((tightbeam.code, tightbeam.err), (0, ""), "the Tightbeam skill exports offline")
-    j.check("TIGHTBEAM_HARKLIGHT_SESSION" in tightbeam.out and "tightbeam harklight-capture" in tightbeam.out
-            and "read --session" in tightbeam.out and "listen --follow" in tightbeam.out,
-            "the Tightbeam guide covers capture and the existing stdio interfaces")
+    j.check("TIGHTBEAM_HARKLIGHT_SESSION" in tightbeam.out and "read --session" in tightbeam.out
+            and "listen --follow" in tightbeam.out,
+            "the Tightbeam guide covers the asking session and the existing stdio interfaces")
+    j.check("A Harklight answer does not resolve a Tightbeam decision request." in tightbeam.out
+            and "recorded through Tightbeam's decision" in tightbeam.out
+            and "harklight-capture" not in tightbeam.out,
+            "the Tightbeam guide says only a recorded Tightbeam ruling resolves a decision request "
+            "and no longer sends conversations through the capture path")
     j.check(not unused_identity.exists() and not unused_state.exists(),
             "export leaves the identity and state directories alone")
 
