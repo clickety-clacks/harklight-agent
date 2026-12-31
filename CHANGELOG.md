@@ -1,13 +1,20 @@
 # Release notes
 
-## 0.2.59
+## 0.2.60
 
+0.2.59 was prepared but not published; its changes ship here.
+
+- The README, command help and printed skills are reworded for people setting
+  up Harklight for the first time. The memento example uses a build ID, setup
+  examples use placeholder computer names, and notes about earlier migrations
+  and internal tooling are gone. Build steps for contributors moved to
+  CONTRIBUTING.md. Commands and behaviour are unchanged.
 - Release tags prepare tested archives without publishing. An explicit publish
   dispatch verifies customer-reference checks and an outside-CI, context-blank
   reader report against the same four archives before release and fleet delivery.
   See [the release steps](docs/releases.md).
 - The README's new-account setup example uses the default Server, and its release-packaging link points at the published page.
-- Skills and MCP definitions are from Server 0.2.104 (unchanged in Server 0.2.105).
+- Skills and MCP definitions are from Server 0.2.106.
 
 ## 0.2.58
 
