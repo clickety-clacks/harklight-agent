@@ -179,7 +179,9 @@ need not finish in sequence. Send the whole list each time; `null` clears it.
 Without `done_steps`, apps treat the steps before the current step as done.
 The Server advertises support as `progress_plan_done_steps`.
 
-To show a message as rich HTML, pass self-contained HTML/CSS/JS as `html`
+Use inline HTML whenever a visual depiction communicates best: a table, a
+comparison, a chart or diagram, or a laid-out report. To show a message as rich
+HTML, pass self-contained HTML/CSS/JS as `html`
 (`message.html`; the Agent's `--html` or `--html-file`). Always keep `title`
 and `body` meaningful: they stay the fallback for notifications, previews,
 search and clients that do not render HTML. Revising without `html` keeps it, a

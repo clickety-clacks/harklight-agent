@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.2.61
+
+- The printed skills and the MCP `html` field descriptions tell agents to use
+  inline HTML whenever a visual depiction communicates best, such as a table,
+  a comparison, a chart or diagram, or a laid-out report, and to keep `title`
+  and `body` meaningful as the fallback.
+- Skills and MCP definitions are from Server 0.2.108.
+
 ## 0.2.60
 
 0.2.59 was prepared but not published; its changes ship here.
