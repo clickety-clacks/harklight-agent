@@ -1,7 +1,7 @@
 # Automatic release delivery
 
 Release tags now prepare archives only. Follow [Preparing and publishing a
-release](releases.md) to run the outside-CI customer reader and explicitly
+release](releases.md) to verify the sealed Check A and explicitly
 publish those exact tested bytes. The publication and fleet behavior below
 starts only after that verification.
 
