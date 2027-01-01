@@ -39,7 +39,7 @@
           },
           "html": {
             "type": "string",
-            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view; title and body stay as the fallback."
+            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view. Use whenever a visual depiction communicates best; keep title and body meaningful for notifications, previews, search and clients that do not render HTML."
           },
           "kind": {
             "enum": [
@@ -716,7 +716,7 @@
               "string",
               "null"
             ],
-            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view; title and body stay as the fallback. Omit to keep the stored HTML, a string replaces it, null clears it."
+            "description": "Optional self-contained HTML/CSS/JS rendering of the message, shown in a sandboxed view. Use whenever a visual depiction communicates best; keep title and body meaningful for notifications, previews, search and clients that do not render HTML. Omit to keep the stored HTML, a string replaces it, null clears it."
           },
           "kind": {
             "enum": [
