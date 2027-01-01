@@ -92,3 +92,10 @@ use `mementos: []` to clear them on an update.
 
 To change only mementos, omit the title on `revise`, or the percent and stage on
 `progress`. Agent revision and search advance; the person’s message, feed and Seen state stay unchanged.
+
+## Inline HTML
+
+Use inline HTML whenever a visual depiction communicates best: a table, a
+comparison, a chart or diagram, or a laid-out report. Always keep `title`
+and `body` meaningful: they stay the fallback for notifications, previews,
+search and clients that do not render HTML.
