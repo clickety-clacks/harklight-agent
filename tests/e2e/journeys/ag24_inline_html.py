@@ -1,16 +1,56 @@
-"""AG-24 Inline HTML on messages through the real CLI, including older Servers."""
+"""AG-24 Inline HTML on messages through the real CLI, including older Servers, and the
+skill guidance that tells agents when to use it."""
+import http.client
 import json
+import ssl
+import urllib.parse
 
 from . import DoesNotApply, Journey
+from .ag01c_web_sign_in import web_origin
 from .ag13_progress_reminders import send_progress
 
 PAGE = '<style>b{color:red}</style><b>Héllo ☃</b>\n<script>1 < 2 && "x"</script>\n'
+
+# What every agent is told about when to reach for inline HTML, and that title and body stay meaningful.
+WHEN_TO_USE = "Use inline HTML whenever a visual depiction communicates best"
+FALLBACK = "Always keep `title`\nand `body` meaningful"
+# The first Server release whose served skill carries WHEN_TO_USE.
+SERVED_GUIDANCE_SINCE = (0, 2, 108)
+
+
+def served_core(server):
+    """The shared skill text the Server serves to agents at /agent-skills/core.md."""
+    parts = urllib.parse.urlsplit(web_origin(server))
+    context = ssl.create_default_context(cafile=server["ca_file"])
+    connection = http.client.HTTPSConnection(parts.hostname, parts.port, context=context, timeout=30)
+    try:
+        connection.request("GET", "/agent-skills/core.md")
+        response = connection.getresponse()
+        return response.status, response.read().decode()
+    finally:
+        connection.close()
+
+
+def guidance(j, agent):
+    """Before sending, an agent reads its skill: it says when to use inline HTML and to keep the fallback."""
+    for harness in ("claude-code", "codex", "pi", "antigravity", "tightbeam"):
+        skill = agent.run("skill", "--harness", harness)
+        j.equal(skill.code, 0, f"the {harness} skill exports")
+        j.check(WHEN_TO_USE in skill.out, f"the {harness} skill says to use inline HTML when a visual communicates best")
+        j.check(FALLBACK in skill.out, f"the {harness} skill says to keep title and body meaningful")
+    server = j.server()
+    if tuple(int(n) for n in server["version"].split(".")[:3]) >= SERVED_GUIDANCE_SINCE:
+        status, core = served_core(server)
+        j.equal(status, 200, "the Server serves its shared agent skill")
+        j.check(WHEN_TO_USE in core, "the served skill says to use inline HTML when a visual communicates best")
+        j.check(FALLBACK in core, "the served skill says to keep title and body meaningful")
 
 
 def run(j):
     agent = j.agent()
     sender = j.sender()
     supported = agent.ok("capabilities").get("features", {}).get("message_html") is True
+    guidance(j, agent)
 
     def read(item):
         return agent.ok("message-get", "--item-id", item)["message"]
