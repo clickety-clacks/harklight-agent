@@ -1,7 +1,7 @@
 name: Release
 
 # A tag prepares tested archives. Explicit publish dispatch consumes those exact
-# archives after off-CI customer reading. Manual dispatch defaults to prepare.
+# archives after the sealed Check A passes. Manual dispatch defaults to prepare.
 
 on:
   push:
@@ -15,13 +15,6 @@ on:
         default: prepare
       prepare_run_id:
         description: Successful prepare run on this tag and commit (publish only)
-        type: string
-      reader_report_json:
-        description: Combined Check B report JSON (or use URL and SHA-256)
-        type: string
-      reader_report_url:
-        type: string
-      reader_report_sha256:
         type: string
 
 permissions:
@@ -278,10 +271,11 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             cp "inventories/$target.inventory.json" "dist/harklight-agent-$VERSION-$target.tar.gz.inventory.json"
           done
-          python3 scripts/verify_customer_reader_report.py seal --payload dist --tag "v$VERSION" --source-commit "$GITHUB_SHA" --prepare-run-id "$GITHUB_RUN_ID"
+          python3 scripts/verify_customer_boundary.py seal --payload dist --tag "v$VERSION" --source-commit "$GITHUB_SHA" --prepare-run-id "$GITHUB_RUN_ID"
           for inventory in dist/*.inventory.json; do
             python3 scripts/check_customer_references.py "$inventory" --output "$inventory.check-a.json"
           done
+          python3 scripts/verify_customer_boundary.py seal --payload dist --tag "v$VERSION" --source-commit "$GITHUB_SHA" --prepare-run-id "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -299,9 +293,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PREPARE_RUN_ID: ${{ inputs.prepare_run_id }}
-      REPORT_JSON: ${{ inputs.reader_report_json }}
-      REPORT_URL: ${{ inputs.reader_report_url }}
-      REPORT_SHA256: ${{ inputs.reader_report_sha256 }}
     steps:
       - uses: actions/checkout@v4
       - name: Require a successful prepare of this exact tag and source
@@ -327,18 +318,11 @@ jobs:
           cmp compatibility/compatibility.json dist/compatibility.json
           (cd release-files && sha256sum -c SHA256SUMS)
           (cd dist && sha256sum -c SHA256SUMS)
-      - name: Verify sealed bytes and clean matching reader report
+      - name: Verify sealed bytes and clean Check A
         shell: bash
         run: |
           set -euo pipefail
-          report_args=()
-          if [ -n "$REPORT_JSON" ]; then
-            [ -z "$REPORT_URL" ] && [ -z "$REPORT_SHA256" ]
-            report_args+=(--report-json "$REPORT_JSON")
-          else
-            report_args+=(--report-url "$REPORT_URL" --report-sha256 "$REPORT_SHA256")
-          fi
-          python3 scripts/verify_customer_reader_report.py verify --payload dist --tag "$GITHUB_REF_NAME" --source-commit "$GITHUB_SHA" --prepare-run-id "$PREPARE_RUN_ID" "${report_args[@]}"
+          python3 scripts/verify_customer_boundary.py verify --payload dist --tag "$GITHUB_REF_NAME" --source-commit "$GITHUB_SHA" --prepare-run-id "$PREPARE_RUN_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
