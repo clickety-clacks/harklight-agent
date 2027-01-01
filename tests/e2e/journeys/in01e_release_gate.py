@@ -216,56 +216,88 @@ def release_gate(j):
             "a compare link to a tag that is not the candidate is not resolved to the source commit and blocks")
 
     # ---- Publication consumes sealed Check A reports without a reader report.
+    # The release owner's publish form asks only for the prepare run, and its
+    # gate step runs the same verify command this journey runs.
+    with open(f"{REPO}/.github/workflows/release.yml") as f:
+        workflow = f.read()
+    dispatch = workflow[workflow.index("workflow_dispatch:"):workflow.index("\npermissions:")]
+    gate = [line.strip() for line in workflow.splitlines() if "verify_customer_boundary.py verify" in line]
+    j.check("reader" not in dispatch.lower() and "prepare_run_id:" in dispatch,
+            "the publish form asks for the prepare run and no reader report")
+    j.check(len(gate) == 1 and "report" not in gate[0] and
+            all(flag in gate[0] for flag in ("--payload dist", "--tag", "--source-commit", "--prepare-run-id")),
+            "publication's gate step verifies the sealed payload with no reader report argument")
+
     def verify(prepare_run=run_id, candidate_tag=tag, source_commit=commit):
         return tool("verify_customer_boundary.py", "verify", "--payload", payload, "--tag", candidate_tag,
                     "--source-commit", source_commit, "--prepare-run-id", prepare_run)
 
-    done = verify()
-    j.check(done.returncode != 0 and "omits Check A" in done.stderr,
-            "publication refuses Check A reports that were not sealed")
+    def refused(done, reason, what):
+        j.check(done.returncode != 0 and "succeeded" not in done.stdout and reason in done.stderr,
+                f"publication refuses {what} ({reason!r})")
+
+    refused(verify(), "Prepared proof omits Check A", "Check A reports that were not sealed")
     j.equal(seal().returncode, 0, "preparation seals the clean Check A reports")
     done = verify()
     j.check(done.returncode == 0 and "verify succeeded" in done.stdout,
             "publication accepts sealed clean Check A with no reader report")
-    for args in ({"prepare_run": "4243"}, {"candidate_tag": "v0.0.0-e2e"}, {"source_commit": "0" * 40}):
-        done = verify(**args)
-        j.check(done.returncode != 0 and "Prepared proof differs" in done.stderr,
-                f"publication refuses a different tag, source or prepare run: {args}")
+    refused(verify(prepare_run="4243"), "Prepared proof differs", "another prepare run")
+    refused(verify(candidate_tag="v0.0.0-e2e"), "Prepared proof differs", "another tag")
+    refused(verify(source_commit="0" * 40), "Prepared proof differs", "another source commit")
+
+    # Snapshot the sealed payload's exact bytes so every fixture below is undone byte for byte.
+    frozen = {}
+    for name in os.listdir(payload):
+        with open(f"{payload}/{name}", "rb") as f:
+            frozen[name] = f.read()
+
+    def restore():
+        for name in set(os.listdir(payload)) - set(frozen):
+            os.remove(f"{payload}/{name}")
+        for name, data in frozen.items():
+            with open(f"{payload}/{name}", "wb") as f:
+                f.write(data)
 
     proof_path = f"{payload}/customer-boundary-proof.json"
-    original_proof = load(proof_path)
-    os.rename(proof_path, proof_path + ".saved")
     try:
-        j.check(verify().returncode != 0, "publication refuses an unsealed prepared payload")
+        os.remove(proof_path)
+        refused(verify(), "customer-boundary-proof.json", "a prepared payload with no seal")
+        restore()
+
+        report_path = f"{payload}/{names[0]}.inventory.json.check-a.json"
+        os.remove(report_path)
+        refused(verify(), os.path.basename(report_path),
+                "a prepared payload missing a sealed Check A report")
+        restore()
+
+        tampered = {
+            names[0]: f"Archive checksum differs: {names[0]}",
+            "release-notes.md": "Prepared bytes differ from proof: release-notes.md",
+            "harklight-agent.rb": "Prepared bytes differ from proof: harklight-agent.rb",
+            names[0] + ".inventory.json": f"Prepared bytes differ from proof: {names[0]}.inventory.json",
+            names[0] + ".inventory.json.check-a.json":
+                f"Prepared bytes differ from proof: {names[0]}.inventory.json.check-a.json",
+        }
+        for name, reason in tampered.items():
+            with open(f"{payload}/{name}", "ab") as f:
+                f.write(b"Changed after sealing.\n")
+            refused(verify(), reason, f"tampered prepared bytes: {name}")
+            restore()
+
+        clean_a = load(report_path)
+        write_json(report_path, {**clean_a, "clean": False})
+        j.equal(seal().returncode, 0, "the blocked Check A fixture is sealed")
+        refused(verify(), f"Check A failed or differs from sealed native inventory: {names[0]}",
+                "a sealed blocked Check A")
+        restore()
+        write_json(report_path, {**clean_a, "inventory_sha256": "0" * 64})
+        j.equal(seal().returncode, 0, "the stale Check A fixture is sealed")
+        refused(verify(), f"Check A failed or differs from sealed native inventory: {names[0]}",
+                "Check A for another inventory")
     finally:
-        os.rename(proof_path + ".saved", proof_path)
-
-    for name in ("release-notes.md", names[0], names[0] + ".inventory.json",
-                 names[0] + ".inventory.json.check-a.json"):
-        path = f"{payload}/{name}"
-        with open(path, "rb") as f:
-            original = f.read()
-        with open(path, "ab") as f:
-            f.write(b"Changed after sealing.\n")
-        try:
-            j.check(verify().returncode != 0, f"publication refuses tampered prepared bytes: {name}")
-        finally:
-            with open(path, "wb") as f:
-                f.write(original)
-
-    report_path = f"{payload}/{names[0]}.inventory.json.check-a.json"
-    clean_a = load(report_path)
-    write_json(report_path, {**clean_a, "clean": False})
-    j.equal(seal().returncode, 0, "the blocked Check A fixture is sealed")
-    j.check(verify().returncode != 0, "publication refuses a sealed blocked Check A")
-    write_json(report_path, {**clean_a, "inventory_sha256": "0" * 64})
-    j.equal(seal().returncode, 0, "the stale Check A fixture is sealed")
-    j.check(verify().returncode != 0, "publication refuses Check A for another inventory")
-    write_json(report_path, clean_a)
-    write_json(proof_path, original_proof)
+        restore()
     if verify().returncode != 0:
         raise Failed("restoring the frozen output did not restore the prepared payload")
-
 
 JOURNEYS = [
     Journey("IN-01e the release gate publishes only sealed prepared archives with clean Check A",
