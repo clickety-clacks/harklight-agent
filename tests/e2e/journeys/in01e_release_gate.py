@@ -1,4 +1,4 @@
-"""IN-01e The release gate: customer text read from the prepared archives, and publication only on an exact report.
+"""IN-01e The release gate: Check A on prepared archives, and publication only on sealed clean output.
 
 This drives the release tools the way the release workflow and its owner do, on
 release archives in the journey's own scratch folder. No Server, release, tag,
@@ -9,16 +9,13 @@ tap or fleet is touched. It needs:
 The four native archive names are filled with copies of that one archive, since
 only it can run here; the inventories still come from extracting and running
 each archive. Generated release notes and compatibility JSON are stood in for.
-The off-CI reader is a stand-in command that answers the gate's fixed protocol
-and decides findings as the journey tells it; no model is called. A stand-in
-`claude` on PATH checks how the default reader is started. Check A looks up
+Check A looks up
 the package's public links anonymously, so it needs the network; the candidate
 is labelled with a public released commit so its pre-tag compare link resolves.
 """
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import sys
 import tarfile
@@ -32,7 +29,6 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 SCRIPTS = f"{REPO}/scripts"
 TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 NATIVE = "x86_64-unknown-linux-gnu"
-PRIVATE_TERMS = ["e2e-private-term-one", "e2e-private-term-two"]
 # Sealed release text links GitHub's pre-tag compare and release pages. Check A
 # resolves the candidate tag in them to the sealed source commit and fetches the
 # result, so the candidate's source commit and previous tag must be public: a
@@ -53,33 +49,6 @@ REWRITTEN = {
     "harklight-agent skill --harness claude-code": "a Progress message tracking a build carries the build's ID as a memento",
     "harklight-agent skill --harness tightbeam": "Use this procedure for conversations sent through Harklight Agent.",
 }
-
-# The stand-in reader: blank, tool-free, and flags only the passage it is told to.
-READER = r'''
-import json, os, sys
-prompt = sys.stdin.read()
-mode = os.environ.get("E2E_READER_MODE", "clean")
-if prompt.startswith("Before reading any product text"):
-    terms = json.loads(prompt.rsplit("\n", 1)[1])
-    known = terms[:1] if mode == "knows-terms" else []
-    print(json.dumps({"tools": [], "known_terms": known, "checked_terms": terms}))
-    sys.exit()
-marker = "\nFile path in the package: "
-start = prompt.index(marker, prompt.index("Answer with JSON only")) + len(marker)
-name, content = prompt[start:].split("\n<file>\n", 1)
-content = content.rsplit("\n</file>\n", 1)[0]
-home = os.environ.get("HOME", "")
-with open(os.environ["E2E_READER_LOG"], "a") as f:
-    f.write(json.dumps({"file": name, "argv": sys.argv[1:], "cwd": os.getcwd(), "home": home,
-                        "home_entries": sorted(os.listdir(home)) if os.path.isdir(home) else None,
-                        "xdg": [os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")]}) + "\n")
-flag = json.loads(os.environ.get("E2E_READER_FLAG", "null"))
-if flag and flag["file"] == name and flag["quote"] in content:
-    print(json.dumps({"org_specific": True, "findings": [{"quote": flag["quote"], "why": "Stand-in reader decision"}]}))
-else:
-    print(json.dumps({"org_specific": False, "findings": []}))
-'''
-
 
 def sha256(path):
     with open(path, "rb") as f:
@@ -119,7 +88,7 @@ def customer_text_reads_correctly(j, name, texts):
 def release_gate(j):
     source = archive("HARKLIGHT_E2E_AGENT_PACKAGE")
     j.stands_in += ["non-Linux native archives (copies of the Linux archive)", "generated release notes",
-                    "compatibility matrix", "off-CI customer reader"]
+                    "compatibility matrix"]
     env = clean_env(j.home)
 
     def tool(script, *args, extra=None):
@@ -211,7 +180,7 @@ def release_gate(j):
                 f"Check A on the built {name} is clean with the tag's allowlist")
 
     def seal():
-        return tool("verify_customer_reader_report.py", "seal", "--payload", payload, "--tag", tag,
+        return tool("verify_customer_boundary.py", "seal", "--payload", payload, "--tag", tag,
                     "--source-commit", commit, "--prepare-run-id", run_id)
     j.equal(seal().returncode, 0, "preparation seals the archives, inventories and release text")
     proof = load(f"{payload}/customer-boundary-proof.json")
@@ -246,161 +215,91 @@ def release_gate(j):
                                          for f in load(j.path("stray.check-a.json"))["findings"]),
             "a compare link to a tag that is not the candidate is not resolved to the source commit and blocks")
 
-    # ---- Check B off CI with the stand-in reader.
-    reader = j.path("reader.py", READER)
-    reader_command = f"{shlex.quote(sys.executable)} -I {shlex.quote(reader)}"
+    # ---- Publication consumes sealed Check A reports without a reader report.
+    # The release owner's publish form asks only for the prepare run, and its
+    # gate step runs the same verify command this journey runs.
+    with open(f"{REPO}/.github/workflows/release.yml") as f:
+        workflow = f.read()
+    dispatch = workflow[workflow.index("workflow_dispatch:"):workflow.index("\npermissions:")]
+    gate = [line.strip() for line in workflow.splitlines() if "verify_customer_boundary.py verify" in line]
+    j.check("reader" not in dispatch.lower() and "prepare_run_id:" in dispatch,
+            "the publish form asks for the prepare run and no reader report")
+    j.check(len(gate) == 1 and "report" not in gate[0] and
+            all(flag in gate[0] for flag in ("--payload dist", "--tag", "--source-commit", "--prepare-run-id")),
+            "publication's gate step verifies the sealed payload with no reader report argument")
 
-    def check_b(inventory, output, mode="clean", flag=None, allowlist=empty, terms=True):
-        log = j.path(f"{os.path.basename(output)}.reads")
-        extra = {"E2E_READER_MODE": mode, "E2E_READER_LOG": log, "E2E_READER_FLAG": json.dumps(flag)}
-        if terms:
-            extra["CUSTOMER_READER_BLANK_TERMS"] = json.dumps(PRIVATE_TERMS)
-        tool_env = {**env, **extra}
-        if not terms:
-            tool_env.pop("CUSTOMER_READER_BLANK_TERMS", None)  # even if the runner has it set
-        done = command(j, [sys.executable, f"{SCRIPTS}/check_customer_reader.py", inventory, "--output", output,
-                           "--reader-command", reader_command, "--allowlist", allowlist], tool_env)
-        reads = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
-        return done, reads
+    def verify(prepare_run=run_id, candidate_tag=tag, source_commit=commit):
+        return tool("verify_customer_boundary.py", "verify", "--payload", payload, "--tag", candidate_tag,
+                    "--source-commit", source_commit, "--prepare-run-id", prepare_run)
 
-    def isolated(reads, what):
-        homes = [r["home"] for r in reads]
-        j.check(reads and all(r["cwd"] == r["home"] and r["home_entries"] == [] and all(x and x.startswith(r["home"]) for x in r["xdg"])
-                              for r in reads) and len(set(homes)) == len(homes) and
-                not {j.home, os.path.expanduser("~")} & set(homes),
-                f"{what}: each reader call starts in its own empty HOME and XDG folders, not the operator's")
+    def refused(done, reason, what):
+        j.check(done.returncode != 0 and "succeeded" not in done.stdout and reason in done.stderr,
+                f"publication refuses {what} ({reason!r})")
 
-    done, reads = check_b(f"{payload}/{names[0]}.inventory.json", j.path("no-terms.json"), terms=False)
-    j.check(done.returncode != 0 and not reads, "Check B refuses to read without the private terms to probe")
-    done, reads = check_b(f"{payload}/{names[0]}.inventory.json", j.path("knows-terms.json"), mode="knows-terms")
-    knows = load(j.path("knows-terms.json"))
-    j.check(done.returncode == 1 and not reads and not knows["clean"] and not knows["files_read"] and
-            not any(term in json.dumps(knows) for term in PRIVATE_TERMS),
-            "a reader that knows a private term reads no product text, blocks, and the report keeps no term")
-
-    reports = {}
-    for name in names:
-        inventory = f"{payload}/{name}.inventory.json"
-        output = j.path(f"{name}.check-b.json")
-        done, reads = check_b(inventory, output)
-        report = load(output)
-        j.check(done.returncode == 0 and report["clean"] and report["blankness_passed"] and
-                sorted(r["file"] for r in reads) == sorted(load(inventory)["texts"]),
-                f"the reader reads every customer text surface of {name} and finds it clean")
-        isolated(reads, name)
-        reports[name] = output
-
-    # The default reader is the Claude Code CLI in bare mode, found on PATH; a
-    # stand-in `claude` answers the same protocol and records how it was started.
-    bin_dir = j.path("reader-bin")
-    os.makedirs(bin_dir)
-    with open(f"{bin_dir}/claude", "w") as f:
-        f.write(f"#!{sys.executable} -I\n{READER}")
-    os.chmod(f"{bin_dir}/claude", 0o755)
-    default_log = j.path("default-reader.reads")
-    done = command(j, [sys.executable, f"{SCRIPTS}/check_customer_reader.py", f"{payload}/{names[0]}.inventory.json",
-                       "--output", j.path("default-reader.json")],
-                   {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}", "E2E_READER_LOG": default_log,
-                    "CUSTOMER_READER_BLANK_TERMS": json.dumps(PRIVATE_TERMS)})
-    default_reads = [json.loads(line) for line in open(default_log)] if os.path.exists(default_log) else []
-    argv = default_reads[0]["argv"] if default_reads else []
-    j.check(done.returncode == 0 and load(j.path("default-reader.json"))["clean"] and argv[:2] == ["--bare", "-p"] and
-            all(argv.count(a) for a in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence")) and
-            argv[argv.index("--setting-sources") + 1] == "" and argv[argv.index("--tools") + 1] == "",
-            "the default reader runs claude --bare -p with no settings, MCP servers, tools or session persistence")
-    isolated(default_reads, "the default reader")
-
-    quote = next(line for line in load(f"{payload}/{names[2]}.inventory.json")["texts"]["README.md"].splitlines()
-                 if len(line.strip()) > 20)
-    flag = {"file": "README.md", "quote": quote}
-    flagged_approval = {**flag, "reason": "E2E fixture", "approved_by": "e2e release owner"}
-    flagged = j.path("flagged.check-b.json")
-    done, _ = check_b(f"{payload}/{names[2]}.inventory.json", flagged, flag=flag)
-    j.check(done.returncode == 1 and not load(flagged)["clean"] and
-            load(flagged)["findings"] == [{"file": "README.md", "quote": quote, "reason": "Stand-in reader decision",
-                                           "quote_exact": True, "allowlisted": False}],
-            "the reader's finding blocks Check B with its exact file and quote")
-    reader_approved = j.path("reader-approved.check-b.json")
-    done, _ = check_b(f"{payload}/{names[2]}.inventory.json", reader_approved, flag=flag,
-                      allowlist=write_json(j.path("reader-allowlist.json"), {"entries": [flagged_approval]}))
-    j.check(done.returncode == 0 and load(reader_approved)["clean"],
-            "the reader's finding is clean in its own report when its local allowlist approves it")
-    stale = j.path("stale.check-b.json")
-    check_b(f"{unsealed}/{names[1]}.inventory.json", stale)
-
-    def combine(output, paths, combine_tag=tag):
-        done = tool("verify_customer_reader_report.py", "combine", "--tag", combine_tag, "--output", output, *paths)
-        j.equal(done.returncode, 0, f"the reports combine into {os.path.basename(output)}")
-        return output
-
-    def with_report(name, path):
-        return [path if each == name else reports[each] for each in names]
-
-    clean = combine(j.path("reader-report.json"), [reports[name] for name in names])
-    cases = {
-        "missing": None,
-        "another tag": combine(j.path("other-tag.json"), [reports[n] for n in names], "v0.0.0-e2e"),
-        "three archives": combine(j.path("three.json"), [reports[n] for n in names[:3]]),
-        "before sealing": combine(j.path("stale.json"), with_report(names[1], stale)),
-        "a blocked reading": combine(j.path("blocked.json"), with_report(names[2], flagged)),
-        "a finding the tag never approved": combine(j.path("self-approved.json"), with_report(names[2], reader_approved)),
-    }
-
-    # ---- Publication's gate: refusal of anything but the exact prepared report.
-    def verify(*args, prepare_run=run_id, allowlist=None):
-        # Without --allowlist the gate uses the tag's packaged allowlist.
-        chosen = ["--allowlist", allowlist] if allowlist else []
-        return tool("verify_customer_reader_report.py", "verify", "--payload", payload, "--tag", tag,
-                    "--source-commit", commit, "--prepare-run-id", prepare_run, *chosen, *args)
-
-    def report_json(path):
-        with open(path) as f:
-            return ["--report-json", f.read()]
-
-    for what, path in cases.items():
-        done = verify(*(report_json(path) if path else []))
-        j.check(done.returncode != 0 and "succeeded" not in done.stdout, f"publication refuses a report for {what}")
-    done = verify(*report_json(clean), prepare_run="4243")
-    j.check(done.returncode != 0 and "Prepared proof differs" in done.stderr,
-            "publication refuses a clean report against another prepare run")
-    done = verify("--report-url", "file://" + clean)
-    j.check(done.returncode != 0 and "requires SHA-256" in done.stderr, "publication refuses a report URL without its digest")
-    done = verify("--report-url", "file://" + clean, "--report-sha256", "0" * 64)
-    j.check(done.returncode != 0 and "digest differs" in done.stderr, "publication refuses a report whose download digest differs")
-
-    near_tag = write_json(j.path("near-tag-allowlist.json"), {"entries": [{**flagged_approval, "quote": quote + "."}]})
-    done = verify(*report_json(cases["a finding the tag never approved"]), allowlist=near_tag)
-    j.check(done.returncode != 0 and "Open reader finding" in done.stderr,
-            "the tag's approval of a different quote leaves the reader finding open")
-    tag_allowlist = write_json(j.path("tag-allowlist.json"), {"entries": [flagged_approval]})
-    done = verify(*report_json(cases["a finding the tag never approved"]), allowlist=tag_allowlist)
+    refused(verify(), "Prepared proof omits Check A", "Check A reports that were not sealed")
+    j.equal(seal().returncode, 0, "preparation seals the clean Check A reports")
+    done = verify()
     j.check(done.returncode == 0 and "verify succeeded" in done.stdout,
-            "publication accepts the finding once the tag's allowlist approves that exact passage")
+            "publication accepts sealed clean Check A with no reader report")
+    refused(verify(prepare_run="4243"), "Prepared proof differs", "another prepare run")
+    refused(verify(candidate_tag="v0.0.0-e2e"), "Prepared proof differs", "another tag")
+    refused(verify(source_commit="0" * 40), "Prepared proof differs", "another source commit")
 
-    done = verify(*report_json(clean))
-    j.check(done.returncode == 0 and "verify succeeded" in done.stdout,
-            "publication accepts the exact clean report for the prepared archives")
-    done = verify("--report-url", "file://" + clean, "--report-sha256", sha256(clean))
-    j.check(done.returncode == 0 and "verify succeeded" in done.stdout,
-            "publication accepts the same report by URL with its SHA-256")
+    # Snapshot the sealed payload's exact bytes so every fixture below is undone byte for byte.
+    frozen = {}
+    for name in os.listdir(payload):
+        with open(f"{payload}/{name}", "rb") as f:
+            frozen[name] = f.read()
 
-    notes = f"{payload}/release-notes.md"
-    with open(notes) as f:
-        original = f.read()
-    with open(notes, "a") as f:
-        f.write("Added after reading.\n")
+    def restore():
+        for name in set(os.listdir(payload)) - set(frozen):
+            os.remove(f"{payload}/{name}")
+        for name, data in frozen.items():
+            with open(f"{payload}/{name}", "wb") as f:
+                f.write(data)
+
+    proof_path = f"{payload}/customer-boundary-proof.json"
     try:
-        done = verify(*report_json(clean))
-        j.check(done.returncode != 0 and "Prepared bytes differ from proof: release-notes.md" in done.stderr,
-                "publication refuses once release text changes after it was read")
-    finally:
-        with open(notes, "w") as f:
-            f.write(original)
-    if verify(*report_json(clean)).returncode != 0:
-        raise Failed("restoring the frozen release text did not restore the prepared payload")
+        os.remove(proof_path)
+        refused(verify(), "customer-boundary-proof.json", "a prepared payload with no seal")
+        restore()
 
+        report_path = f"{payload}/{names[0]}.inventory.json.check-a.json"
+        os.remove(report_path)
+        refused(verify(), os.path.basename(report_path),
+                "a prepared payload missing a sealed Check A report")
+        restore()
+
+        tampered = {
+            names[0]: f"Archive checksum differs: {names[0]}",
+            "release-notes.md": "Prepared bytes differ from proof: release-notes.md",
+            "harklight-agent.rb": "Prepared bytes differ from proof: harklight-agent.rb",
+            names[0] + ".inventory.json": f"Prepared bytes differ from proof: {names[0]}.inventory.json",
+            names[0] + ".inventory.json.check-a.json":
+                f"Prepared bytes differ from proof: {names[0]}.inventory.json.check-a.json",
+        }
+        for name, reason in tampered.items():
+            with open(f"{payload}/{name}", "ab") as f:
+                f.write(b"Changed after sealing.\n")
+            refused(verify(), reason, f"tampered prepared bytes: {name}")
+            restore()
+
+        clean_a = load(report_path)
+        write_json(report_path, {**clean_a, "clean": False})
+        j.equal(seal().returncode, 0, "the blocked Check A fixture is sealed")
+        refused(verify(), f"Check A failed or differs from sealed native inventory: {names[0]}",
+                "a sealed blocked Check A")
+        restore()
+        write_json(report_path, {**clean_a, "inventory_sha256": "0" * 64})
+        j.equal(seal().returncode, 0, "the stale Check A fixture is sealed")
+        refused(verify(), f"Check A failed or differs from sealed native inventory: {names[0]}",
+                "Check A for another inventory")
+    finally:
+        restore()
+    if verify().returncode != 0:
+        raise Failed("restoring the frozen output did not restore the prepared payload")
 
 JOURNEYS = [
-    Journey("IN-01e the release gate reads every prepared archive and publishes only on an exact clean report",
+    Journey("IN-01e the release gate publishes only sealed prepared archives with clean Check A",
             ["install"], release_gate),
 ]
