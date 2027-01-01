@@ -19,11 +19,12 @@ import os
 import shutil
 import sys
 import re
+import subprocess
 import tarfile
 
 from harness import Failed
 
-from . import Journey
+from . import Journey, NotRun
 from .in01_install import archive, clean_env, command
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -303,7 +304,86 @@ def release_gate(j):
     if verify().returncode != 0:
         raise Failed("restoring the frozen output did not restore the prepared payload")
 
+# The org's machine names are private and this repository is public, so IN-01f
+# reads them at run time from a file the runner supplies, one name per line.
+# Their values never appear in this source, the journey's log or its evidence.
+PRIVATE_HOSTS = "HARKLIGHT_E2E_PRIVATE_HOSTS"
+
+
+def machine_names(j):
+    """IN-01f: every org machine name planted in the customer archive's README is blocked by Check A."""
+    source = archive("HARKLIGHT_E2E_AGENT_PACKAGE")
+    listed = os.environ.get(PRIVATE_HOSTS)
+    if not listed or not os.path.isfile(listed):
+        raise NotRun(f"set {PRIVATE_HOSTS} to the runner's private file of org machine names")
+    with open(listed) as f:
+        hosts = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    if not hosts:
+        raise NotRun(f"{PRIVATE_HOSTS} names no machine")
+    env = clean_env(j.home)
+
+    def quiet(script, *args):
+        # Log the exit only: the scratch inventory and report hold the planted names.
+        j.log(f"$ {script} (arguments and output withheld: they name private machines)")
+        done = subprocess.run([sys.executable, f"{SCRIPTS}/{script}", *map(str, args)], env=env,
+                              capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        j.log(f"  exit {done.returncode}")
+        return done
+
+    with tarfile.open(source) as tar:
+        top = tar.getmembers()[0].name.split("/")[0]
+        tar.extractall(j.path("unpacked"), filter="tar")
+    empty = write_json(j.path("empty-allowlist.json"), {"entries": []})
+    # A customer's README mentions each machine the way a person writes it: capitalised,
+    # upper case or lower case, and followed by punctuation. No link is planted, so Check A
+    # looks nothing up for these names.
+    forms = [lambda h: h.capitalize(), lambda h: h.upper(), lambda h: h.lower()]
+    dirty_dir = j.path(f"hosts/{top}")
+    shutil.copytree(j.path(f"unpacked/{top}"), dirty_dir)
+    planted = []
+    with open(f"{dirty_dir}/README.md", "a") as f:
+        for i, host in enumerate(hosts):
+            form = forms[i % len(forms)](host)
+            planted.append(form)
+            f.write(f"\nRun the Agent on {form}, then check it from {form}.local.\n")
+    dirty = j.path(f"{top}.hosts.tar.gz")
+    with tarfile.open(dirty, "w:gz") as tar:
+        tar.add(dirty_dir, arcname=top)
+    inventory = j.path("hosts.inventory.json")
+    done = quiet("customer_boundary.py", dirty, "--source-commit", PUBLIC_COMMIT, "--output", inventory)
+    j.equal(done.returncode, 0, "the changed package's customer text is inventoried")
+    report = j.path("hosts.check-a.json")
+    done = quiet("check_customer_references.py", inventory, "--output", report, "--allowlist", empty)
+    result = load(report) if os.path.exists(report) else {}
+    j.check(done.returncode == 1 and result.get("clean") is False,
+            f"Check A blocks a README naming the {len(hosts)} org machines")
+    reported = {f["quote"] for f in result.get("findings", [])
+                if f["file"] == "README.md" and f["reason"] == "Internal host name in shipped text"
+                and not f["allowlisted"]}
+    missed = [i + 1 for i, form in enumerate(planted) if form not in reported]
+    j.check(not missed, f"every planted machine name is reported in README.md, in any letter case"
+                        + (f" (missed entry {', '.join(map(str, missed))} of {PRIVATE_HOSTS})" if missed else ""))
+    # Whole tokens only: a machine name inside a longer word is not that machine.
+    longer = [f"{host.lower()}zz" for host in hosts]
+    near_dir = j.path(f"near/{top}")
+    shutil.copytree(j.path(f"unpacked/{top}"), near_dir)
+    with open(f"{near_dir}/README.md", "a") as f:
+        f.write("\n" + " ".join(longer) + "\n")
+    near = j.path(f"{top}.near.tar.gz")
+    with tarfile.open(near, "w:gz") as tar:
+        tar.add(near_dir, arcname=top)
+    near_inventory = j.path("near.inventory.json")
+    j.equal(quiet("customer_boundary.py", near, "--source-commit", PUBLIC_COMMIT, "--output",
+                  near_inventory).returncode, 0, "the longer-word package's customer text is inventoried")
+    near_report = j.path("near.check-a.json")
+    quiet("check_customer_references.py", near_inventory, "--output", near_report, "--allowlist", empty)
+    flagged = [f for f in load(near_report)["findings"] if f["reason"] == "Internal host name in shipped text"]
+    j.check(not flagged, "a word that only contains a machine name is not reported as one")
+
+
 JOURNEYS = [
     Journey("IN-01e the release gate publishes only sealed prepared archives with clean Check A",
             ["install"], release_gate),
+    Journey("IN-01f Check A blocks every org machine name planted in the customer archive",
+            ["install"], machine_names),
 ]
