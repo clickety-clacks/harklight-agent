@@ -167,9 +167,12 @@ can withdraw with `retract`.
 
 ## Inline HTML
 
-A message can carry an alternative HTML rendering of itself. `title` and `body` stay the
-fallback for notifications, inbox previews, search and clients that ignore HTML, so always
-send them. Send self-contained HTML, CSS and JavaScript: the app shows it in a sandbox cut
+Use inline HTML whenever a visual depiction communicates best: a table, a
+comparison, a chart or diagram, or a laid-out report. Always keep `title`
+and `body` meaningful: they stay the fallback for notifications, previews,
+search and clients that do not render HTML.
+
+Send self-contained HTML, CSS and JavaScript: the app shows it in a sandbox cut
 off from Harklight sign-in and the network. Harklight stores the string exactly as given
 and never parses or rewrites it.
 
