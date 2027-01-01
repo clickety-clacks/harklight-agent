@@ -46,6 +46,12 @@ def run(j):
     setup_and_connect(j, computer, ["setup", "--account", "default", "--label", j.unique("Computer")])
     for skill in (claude_skill, codex_skill):
         j.check(os.path.exists(skill), "setup installs the skill for each agent tool")
+        with open(skill) as f:
+            text = f.read()
+        j.check("Use inline HTML whenever a visual depiction communicates best" in text,
+                "the installed skill says to use inline HTML when a visual communicates best")
+        j.check("Always keep `title`\nand `body` meaningful" in text,
+                "the installed skill says to keep title and body meaningful")
     data = f"{j.home}/.local/share/harklight-agent"
     j.check(os.path.isdir(data), "setup saves the identity under the user's data directory")
 
