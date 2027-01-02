@@ -265,7 +265,14 @@ impl AgentClient {
         ack2: bool,
     ) -> reqwest::blocking::RequestBuilder {
         if self.observe {
-            request.header("Harklight-Ack2", "observe")
+            let request = request.header("Harklight-Ack2", "observe");
+            match &self.listening_sessions {
+                Some(sessions) => request.header(
+                    "Harklight-Listening-Sessions",
+                    sessions.join(","),
+                ),
+                None => request,
+            }
         } else if ack2 {
             request.header("Harklight-Ack2", "true")
         } else {
@@ -542,6 +549,7 @@ pub fn observe_connection(
         client = client.with_shared();
     }
     client.observe = true;
+    client.listening_sessions = Some(journal.wake_sessions()?);
     run_inner(
         &client,
         journal,
@@ -646,6 +654,9 @@ fn run_inner(
     let mut feed_ack2 = client.ack2;
     let mut emitted_baseline = BTreeMap::new();
     'resume: loop {
+        if client.listening_sessions.is_some() {
+            client.listening_sessions = Some(journal.wake_sessions()?);
+        }
         if stopped() {
             return Ok(());
         }
@@ -841,6 +852,12 @@ fn run_inner(
         let stream_error = loop {
             if stopped() {
                 return Ok(());
+            }
+            if let Some(sessions) = &client.listening_sessions {
+                if *sessions != journal.wake_sessions()? {
+                    cursor = Some(start_position);
+                    continue 'resume;
+                }
             }
             let event = match stream.next() {
                 Ok(Some(event)) => event,

@@ -1084,3 +1084,9 @@ use `mementos: []` to clear them on an update.
 
 To change only mementos, omit the title on `revise`, or the percent and stage on
 `progress`. Agent revision and search advance; the person’s message, feed and Seen state stay unchanged.
+
+The background reply service advertises listening only for sessions with a
+registered reply destination. It refreshes that declaration on feed activity
+(including heartbeats) when destinations change. Observation still leaves replies
+pending until a successful handoff. Older Servers ignore the declaration and
+retain their previous listening display.
