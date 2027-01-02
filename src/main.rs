@@ -538,6 +538,7 @@ enum Command {
         page: Option<String>,
     },
     /// Read an item in the person's view, by item ID or by an exact sender and message ID.
+    /// Also works through --remote on the connected person's account.
     #[command(group(ArgGroup::new("item-target").required(true).args(["item_id", "message_id"])))]
     ItemGet {
         /// Include shared conversations.
@@ -563,9 +564,10 @@ enum Command {
         limit: Option<u64>,
     },
     /// Answer an item as the person: a choice (with an optional note), a
-    /// written answer, a UI/1 result, or no comment.
+    /// written answer, a UI/1 result, or no comment. Also works through --remote
+    /// for the connected person.
     #[command(
-        after_help = "With none of --choice, --comment and --result-json the answer is \"no comment\". --comment alone is a written answer; with --choice it is that choice's note. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`."
+        after_help = "With none of --choice, --comment and --result-json the answer is \"no comment\". --comment alone is a written answer; with --choice it is that choice's note. A failed answer leaves the request open; never replace it with a retraction. For an unknown outcome (exit 7), retry only with `harklight-agent retry --op-id <KEY>`."
     )]
     #[command(group(ArgGroup::new("answer-target").required(true).args(["item_id", "message_id"])))]
     Answer {

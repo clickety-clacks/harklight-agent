@@ -140,3 +140,16 @@ resolve a Tightbeam decision request. The request is resolved only when its ruli
 is recorded through Tightbeam's decision commands by someone with authority to
 rule, or on that person's explicit delegation. Retry an uncertain Agent operation
 with its original operation ID, endpoint and account.
+
+## Reading requests and answering through a shared Agent
+
+Use `--remote URL --account NAME item-get --item-id ITEM` to read the current
+request and its request revision. To submit the person's explicit choice, use
+the same endpoint and account with `answer --item-id ITEM --request-revision REV
+--choice CHOICE`. This answers for the connected person through the existing
+Server connection. The direct command's comment, structured result and selections
+file options also work; JSON files are read on the calling computer.
+
+A failed answer leaves the request open. Never replace it with a retraction.
+If the outcome is unknown, keep the operation ID and use `retry --op-id ID`
+on the same endpoint and account.

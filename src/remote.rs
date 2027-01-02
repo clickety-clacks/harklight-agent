@@ -39,6 +39,31 @@ struct Output {
 /// Remote options describe Server operations; destination paths stay on the caller.
 fn allowed(operation: &str, name: &str) -> bool {
     match operation {
+        "item-get" => matches!(
+            name,
+            "item-id"
+                | "message-id"
+                | "sender-id"
+                | "entries"
+                | "before"
+                | "limit"
+                | "shared"
+                | "groups"
+        ),
+        "answer" => matches!(
+            name,
+            "item-id"
+                | "message-id"
+                | "sender-id"
+                | "request-revision"
+                | "choice"
+                | "comment"
+                | "result"
+                | "selections"
+                | "op-id"
+                | "shared"
+                | "groups"
+        ),
         "file-get" => matches!(name, "file-id" | "shared" | "groups"),
         "file-use" => matches!(
             name,
@@ -191,6 +216,8 @@ fn supported(operation: &str) -> bool {
             | "read"
             | "reply"
             | "message-get"
+            | "item-get"
+            | "answer"
             | "retract"
             | "receipt"
             | "result"
@@ -214,7 +241,15 @@ fn mutate_html(operation: &str) -> bool {
 fn mutate(operation: &str) -> bool {
     matches!(
         operation,
-        "send" | "reply" | "retract" | "receipt" | "result" | "revise" | "progress" | "file-use"
+        "send"
+            | "reply"
+            | "retract"
+            | "receipt"
+            | "result"
+            | "revise"
+            | "progress"
+            | "file-use"
+            | "answer"
     )
 }
 
@@ -279,6 +314,19 @@ fn request(cli: &Cli, matches: &ArgMatches) -> Result<Request, String> {
                 )
             })?;
             options.insert("html".to_owned(), vec![html]);
+            continue;
+        }
+        if operation == "answer" && matches!(name, "result-json" | "selections-json") {
+            // Transfer caller-side JSON text, never a path on the connection host.
+            let id = arg.get_id().as_str();
+            let path = args.get_one::<PathBuf>(id).ok_or("Missing JSON path")?;
+            let text = std::fs::read_to_string(path).map_err(|error| {
+                format!(
+                    "--{name} {} could not be read as UTF-8 text: {error}",
+                    path.display()
+                )
+            })?;
+            options.insert(name.trim_end_matches("-json").to_owned(), vec![text]);
             continue;
         }
         if operation == "file-get" && name == "output" {
@@ -476,40 +524,49 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
         command.arg(format!("--account={account}"));
     }
     command.arg(&request.operation);
-    // HTML can be large: hand it to the command as a private file, never as one argument.
+    // Payload files belong to the caller. Stage their transferred text for the
+    // direct command, which retains its normal parsing and journaling.
     let mut options = request.options;
-    let html = if mutate_html(&request.operation) {
-        options.remove("html")
-    } else {
-        None
-    };
-    let html_dir = match html {
-        Some(values) => {
-            let dir = env::temp_dir().join(format!("harklight-remote-{}", Uuid::new_v4()));
-            let staged = (|| -> io::Result<PathBuf> {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::DirBuilderExt;
-                    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-                }
-                #[cfg(not(unix))]
-                std::fs::create_dir(&dir)?;
-                let path = dir.join("message.html");
-                std::fs::write(&path, values.concat())?;
-                Ok(path)
-            })();
-            match staged {
-                Ok(path) => {
-                    command.arg(format!("--html-file={}", path.display()));
-                    Some(dir)
-                }
-                Err(error) => {
-                    let _ = std::fs::remove_dir_all(&dir);
-                    return refusal(format!("Could not stage the HTML: {error}"));
-                }
+    let mut payloads = Vec::new();
+    if mutate_html(&request.operation) {
+        if let Some(values) = options.remove("html") {
+            payloads.push(("html-file", "message.html", values.concat()));
+        }
+    }
+    if request.operation == "answer" {
+        for (name, flag, file) in [
+            ("result", "result-json", "result.json"),
+            ("selections", "selections-json", "selections.json"),
+        ] {
+            if let Some(values) = options.remove(name) {
+                payloads.push((flag, file, values.concat()));
             }
         }
-        _ => None,
+    }
+    let payload_dir = if payloads.is_empty() {
+        None
+    } else {
+        let dir = env::temp_dir().join(format!("harklight-remote-{}", Uuid::new_v4()));
+        let staged = (|| -> io::Result<()> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            }
+            #[cfg(not(unix))]
+            std::fs::create_dir(&dir)?;
+            for (flag, file, text) in payloads {
+                let path = dir.join(file);
+                std::fs::write(&path, text)?;
+                command.arg(format!("--{flag}={}", path.display()));
+            }
+            Ok(())
+        })();
+        if let Err(error) = staged {
+            let _ = std::fs::remove_dir_all(&dir);
+            return refusal(format!("Could not stage the payload: {error}"));
+        }
+        Some(dir)
     };
     for (name, values) in options {
         if request.operation == "team" && name == "name" {
@@ -534,7 +591,7 @@ fn run(executable: &Path, profiles: &WakeProfiles, request: Request) -> Output {
         path
     });
     let command_result = command.stdin(Stdio::null()).output();
-    if let Some(dir) = html_dir {
+    if let Some(dir) = payload_dir {
         let _ = std::fs::remove_dir_all(dir);
     }
     let mut result = match command_result {

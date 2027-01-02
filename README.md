@@ -181,7 +181,13 @@ it to `retry --journal-id`. If retry confirms `operation_absent` in that
 journal, repeat the original command with the same `--op-id`.
 
 Remote mode supports text operations including `send`, `read`, `reply`,
-`message-get`, `revise`, `progress`, `receipt`, `result`, `retract`, and `retry`.
+`message-get`, `item-get`, `answer`, `revise`, `progress`, `receipt`, `result`, `retract`, and `retry`.
+Use `item-get` to read the current request and `answer` with its request revision
+to submit the person's explicit choice for the connected person. Choice, comment,
+structured result and selections options work as on the direct commands; JSON
+files are read on the calling computer. A failed answer leaves the request open
+and must never be replaced with a retraction.
+
 Use `progress --session "$SESSION" --request "$ITEM" --percent 60 --stage verify`
 to update a Progress bar, or pass `--progress-plan-json` alone to edit its plan. A remote read
 without a cursor retrieves pending Chat and answers for an ordinary
