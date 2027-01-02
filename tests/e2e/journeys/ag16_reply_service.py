@@ -1414,8 +1414,35 @@ def remote_round_trip(j, daemon, phone, local_connection, connection, session, g
         j.equal(second.refused(*report).json["error"], "not_found",
                 "a remote file report needs the Chat receipted first")
         j.check(not chat["delivery"].get("delivered"), "a reference alone is not a handoff")
-        phone.ok("answer", "--item-id", sent.item, "--request-revision", "1",
+        # The connected person's request is read and answered through the shared Agent.
+        viewed = second.ok("item-get", "--item-id", sent.item, "--entries")
+        j.equal((viewed["item"]["item"]["item_id"], viewed["item"]["message"]["title"]),
+                (sent.item, title), "remote item-get reads the person's request")
+        j.check(any(entry.get("text") == reply_text for entry in viewed["entries"]["entries"]),
+                "remote item-get --entries shows the person's conversation")
+        j.equal(viewed["item"].get("terminal"), None, "the request is still open")
+        revised_title = title + " v2"
+        second.ok("revise", "--item-id", sent.item, "--base-revision", "1", "--title", revised_title)
+        j.equal(second.ok("item-get", "--item-id", sent.item)["item"]["message"]["title"], revised_title,
+                "remote item-get reads the request's current revision")
+        stale = first.refused("answer", "--item-id", sent.item, "--request-revision", "1",
+                              "--choice", "choice-1", "--comment", "Answer to the old revision")
+        j.equal(stale.json["error"], "stale_request",
+                "a remote answer to a revision that has changed is refused")
+        j.equal(j.item(phone, sent.item).get("terminal"), None,
+                "the refused remote answer leaves the request open for the person")
+        j.equal(second.ok("item-get", "--item-id", sent.item)["item"].get("terminal"), None,
+                "and remote item-get still shows it open")
+        first.ok("answer", "--item-id", sent.item, "--request-revision", "2",
                  "--choice", "choice-1", "--comment", "Answer after the first Chat")
+        shown = j.item(phone, sent.item)["terminal"]["answer"]
+        j.equal((shown["kind"], shown["id"], shown.get("note")),
+                ("choice", "choice-1", "Answer after the first Chat"),
+                "the person's own device shows the remote answer as the person's choice and note")
+        heard = second.ok("message-get", "--item-id", sent.item)["message"]["terminal"]
+        j.equal((heard["state"], heard["outcome"]["id"], heard["outcome"]["note"]),
+                ("answered", "choice-1", "Answer after the first Chat"),
+                "the sending conversation hears the remote answer as the person's answer")
         phone.ok("person-reply", "--item-id", sent.item, "--text", "Chat after the answer")
 
     with expose(j, daemon, port, *profile):
