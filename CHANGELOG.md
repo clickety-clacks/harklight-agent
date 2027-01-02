@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+- The reply service declares its registered reply sessions on the observing
+  feed so supporting Servers show their Chats as listening. It refreshes the
+  declaration when destinations change; replies without a destination stay
+  pending. The declaration uses a POST body when the Server advertises support; older
+  Servers keep the existing GET requests and behave as before.
+
 ## 0.2.61
 
 - The printed skills and the MCP `html` field descriptions tell agents to use
