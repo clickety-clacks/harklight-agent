@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+- Shared Agent clients can read requests with `item-get` and submit the person's
+  explicit choice with `answer` for the connected person, including comments,
+  structured results and selections. Existing revision and operation retry
+  behavior is preserved. A failed answer leaves the request open and must not
+  be replaced with a retraction.
+
 ## 0.2.63
 
 - The reply service rechecks listening-declaration support when its feed

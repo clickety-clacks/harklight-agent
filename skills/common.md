@@ -184,3 +184,16 @@ has some. The MCP `send` and `revise` take it as `html`.
 
 HTML needs a Server advertising `features.message_html`. On an older Server the title and
 body are still sent, and the CLI warns on stderr that the Server will not keep the HTML.
+
+## Reading requests and answering through a shared Agent
+
+Use `--remote URL --account NAME item-get --item-id ITEM` to read the current
+request and its request revision. To submit the person's explicit choice, use
+the same endpoint and account with `answer --item-id ITEM --request-revision REV
+--choice CHOICE`. This answers for the connected person through the existing
+Server connection. The direct command's comment, structured result and selections
+file options also work; JSON files are read on the calling computer.
+
+A failed answer leaves the request open. Never replace it with a retraction.
+If the outcome is unknown, keep the operation ID and use `retry --op-id ID`
+on the same endpoint and account.
