@@ -40,14 +40,10 @@ def run(j):
     if status == 400 and data.get("field") == "harklight_ack2":
         raise DoesNotApply("Server predates connection-scoped observation")
     j.equal(status, 200, "the Server offers connection-scoped observation")
-    # A Server that reads the reply service's session declaration refuses a malformed one;
-    # an older Server ignores the header, and the service must keep today's behaviour there.
-    status, data = j.device_request(main, "GET", "/v2/agent/changes?after=0",
-                                    headers={"Harklight-Ack2": "observe",
-                                             "Harklight-Listening-Sessions": "not-a-session"})
-    declares_listening = status == 400 and data.get("field") == "harklight_listening_sessions"
-    if not declares_listening:
-        j.equal(status, 200, "an older Server ignores the listening-sessions declaration")
+    # A Server that accepts the reply service's session declaration says so in discovery;
+    # against an older Server the service must keep today's behaviour.
+    features = main.ok("capabilities").get("features") or {}
+    declares_listening = features.get("reply_session_listening") is True
     other = j.agent("other")
     claude_identity = j.agent("claude")
     first_identity = j.agent("first")
@@ -274,7 +270,8 @@ sys.exit(int(failed))
         try:
             process = exercise_routed_listening(
                 j, phone, sender, log, declares_listening, codex, second, third, unrouted,
-                first_sender, delivered, handed_chat, process, lambda: start_service(log_file))
+                first_sender, delivered, handed_chat, process, lambda: start_service(log_file),
+                journal_for(main))
             channel_thread = str(uuid4())
             channel = claude.with_env(CLAUDE_CODE_SESSION_ID=channel_thread)
             directory = Path(f"/tmp/harklight-claude-{channel_thread}")
@@ -742,10 +739,10 @@ sys.exit(int(failed))
 
 
 def exercise_routed_listening(j, phone, sender, log, declares, codex, second, third, unrouted,
-                              stuck_sender, delivered, handed_chat, process, restart):
+                              stuck_sender, delivered, handed_chat, process, restart, journal):
     """The person sees a conversation the reply service can deliver as listening.
 
-    Returns the running service process; this section stops and restarts it once.
+    Returns the running service process; this section stops and restarts it twice.
     """
     routed = (second, third)
     if declares:
@@ -785,7 +782,7 @@ def exercise_routed_listening(j, phone, sender, log, declares, codex, second, th
         for sent in (*routed, late):
             j.check(availability(phone, sent) != "listening",
                     "against an older Server a routed conversation keeps its earlier not-listening state")
-        j.check("harklight_listening_sessions" not in log.read_text(),
+        j.check("listening_sessions" not in log.read_text(),
                 "against an older Server the service reports no error for its declaration")
 
     # A stopped reply service is genuinely unavailable.
@@ -797,6 +794,40 @@ def exercise_routed_listening(j, phone, sender, log, declares, codex, second, th
                    f"{sent.title} stops listening when the service stops", deadline=120)
     j.check(availability(phone, second) == "not_listening",
             "with the reply service stopped the routed conversation shows not listening")
+
+    # An agent with routes in many conversations: 310 session IDs are over 11,000 bytes,
+    # more than a request header may carry. The stand-in routes share the late route's target.
+    with closing(sqlite3.connect(journal)) as db:
+        (target,) = db.execute("SELECT target FROM wake_routes WHERE session = ?",
+                               (late.session,)).fetchone()
+        db.executemany("INSERT INTO wake_routes (session, target) VALUES (?, ?)",
+                       [(str(uuid4()), target) for _ in range(310)])
+        db.commit()
+        routes = db.execute("SELECT COUNT(*) FROM wake_routes").fetchone()[0]
+    j.check(routes > 300, "the connection has more than 300 registered reply routes")
+    process = restart()
+    if declares:
+        for sent in (second, late):
+            wait_until(lambda: availability(phone, sent) == "listening",
+                       f"{sent.title} shows listening beside more than 300 routes")
+        j.check(True, "with more than 300 routes the routed conversations show listening")
+    phone.ok("person-reply", "--item-id", late.item, "--text", "many routes Chat")
+    delivered(late_thread, late.session, "many routes Chat")
+    handed_chat(phone, late.item, "many routes Chat")
+    j.check(True, "with more than 300 routes the service still follows the feed and delivers")
+    if not declares:
+        j.check(availability(phone, late) != "listening",
+                "against an older Server many routes keep the earlier not-listening state")
+        j.check("listening_sessions" not in log.read_text(),
+                "against an older Server many routes cause no declaration error")
+
+    # Leave the rest of the journey with its original routes.
+    process.terminate()
+    process.wait(timeout=10)
+    with closing(sqlite3.connect(journal)) as db:
+        db.execute("DELETE FROM wake_routes WHERE target = ? AND session NOT IN "
+                   "(SELECT session FROM wake_items)", (target,))
+        db.commit()
     return restart()
 
 
