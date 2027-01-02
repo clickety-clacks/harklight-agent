@@ -231,7 +231,11 @@ impl AgentClient {
     fn feed_request(&self, client: &Client, url: Url) -> RequestBuilder {
         match &self.owners {
             Some(owners) => client.post(url).json(owners),
-            None => client.get(url),
+            None => match &self.listening_sessions {
+                Some(sessions) if url.path().ends_with("/agent/changes") =>
+                    client.post(url).json(&json!({"listening_sessions": sessions})),
+                _ => client.get(url),
+            },
         }
     }
 
@@ -542,6 +546,9 @@ pub fn observe_connection(
         client = client.with_shared();
     }
     client.observe = true;
+    if capabilities["features"]["reply_session_listening"] == true {
+        client.listening_sessions = Some(journal.wake_sessions()?);
+    }
     run_inner(
         &client,
         journal,
@@ -646,6 +653,9 @@ fn run_inner(
     let mut feed_ack2 = client.ack2;
     let mut emitted_baseline = BTreeMap::new();
     'resume: loop {
+        if client.listening_sessions.is_some() {
+            client.listening_sessions = Some(journal.wake_sessions()?);
+        }
         if stopped() {
             return Ok(());
         }
@@ -841,6 +851,12 @@ fn run_inner(
         let stream_error = loop {
             if stopped() {
                 return Ok(());
+            }
+            if let Some(sessions) = &client.listening_sessions {
+                if *sessions != journal.wake_sessions()? {
+                    cursor = Some(start_position);
+                    continue 'resume;
+                }
             }
             let event = match stream.next() {
                 Ok(Some(event)) => event,
