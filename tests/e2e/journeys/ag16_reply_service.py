@@ -26,7 +26,7 @@ from . import DoesNotApply, Journey
 from .ag05_chat import legacy_session_end
 from .ag06_feed import lose_response
 from .ag09_shared_groups import make_group, start, theirs
-from .ag12_owners import device_id
+from .ag12_owners import availability, device_id
 from .in01_install import command
 
 
@@ -40,6 +40,14 @@ def run(j):
     if status == 400 and data.get("field") == "harklight_ack2":
         raise DoesNotApply("Server predates connection-scoped observation")
     j.equal(status, 200, "the Server offers connection-scoped observation")
+    # A Server that reads the reply service's session declaration refuses a malformed one;
+    # an older Server ignores the header, and the service must keep today's behaviour there.
+    status, data = j.device_request(main, "GET", "/v2/agent/changes?after=0",
+                                    headers={"Harklight-Ack2": "observe",
+                                             "Harklight-Listening-Sessions": "not-a-session"})
+    declares_listening = status == 400 and data.get("field") == "harklight_listening_sessions"
+    if not declares_listening:
+        j.equal(status, 200, "an older Server ignores the listening-sessions declaration")
     other = j.agent("other")
     claude_identity = j.agent("claude")
     first_identity = j.agent("first")
@@ -264,6 +272,9 @@ sys.exit(int(failed))
     with log.open("a") as log_file:
         process = start_service(log_file)
         try:
+            process = exercise_routed_listening(
+                j, phone, sender, log, declares_listening, codex, second, third, unrouted,
+                first_sender, delivered, handed_chat, process, lambda: start_service(log_file))
             channel_thread = str(uuid4())
             channel = claude.with_env(CLAUDE_CODE_SESSION_ID=channel_thread)
             directory = Path(f"/tmp/harklight-claude-{channel_thread}")
@@ -728,6 +739,65 @@ sys.exit(int(failed))
                         "setup reports an older Server and tells the person to upgrade")
             finally:
                 j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
+
+
+def exercise_routed_listening(j, phone, sender, log, declares, codex, second, third, unrouted,
+                              stuck_sender, delivered, handed_chat, process, restart):
+    """The person sees a conversation the reply service can deliver as listening.
+
+    Returns the running service process; this section stops and restarts it once.
+    """
+    routed = (second, third)
+    if declares:
+        for sent in routed:
+            wait_until(lambda: availability(phone, sent) == "listening",
+                       f"the routed conversation {sent.title} shows listening")
+        j.check(True, "conversations with a registered reply route show listening while the service runs")
+    j.check(availability(phone, unrouted) == "not_listening",
+            "a conversation with no reply route stays not listening beside the service")
+
+    # A route registered while the service's feed is already streaming.
+    late_thread = str(uuid4())
+    late = j.send(codex.with_env(CODEX_THREAD_ID=late_thread), "--reply", sender=sender)
+    if declares:
+        wait_until(lambda: availability(phone, late) == "listening",
+                   "a route added while the feed streams becomes listening")
+        j.check(True, "a reply route added while the service's feed streams shows listening")
+    phone.ok("person-reply", "--item-id", late.item, "--text", "late route Chat")
+    delivered(late_thread, late.session, "late route Chat")
+    handed_chat(phone, late.item, "late route Chat")
+
+    # Listening is not delivery: a routed reply its harness has not taken stays pending.
+    stuck = j.send(stuck_sender, "--reply", sender=sender)
+    if declares:
+        wait_until(lambda: availability(phone, stuck) == "listening",
+                   "the conversation whose harness refuses the queue shows listening")
+    phone.ok("person-reply", "--item-id", stuck.item, "--text", "not yet handed Chat")
+    thread_file = Path(j.home) / stuck_sender.env["CODEX_THREAD_ID"]
+    wait_until(lambda: thread_file.exists() and "not yet handed Chat" in thread_file.read_text(),
+               "the service offered the Chat to the refusing harness")
+    entries = phone.ok("item-get", "--item-id", stuck.item, "--entries")["entries"]["entries"]
+    entry = next(entry for entry in entries if entry.get("text") == "not yet handed Chat")
+    j.check(entry["delivery"]["delivered"] is False and entry["delivery"].get("outcome") != "handed",
+            "a listening conversation's reply stays pending until a handoff")
+
+    if not declares:
+        for sent in (*routed, late):
+            j.check(availability(phone, sent) != "listening",
+                    "against an older Server a routed conversation keeps its earlier not-listening state")
+        j.check("harklight_listening_sessions" not in log.read_text(),
+                "against an older Server the service reports no error for its declaration")
+
+    # A stopped reply service is genuinely unavailable.
+    process.terminate()
+    process.wait(timeout=10)
+    for sent in (*routed, late):
+        # A JSON baseline page keeps a reader recent for a minute after it was served.
+        wait_until(lambda: availability(phone, sent) != "listening",
+                   f"{sent.title} stops listening when the service stops", deadline=120)
+    j.check(availability(phone, second) == "not_listening",
+            "with the reply service stopped the routed conversation shows not listening")
+    return restart()
 
 
 def next_offer(listener, seconds):
