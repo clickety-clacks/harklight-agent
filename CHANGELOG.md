@@ -1,10 +1,14 @@
 # Release notes
 
-## Unreleased
+## 0.2.63
 
 - The reply service rechecks listening-declaration support when its feed
   reconnects, so Server upgrades and rollbacks take effect without restarting
   the service. Older Servers continue to use the existing GET observation.
+
+**Listening status compatibility:** Harklight Server 0.2.109 or later with
+Harklight Agent 0.2.62 or later. Agent 0.2.63 rechecks the Server capabilities
+on feed reconnect, so upgrades and rollbacks take effect without a service restart.
 
 ## 0.2.62
 
