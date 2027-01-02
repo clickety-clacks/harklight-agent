@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+- The reply service rechecks listening-declaration support when its feed
+  reconnects, so Server upgrades and rollbacks take effect without restarting
+  the service. Older Servers continue to use the existing GET observation.
+
 ## 0.2.62
 
 - Conversations handled by the background reply service now show Chat as

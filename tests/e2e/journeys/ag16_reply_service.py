@@ -835,6 +835,68 @@ sys.exit(int(failed))
                         "setup reports an older Server and tells the person to upgrade")
             finally:
                 j.equal(older.run("service", "uninstall").code, 0, "remove the older Server's service")
+        else:
+            exercise_server_change_under_service(
+                j, older_server, previous, enroll_as("upgrading", enrolled), log,
+                start_service, delivered, handed_chat)
+
+
+def exercise_server_change_under_service(j, name, previous, connection, log, start_service,
+                                         delivered, handed_chat):
+    """Server upgrades and rollbacks under a running reply service take effect without a restart.
+
+    `name` is a Server running the previous release, which offers observation but not the
+    listening declaration; it is upgraded to the Server under test and rolled back again.
+    """
+    features = connection.ok("capabilities").get("features") or {}
+    if features.get("reply_session_listening") is True:
+        j.log("the previous Server already advertises reply_session_listening; "
+              "the upgrade-under-service section does not apply")
+        j.equal(connection.run("service", "uninstall").code, 0, "remove the previous Server's service")
+        return
+    phone, sender = j.device(server=name), j.sender("server-change")
+    thread = str(uuid4())
+    routed = j.send(connection.with_env(CODEX_THREAD_ID=thread), "--reply", sender=sender)
+    with log.open("a") as log_file:
+        process = start_service(log_file)
+        try:
+            phone.ok("person-reply", "--item-id", routed.item, "--text", "before upgrade Chat")
+            delivered(thread, routed.session, "before upgrade Chat")
+            j.check(availability(phone, routed) != "listening",
+                    "before the upgrade the routed conversation is not listening")
+
+            # (a) The Server gains the listening declaration while the service keeps running.
+            j.fixture("upgrade", "--server-package", j.server()["package_dir"], server=name)
+            upgraded = connection.ok("capabilities").get("features") or {}
+            j.check(upgraded.get("reply_session_listening") is True,
+                    "the upgraded Server advertises reply_session_listening")
+            wait_until(lambda: availability(phone, routed) == "listening",
+                       "the routed conversation shows listening after the Server upgrade",
+                       deadline=120)
+            j.check(process.poll() is None,
+                    "the routed conversation becomes listening without restarting the reply service")
+            phone.ok("person-reply", "--item-id", routed.item, "--text", "after upgrade Chat")
+            delivered(thread, routed.session, "after upgrade Chat")
+            handed_chat(phone, routed.item, "after upgrade Chat")
+
+            # (b) The Server loses it again while the service keeps running.
+            before_rollback = len(log.read_text())
+            j.fixture("upgrade", "--server-package", previous, server=name)
+            # A JSON baseline page keeps a reader recent for a minute after it was served.
+            wait_until(lambda: availability(phone, routed) != "listening",
+                       "the routed conversation stops listening after the rollback", deadline=120)
+            phone.ok("person-reply", "--item-id", routed.item, "--text", "after rollback Chat")
+            delivered(thread, routed.session, "after rollback Chat")
+            j.check(process.poll() is None, "the reply service keeps running across the rollback")
+            j.check(availability(phone, routed) != "listening",
+                    "after the rollback the routed conversation is not listening")
+            j.check("listening_sessions" not in log.read_text()[before_rollback:],
+                    "after the rollback the service reports no declaration error")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=10)
+            j.equal(connection.run("service", "uninstall").code, 0, "remove the upgrading Server's service")
 
 
 def exercise_routed_listening(j, phone, sender, log, declares, codex, second, third, unrouted,

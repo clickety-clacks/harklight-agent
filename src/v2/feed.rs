@@ -667,6 +667,21 @@ fn run_inner(
         } else {
             emitted_baseline.clear();
         }
+        if client.observe {
+            let capabilities = match client.capabilities() {
+                Ok(capabilities) => capabilities,
+                Err(error) => {
+                    retry.wait(Some(error.into()))?;
+                    continue 'resume;
+                }
+            };
+            client.listening_sessions =
+                if capabilities["features"]["reply_session_listening"] == true {
+                    Some(journal.wake_sessions()?)
+                } else {
+                    None
+                };
+        }
         if !uses_journal {
             output_changes = false;
         }
