@@ -1,12 +1,16 @@
 # Release notes
 
-## Unreleased
+## 0.2.64
 
 - Shared Agent clients can read requests with `item-get` and submit the person's
   explicit choice with `answer` for the connected person, including comments,
   structured results and selections. Existing revision and operation retry
   behavior is preserved. A failed answer leaves the request open and must not
   be replaced with a retraction.
+
+**Listening status compatibility:** Harklight Server 0.2.109 or later with
+Harklight Agent 0.2.62 or later. Agent 0.2.63 and later recheck the Server capabilities
+on feed reconnect, so upgrades and rollbacks take effect without a service restart.
 
 ## 0.2.63
 
