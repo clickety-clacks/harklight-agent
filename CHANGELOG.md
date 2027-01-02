@@ -1,12 +1,12 @@
 # Release notes
 
-## Unreleased
+## 0.2.62
 
-- The reply service declares its registered reply sessions on the observing
-  feed so supporting Servers show their Chats as listening. It refreshes the
-  declaration when destinations change; replies without a destination stay
-  pending. The declaration uses a POST body when the Server advertises support; older
-  Servers keep the existing GET requests and behave as before.
+- Conversations handled by the background reply service now show Chat as
+  listening on supporting Harklight Servers. Conversations without a reply
+  destination still show not listening. Replies stay pending until handed to
+  their destination, and older Servers keep their existing behavior.
+- Skills and MCP definitions remain from Server 0.2.108.
 
 ## 0.2.61
 
