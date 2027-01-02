@@ -5,7 +5,8 @@
 - The reply service declares its registered reply sessions on the observing
   feed so supporting Servers show their Chats as listening. It refreshes the
   declaration when destinations change; replies without a destination stay
-  pending. Older Servers ignore the declaration and behave as before.
+  pending. The declaration uses a POST body when the Server advertises support; older
+  Servers keep the existing GET requests and behave as before.
 
 - Release tags prepare tested archives without publishing. An explicit publish
   dispatch verifies customer-reference checks and an outside-CI, context-blank

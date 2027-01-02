@@ -1088,5 +1088,5 @@ To change only mementos, omit the title on `revise`, or the percent and stage on
 The background reply service advertises listening only for sessions with a
 registered reply destination. It refreshes that declaration on feed activity
 (including heartbeats) when destinations change. Observation still leaves replies
-pending until a successful handoff. Older Servers ignore the declaration and
-retain their previous listening display.
+pending until a successful handoff. Servers advertise support through `features.reply_session_listening`; older
+Servers keep the existing GET feed and previous listening display.

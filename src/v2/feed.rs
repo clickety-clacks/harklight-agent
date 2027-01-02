@@ -231,7 +231,11 @@ impl AgentClient {
     fn feed_request(&self, client: &Client, url: Url) -> RequestBuilder {
         match &self.owners {
             Some(owners) => client.post(url).json(owners),
-            None => client.get(url),
+            None => match &self.listening_sessions {
+                Some(sessions) if url.path().ends_with("/agent/changes") =>
+                    client.post(url).json(&json!({"listening_sessions": sessions})),
+                _ => client.get(url),
+            },
         }
     }
 
@@ -265,14 +269,7 @@ impl AgentClient {
         ack2: bool,
     ) -> reqwest::blocking::RequestBuilder {
         if self.observe {
-            let request = request.header("Harklight-Ack2", "observe");
-            match &self.listening_sessions {
-                Some(sessions) => request.header(
-                    "Harklight-Listening-Sessions",
-                    sessions.join(","),
-                ),
-                None => request,
-            }
+            request.header("Harklight-Ack2", "observe")
         } else if ack2 {
             request.header("Harklight-Ack2", "true")
         } else {
@@ -549,7 +546,9 @@ pub fn observe_connection(
         client = client.with_shared();
     }
     client.observe = true;
-    client.listening_sessions = Some(journal.wake_sessions()?);
+    if capabilities["features"]["reply_session_listening"] == true {
+        client.listening_sessions = Some(journal.wake_sessions()?);
+    }
     run_inner(
         &client,
         journal,
