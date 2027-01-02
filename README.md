@@ -1145,3 +1145,9 @@ has some. The MCP `send` and `revise` take it as `html`.
 
 HTML needs a Server advertising `features.message_html`. On an older Server the title and
 body are still sent, and the CLI warns on stderr that the Server will not keep the HTML.
+
+The background reply service advertises listening only for sessions with a
+registered reply destination. It refreshes that declaration on feed activity
+(including heartbeats) when destinations change. Observation still leaves replies
+pending until a successful handoff. Servers advertise support through `features.reply_session_listening`; older
+Servers keep the existing GET feed and previous listening display.

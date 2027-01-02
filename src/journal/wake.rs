@@ -90,6 +90,15 @@ fn record_activity(db: &rusqlite::Connection, session: &str) -> Result<(), Journ
 }
 
 impl JournalStore {
+    /// Sessions with a registered destination for automatic reply delivery.
+    pub fn wake_sessions(&self) -> Result<Vec<String>, JournalError> {
+        self.with_read(|db| {
+            let mut query = db.prepare("SELECT session FROM wake_routes ORDER BY session")?;
+            let sessions = query.query_map([], |row| row.get(0))?;
+            Ok(sessions.collect::<Result<Vec<String>, _>>()?)
+        })
+    }
+
     /// An in-flight closure may reach the feed before its local receipt.
     pub fn own_wake_closure(&self, wake: &WakeDelivery) -> Result<(bool, bool), JournalError> {
         let item = &wake.update["data"]["item_id"];
