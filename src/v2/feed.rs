@@ -664,6 +664,21 @@ fn run_inner(
             // an old connection after the configured address starts working.
             client.client = client.identity.device_client()?;
             stream_client = Some(client.identity.device_client_with_timeout(stream_timeout)?);
+            if client.observe {
+                let capabilities = match client.capabilities() {
+                    Ok(capabilities) => capabilities,
+                    Err(error) => {
+                        retry.wait(Some(error.into()))?;
+                        continue 'resume;
+                    }
+                };
+                client.listening_sessions =
+                    if capabilities["features"]["reply_session_listening"] == true {
+                        Some(journal.wake_sessions()?)
+                    } else {
+                        None
+                    };
+            }
         } else {
             emitted_baseline.clear();
         }

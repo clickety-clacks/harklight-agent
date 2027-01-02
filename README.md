@@ -1150,4 +1150,6 @@ The background reply service advertises listening only for sessions with a
 registered reply destination. It refreshes that declaration on feed activity
 (including heartbeats) when destinations change. Observation still leaves replies
 pending until a successful handoff. Servers advertise support through `features.reply_session_listening`; older
-Servers keep the existing GET feed and previous listening display.
+Servers keep the existing GET feed and previous listening display. The service
+checks support again when the feed reconnects, so Server upgrades and rollbacks
+take effect without restarting the reply service.
