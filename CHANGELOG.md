@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The reply service rechecks listening-declaration support when its feed
+  reconnects, so Server upgrades and rollbacks take effect without restarting
+  the service. Older Servers continue to use the existing GET observation.
+
 - The reply service declares its registered reply sessions on the observing
   feed so supporting Servers show their Chats as listening. It refreshes the
   declaration when destinations change; replies without a destination stay
